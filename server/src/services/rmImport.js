@@ -46,7 +46,7 @@ import {
   toMs,
 } from '../domain/importers/rm/map.js';
 import { DATA_LOST, RM_BACKUP_FILES, readRmBackup } from '../domain/importers/rm/read.js';
-import { settleResults } from '../domain/importers/rm/settled.js';
+import { settleResults, storedResult } from '../domain/importers/rm/settled.js';
 import { scoreEvent } from '../domain/scoring/index.js';
 import { classGroupOf } from '../domain/scoring/rankings.js';
 import { createPointsService } from './points.js';
@@ -477,6 +477,15 @@ function importClub(db, model, rmClub, target, { warn, actor, conePenalty, settl
       legacy.setLegacyId('events', eventId, e.id);
     } else {
       events.update(eventId, { seasonId, ...eventFields });
+      // A settled event refuses finishes, so the timer must not keep sending them to it.
+      if (settle && events.getLive()?.id === eventId) {
+        events.endLive(eventId);
+        warn(
+          'ended_live',
+          "An event of a past season was live. It isn't any more, because its results are kept as published.",
+          e.name,
+        );
+      }
       const byName = new Map(runGroups.list(eventId).map((g) => [g.name.toLowerCase(), g.id]));
       runGroups.replaceAll(
         eventId,
@@ -623,7 +632,10 @@ function groupBy(list, key) {
  */
 const keepsResults = (event, entries, runs, settleBefore) =>
   event.season < settleBefore &&
-  (runs.length === 0 || entries.some((p) => p.stored.bestTime > 0 || p.stored.rankOverall > 0));
+  (runs.length === 0 ||
+    // Any stored field counts: rm kept the points of a driver whose runs all became DNFs
+    // (KNOWN_DIFFERENCES.md, rm-stale-after-all-dnf).
+    entries.some((p) => Object.values(storedResult(p.stored)).some((v) => v > 0)));
 
 /**
  * Writes rm's stored results on a settled event's entries. RM 3 still counts each driver's runs,

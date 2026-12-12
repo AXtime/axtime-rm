@@ -273,7 +273,7 @@ export function diffEvent({ event, eventId, participants, runs, results, conePen
  * @property {number} rank
  * @property {number} totalE3 Total after drops, points × 1000.
  * @property {Map<number, number>} [eventPointsE3] rm's boards only: points × 1000 by event number,
- *   for the events the driver scored in.
+ *   for the events the driver ran, 0 included (they count for attendance).
  */
 
 /**
@@ -285,8 +285,8 @@ function eventPoints(row) {
   const out = new Map();
   for (const [key, value] of Object.entries(row)) {
     const n = /^event(\d+)$/.exec(key);
-    const points = Number(value);
-    if (n && points > 0) out.set(Number(n[1]), Math.round(points * 1000));
+    const points = typeof value === 'number' ? value : Number.parseFloat(String(value));
+    if (n && points >= 0) out.set(Number(n[1]), Math.round(points * 1000));
   }
   return out;
 }

@@ -170,6 +170,10 @@ export function eventsRouter({ db, uploadsDir, timing }) {
     const event = db.transaction(() => {
       const current = eventOf(req);
       if (changes.seasonId !== undefined) seasonOfClub(current.clubId, changes.seasonId);
+      // Settled results refuse every finish, so a live event can't be settled under the timer.
+      if (changes.resultsSettled && events.getLive()?.id === current.id) {
+        throw new HttpError('conflict', 'This event is live. End it before settling its results.');
+      }
       // The days of a multi-day event share a season and stay in date order (phase-14).
       const group = current.multiDayId === null ? null : multiDay.getById(current.multiDayId);
       if (group) {

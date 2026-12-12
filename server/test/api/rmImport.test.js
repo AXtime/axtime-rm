@@ -218,4 +218,11 @@ test('past seasons keep rm’s results: in the preview, the import, and until re
   assert.equal((await admin.patch(at, { resultsSettled: 'no' })).status, 400);
   assert.equal((await admin.patch(at, { resultsSettled: false })).body.event.resultsSettled, false);
   assert.equal((await admin.post(`/events/${event.id}/recalc`, {})).status, 200);
+
+  // A live event can't be settled: its finishes would be refused.
+  assert.equal((await admin.post(`${at}/live`, {})).status, 200);
+  assert.equal((await admin.patch(at, { resultsSettled: true })).status, 409);
+  assert.equal(eventsRepo(db).getById(event.id)?.resultsSettled, false);
+  assert.equal((await admin.del(`${at}/live`)).status, 200);
+  assert.equal((await admin.patch(at, { resultsSettled: true })).status, 200);
 });

@@ -307,7 +307,12 @@ test('reopened results are scored again, and importing again settles them', (t) 
     rescoreImport({ db, timing }, r);
     return r;
   };
-  assert.ok(again().clubs[0].events[0].settled);
+  eventsRepo(db).setLive(eventId);
+  const second = again();
+  assert.ok(second.clubs[0].events[0].settled);
+  // Settling ends a live event, or the timer's finishes would be refused.
+  assert.equal(eventsRepo(db).getLive(), null);
+  assert.ok(second.warnings.some((w) => w.code === 'ended_live'));
   assert.equal(resultsOf(db, eventId)[0].bestMs, 47000);
 
   // Runs added in RM 3 after reopening are the club's correction: not settled over.
@@ -379,4 +384,20 @@ test('settling a day again works out its multi-day event again', (t) => {
   });
   rescoreImport({ db, timing }, r);
   assert.equal(combined(), published);
+});
+
+test('points rm kept without a time or place are published results too', (t) => {
+  const b = aSmallRmBackup();
+  b.docs.participants[2].paxPoints = 1;
+  const { db, result } = importAndDiff(t, b, 'scored', 2016);
+  const [{ eventId, settled }] = result.clubs[0].events;
+  assert.ok(settled);
+  assert.equal(resultsOf(db, eventId)[2].paxPointsE3, 1000);
+});
+
+test('a lost event where everyone got 0 points still leaves the season not compared', (t) => {
+  const b = aSeasonWithStandings();
+  b.docs.events[0].paxLeaderBoard[0].event2 = 0;
+  const { report } = importAndDiff(t, b);
+  assert.deepEqual(report.standings[0].missingEvents, [2]);
 });

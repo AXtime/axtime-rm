@@ -137,6 +137,7 @@ test('standings: each difference says why', () => {
     rank: 1,
     event1: 10,
     event2: -1,
+    event3: 0,
     totalwDrops: 10,
     ...o,
   });
@@ -151,7 +152,13 @@ test('standings: each difference says why', () => {
     ],
     'pax',
   );
-  assert.deepEqual(rm[0].eventPointsE3, new Map([[1, 10_000]])); // -1 = didn't run
+  assert.deepEqual(
+    rm[0].eventPointsE3,
+    new Map([
+      [1, 10_000],
+      [3, 0],
+    ]),
+  ); // -1 = didn't run, 0 = ran
   const entry = (/** @type {string} */ id, /** @type {number} */ rank, totalE3 = 10_000) => ({
     memberRmId: id,
     driver: `${id} Sample`,
