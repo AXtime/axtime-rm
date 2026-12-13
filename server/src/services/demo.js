@@ -216,8 +216,19 @@ export function createDemoService({
         return { ok: false, added: false, message: 'The demo club is being added.', status: null };
       }
       const removed = removeClub();
-      const done = await this.add({ today });
-      if (!removed || !done.added) return done;
+      if (!removed) return this.add({ today });
+      let done;
+      try {
+        done = await this.add({ today });
+      } catch (err) {
+        throw new Error(`The demo club was removed, but adding it again failed: ${err}`);
+      }
+      if (!done.ok) {
+        return {
+          ...done,
+          message: `The demo club was removed, but not added again: ${done.message}`,
+        };
+      }
       return { ...done, message: done.message.replace(/^Added/, 'Refreshed') };
     },
 

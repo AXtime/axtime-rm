@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // `axtime demo` adds the demo club (services/demo.js) to an install, `axtime demo refresh` puts
-// it back as new, and `axtime demo remove` takes it away again (phase 6, P6.8; `axtime demo` since P8.2). The server's Demo page does the
-// same without a restart. From the command line, stop the server first or restart it
-// afterwards, so its in-memory view of events stays right.
+// it back as new, and `axtime demo remove` takes it away again (phase 6, P6.8; `axtime demo`
+// since P8.2). The server's Demo page does the same without a restart. From the command line,
+// stop the server first or restart it afterwards, so its in-memory view of events stays right.
 
 import path from 'node:path';
 import { migrate } from '../db/migrate.js';
@@ -41,7 +41,11 @@ export async function addDemo(dataDir, { now = new Date(), hashParams } = {}) {
 export async function refreshDemo(dataDir, { now = new Date(), hashParams } = {}) {
   return withDemo(dataDir, hashParams, async (demo) => {
     const done = await demo.refresh({ today: localDate(now) });
-    return { ok: done.ok, message: done.ok ? `${done.message}\nIn ${dataDir}.` : done.message };
+    if (!done.ok) return done;
+    return {
+      ok: true,
+      message: `${done.message}\nIn ${dataDir}. Open /c/${done.status?.shortName} and sign in as demo-admin (password "demo"), or see the Demo page.`,
+    };
   });
 }
 

@@ -139,7 +139,7 @@ test('POST /demo/refresh: owner only, validated, puts the demo back as new and l
 
   // No demo yet: refresh just adds it.
   const first = await owner.post('/demo/refresh', { today: '2026-06-13' });
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 201);
   assert.match(first.body.message, /^Added/);
   const before = first.body.demo;
   // The demo club's own admin can't refresh it: only the install owner adds and removes.

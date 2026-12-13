@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // `npm run demo` adds the demo club, `npm run demo -- refresh` puts it back as new and
-// `npm run demo -- remove` removes it (phase 6, P6.8), in the data folder from the usual config (AXTIME_DATA_DIR, default ./data). Same as `axtime demo`.
+// `npm run demo -- remove` removes it (phase 6, P6.8), in the data folder from the usual config
+// (AXTIME_DATA_DIR, default ./data). Same as `axtime demo`.
 import { addDemo, refreshDemo, removeDemo } from '../server/src/cli/demo.js';
 import { loadConfig } from '../server/src/config.js';
 

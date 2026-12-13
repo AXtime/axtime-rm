@@ -9,8 +9,8 @@ import { parseBody } from './validate.js';
 
 /**
  * The demo club (services/demo.js) and its timer (services/demoTimer.js): what there is, adding,
- * refreshing and removing it (the install owner only), and starting or stopping the demo timer (whoever
- * may time the demo club's event).
+ * refreshing and removing it (the install owner only), and starting or stopping the demo timer
+ * (whoever may time the demo club's event).
  *
  * @param {object} deps
  * @param {ReturnType<typeof import('../services/demo.js').createDemoService>} deps.demo
@@ -85,7 +85,10 @@ export function demoRouter({ demo, demoTimer, clock = Date.now, hold }) {
       release?.();
     }
     if (!done.ok) throw new HttpError('conflict', done.message);
-    res.json({ message: done.message, ...view(req) });
+    // 201 when there was no demo club to refresh, as POST /demo answers.
+    res
+      .status(/^Added/.test(done.message) ? 201 : 200)
+      .json({ message: done.message, ...view(req) });
   });
 
   router.delete('/demo', requirePermission('clubs.create'), (req, res) => {

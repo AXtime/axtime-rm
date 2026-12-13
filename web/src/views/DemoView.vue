@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- The demo club: a made-up club beside your own, to try every screen. The install owner adds,
-     refreshes and removes it here; its logins, PINs and the demo timer are listed for whoever may use them. -->
+     refreshes and removes it here; its logins, PINs and the demo timer are listed for whoever
+     may use them. -->
 <script setup>
 import { FlaskConical, RefreshCw, Trash2 } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
@@ -71,6 +72,9 @@ async function refresh() {
   busy.value = true;
   refreshing.value = true;
   error.value = '';
+  // The refresh stops the demo timer. Saying so now also stops the timer card's status check,
+  // which would otherwise find the demo club gone part way through and swap the page.
+  if (demo.info) demo.set({ ...demo.info, timer: { ...demo.info.timer, running: false } });
   try {
     const res = await demoApi.refreshDemo(deviceToday());
     demo.set(res);
