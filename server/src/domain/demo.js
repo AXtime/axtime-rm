@@ -424,12 +424,12 @@ export const DEMO_WEEKEND = Object.freeze({
  * past event is a two-day weekend (`DEMO_WEEKEND`) when the season has room for it.
  * @param {() => number} rng
  * @param {readonly DemoMember[]} members
- * @param {{ today: string, count: number, weekendRng?: () => number }} options `today` is
- *   YYYY-MM-DD. `weekendRng` draws the weekend's second day (default `rng`); a stream of its own
- *   leaves everything else as it would be without the weekend.
+ * @param {{ today: string, count: number, weekendRng: () => number }} options `today` is
+ *   YYYY-MM-DD. `weekendRng` draws the weekend's second day: a stream of its own, so `rng` gives
+ *   the same draws afterwards as it would without the weekend.
  * @returns {DemoEvent[]}
  */
-export function demoEvents(rng, members, { today, count, weekendRng = rng }) {
+export function demoEvents(rng, members, { today, count, weekendRng }) {
   // Heats by class: the popular classes alternate, so both heats are about the same size.
   const heatOf = new Map(POPULAR.map((cls, i) => [cls.name, i % 2]));
   /** @param {number} member @returns {DemoEntry} */
@@ -445,14 +445,15 @@ export function demoEvents(rng, members, { today, count, weekendRng = rng }) {
     ),
   }));
   // The weekend's second day is drawn after every event, so the other events stay the same.
-  const draw = weekendRng;
   const w = count - DEMO_WEEKEND.fromEnd;
   if (w >= 0) {
     const day1 = events[w];
     const raced = new Set(day1.entries.map((e) => e.member));
-    const back = day1.entries.filter(() => draw() < DEMO_WEEKEND.returnRate);
+    const back = day1.entries.filter(() => weekendRng() < DEMO_WEEKEND.returnRate);
     const newcomers = members.flatMap((m, member) =>
-      !raced.has(member) && w >= m.firstEvent && draw() < m.turnout * DEMO_WEEKEND.newcomerRate
+      !raced.has(member) &&
+      w >= m.firstEvent &&
+      weekendRng() < m.turnout * DEMO_WEEKEND.newcomerRate
         ? [entry(member)]
         : [],
     );

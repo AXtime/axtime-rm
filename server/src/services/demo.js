@@ -3,8 +3,8 @@
 // The demo club: a made-up club that sits beside the install's real clubs, for trying the app,
 // training volunteers and screenshots. It has about 150 members, a login for every role, a
 // season of finished events with points and standings (one of them a two-day weekend with
-// combined results), and today's event half way through its first heat, with cars queued, workers at their stations and a PIN for every event-day role.
-// The demo timer (services/demoTimer.js) can then keep today's event running.
+// combined results), and today's event half way through its first heat, with cars queued,
+// workers at their stations and a PIN for every event-day role. The demo timer (services/demoTimer.js) can then keep today's event running.
 //
 // Adding it touches nothing outside the demo club, and removing it deletes only that club: the
 // install remembers which club is the demo (settings key `demo`), so a real club that happens
@@ -502,13 +502,16 @@ export function createDemoService({
         paid: true,
       }));
       if (link) {
-        db.transaction(() => {
+        const day = db.transaction(() => {
           const day = /** @type {import('../db/repos/events.js').Event} */ (
             eventsRepo(db).getById(event.id)
           );
           const carry = carryOverService(db);
           for (const d of drivers) carry.autoLink(day, d.id);
+          return day;
         });
+        // As after any link change (api/multiDay.js); the runs below then keep it up to date.
+        timing.recombine(/** @type {number} */ (day.multiDayId));
       }
       let count = 0;
       for (const session of [1, 2]) {

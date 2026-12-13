@@ -54,7 +54,11 @@ test('demoMembers: a faster class (lower index) has quicker raw times', () => {
 test('demoEvents: every two weeks up to today, entries by turnout, heats by class', () => {
   const rng = seededRandom(3);
   const members = demoMembers(rng, 150, paxIndexOf);
-  const events = demoEvents(rng, members, { today: '2026-03-04', count: 8 });
+  const events = demoEvents(rng, members, {
+    today: '2026-03-04',
+    count: 8,
+    weekendRng: seededRandom(4),
+  });
   assert.deepEqual(
     events.map((e) => e.eventNumber),
     [1, 2, 3, 4, 5, 6, 7, 8],
@@ -80,7 +84,11 @@ test('demoEvents: every two weeks up to today, entries by turnout, heats by clas
 test('demoEvents: the event two before today is a two-day weekend, most drivers both days', () => {
   const rng = seededRandom(3);
   const members = demoMembers(rng, 150, paxIndexOf);
-  const events = demoEvents(rng, members, { today: '2026-03-04', count: 8 });
+  const events = demoEvents(rng, members, {
+    today: '2026-03-04',
+    count: 8,
+    weekendRng: seededRandom(4),
+  });
   assert.deepEqual(
     events.map((e) => Boolean(e.nextDay)),
     [false, false, false, false, false, true, false, false],
@@ -106,7 +114,11 @@ test('demoEvents: the event two before today is a two-day weekend, most drivers 
     if (before) assert.equal(runGroup, before.runGroup);
   }
   // A season too short for a weekend before today has none.
-  const short = demoEvents(seededRandom(3), members, { today: '2026-03-04', count: 2 });
+  const short = demoEvents(seededRandom(3), members, {
+    today: '2026-03-04',
+    count: 2,
+    weekendRng: seededRandom(4),
+  });
   assert.ok(short.every((e) => !e.nextDay));
 });
 
