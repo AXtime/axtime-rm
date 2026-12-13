@@ -2,10 +2,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  appendPhotos,
   carsMatching,
+  countByStatus,
+  neighbour,
   readUploadPin,
+  removePhotoFrom,
   sendEventPhoto,
+  swipeStep,
   uploadPageUrl,
+  upsertPhoto,
 } from '../../../web/src/photoUploads.js';
 import { pinLoginUrl, ROLE_HOME } from '../../../web/src/workers.js';
 
@@ -99,5 +105,35 @@ test('the upload sign’s link, with and without the Photo PIN; role cards point
     pinLoginUrl({ ...base, clubShort: 'sc', eventId: 4, role: 'photo_uploader', pin: '1' }),
     'http://192.168.1.5:5181/c/sc/events/4/photos/upload#pin=1',
   );
-  assert.equal(ROLE_HOME.photographer, 'photos/upload');
+  assert.equal(ROLE_HOME.photographer, 'photos/review');
+  assert.equal(ROLE_HOME.photo_uploader, 'photos/upload');
+});
+
+test('gallery helpers: newest first, no doubles, counts, neighbours, swipes', () => {
+  const list = [{ id: 5 }, { id: 3 }];
+  assert.deepEqual(
+    upsertPhoto(list, { id: 4 }).map((p) => p.id),
+    [5, 4, 3],
+  );
+  assert.deepEqual(
+    appendPhotos(list, [{ id: 3 }, { id: 1 }]).map((p) => p.id),
+    [5, 3, 1],
+  );
+  assert.deepEqual(removePhotoFrom(list, 5), [{ id: 3 }]);
+  assert.deepEqual(
+    countByStatus([{ status: 'waiting' }, { status: 'waiting' }, { status: 'hidden' }]),
+    {
+      waiting: 2,
+      approved: 0,
+      hidden: 1,
+      rejected: 0,
+    },
+  );
+  assert.deepEqual(neighbour(list, 5, 1), { id: 3 });
+  assert.equal(neighbour(list, 5, -1), null);
+  assert.equal(neighbour(list, 9, 1), null);
+  assert.equal(swipeStep(-80, 10), 1);
+  assert.equal(swipeStep(80, 10), -1);
+  assert.equal(swipeStep(30, 0), 0);
+  assert.equal(swipeStep(60, 80), 0);
 });

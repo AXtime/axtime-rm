@@ -81,7 +81,7 @@ export const ROLE_HOME = Object.freeze({
   registrar: 'registration',
   tech_inspector: 'tech',
   worker_checkin: 'workers',
-  photographer: UPLOAD_PATH,
+  photographer: 'photos/review',
   photo_uploader: UPLOAD_PATH,
 });
 

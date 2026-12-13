@@ -82,3 +82,82 @@ export function uploadPageUrl({ origin, lanUrls, clubShort, eventId, pin }) {
  * @returns {string}
  */
 export const readUploadPin = (hash) => new URLSearchParams(hash.replace(/^#/, '')).get('pin') ?? '';
+
+// ---- Galleries (P13.5) --------------------------------------------------------------------
+
+/**
+ * A photo list with one photo added or replaced, newest (highest id) first.
+ * @template {{ id: number }} T
+ * @param {readonly T[]} list
+ * @param {T} photo
+ * @returns {T[]}
+ */
+export function upsertPhoto(list, photo) {
+  return [...list.filter((p) => p.id !== photo.id), photo].sort((a, b) => b.id - a.id);
+}
+
+/**
+ * Adds an older page under the photos already shown, without doubles.
+ * @template {{ id: number }} T
+ * @param {readonly T[]} list
+ * @param {readonly T[]} older
+ * @returns {T[]}
+ */
+export function appendPhotos(list, older) {
+  const seen = new Set(list.map((p) => p.id));
+  return [...list, ...older.filter((p) => !seen.has(p.id))].sort((a, b) => b.id - a.id);
+}
+
+/** The approvers' filters, waiting first, with the words the page shows. */
+export const REVIEW_FILTERS = Object.freeze([
+  { status: 'waiting', label: 'Waiting' },
+  { status: 'approved', label: 'Shown' },
+  { status: 'hidden', label: 'Hidden' },
+  { status: 'rejected', label: 'Not used' },
+]);
+
+/**
+ * How many photos are in each state.
+ * @param {readonly { status: string }[]} list
+ * @returns {Record<string, number>}
+ */
+export function countByStatus(list) {
+  /** @type {Record<string, number>} */
+  const counts = { waiting: 0, approved: 0, hidden: 0, rejected: 0 };
+  for (const p of list) counts[p.status] = (counts[p.status] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * The photo before or after one in a list, for the large view's arrows and swipes; null at the
+ * ends.
+ * @template {{ id: number }} T
+ * @param {readonly T[]} list
+ * @param {number} id
+ * @param {1 | -1} step
+ * @returns {T | null}
+ */
+export function neighbour(list, id, step) {
+  const at = list.findIndex((p) => p.id === id);
+  if (at === -1) return null;
+  return list[at + step] ?? null;
+}
+
+/**
+ * Which way a swipe went: a mostly sideways move of at least 40 px. Left shows the next photo.
+ * @param {number} dx
+ * @param {number} dy
+ * @returns {1 | -1 | 0}
+ */
+export function swipeStep(dx, dy) {
+  if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
+/**
+ * @template {{ id: number }} T
+ * @param {readonly T[]} list
+ * @param {number} id
+ * @returns {T[]}
+ */
+export const removePhotoFrom = (list, id) => list.filter((p) => p.id !== id);

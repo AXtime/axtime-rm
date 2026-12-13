@@ -162,5 +162,30 @@ test('someone at the event sends a photo from the upload page; it waits for appr
     })
   ).json();
   expect(gallery.items).toEqual([]);
+
+  // An admin approves it (P13.5); it shows on the event's Photos page, also by car.
+  await page.context().clearCookies();
+  await logInAsAdmin(page);
+  await page.goto(`/c/${shortName}/events/${event.id}`);
+  await page.getByRole('link', { name: 'Check photos' }).click();
+  const grid = page.getByTestId('review-grid');
+  await expect(grid.locator('li')).toHaveCount(1);
+  await grid.getByRole('checkbox').check();
+  await page.getByTestId('approve-picked').click();
+  await expect(page.getByTestId('toasts')).toContainText('Photo approved');
+  await expect(page.getByText('Nothing waiting')).toBeVisible();
+
+  await page.goto(`/c/${shortName}/events/${event.id}/photos`);
+  const tiles = page.getByTestId('gallery').locator('li');
+  await expect(tiles).toHaveCount(1);
+  await tiles.first().getByRole('button').click();
+  const viewer = page.getByRole('dialog', { name: 'Photo of car 42' });
+  await expect(viewer.getByTestId('photo-viewer-img')).toBeVisible();
+  await expect(viewer).toContainText('#42 SS');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Car number').fill('42');
+  await page.getByRole('button', { name: '42 · SS' }).click();
+  await expect(page.getByTestId('photo-filter')).toContainText('#42 SS');
+  await expect(page.getByTestId('gallery').locator('li')).toHaveCount(1);
   expect(outsideRequests).toEqual([]);
 });

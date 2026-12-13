@@ -169,6 +169,13 @@ const updated = computed(() => updatedText(updatedAt.value, now.value));
 /** A run opens its detail page (splits, cones by station, places after it). */
 /** @param {{ id: number }} r */
 const runHref = (r) => `/c/${club.value?.shortName}/events/${event.value?.id}/runs/${r.id}`;
+/** A car's photos on the event's Photos page (phase-13), while the club shows photos. */
+const photosHref = computed(() =>
+  club.value?.photosEnabled
+    ? (/** @type {{ id: number }} */ d) =>
+        `/c/${club.value?.shortName}/events/${event.value?.id}/photos?car=${d.id}`
+    : null,
+);
 
 /** @param {number} id */
 function toggle(id) {
@@ -306,6 +313,7 @@ watch(() => route.params.id, load);
               :open="open"
               label="Starred drivers"
               :run-href="runHref"
+              :photos-href="photosHref"
               :season-ranks="seasonRanks"
               inline-runs
               @toggle="toggle"
@@ -370,6 +378,7 @@ watch(() => route.params.id, load);
                   :open="open"
                   :label="`${g.label} results`"
                   :run-href="runHref"
+                  :photos-href="photosHref"
                   :season-ranks="seasonRanks"
                   inline-runs
                   @toggle="toggle"
@@ -388,6 +397,7 @@ watch(() => route.params.id, load);
               :open="open"
               :label="tab === 'pax' ? 'PAX results' : 'Overall results'"
               :run-href="runHref"
+              :photos-href="photosHref"
               :season-ranks="seasonRanks"
               inline-runs
               @toggle="toggle"

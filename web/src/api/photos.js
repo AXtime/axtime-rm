@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { del, get, post, request } from './client.js';
+import { del, get, patch, post, request } from './client.js';
 
 /**
  * A photo as the API shows it (phase-13).
@@ -104,3 +104,41 @@ export const startEventPhoto = (eventId, fields) =>
  * @returns {Promise<{ items: EventPhoto[] }>}
  */
 export const myPhotos = (eventId) => get(`/events/${eventId}/photos?mine=1`);
+
+/**
+ * The public gallery, a page at a time (P13.5): approved photos, newest first.
+ * @param {number} eventId
+ * @param {{ before?: number, car?: number }} [page] `car`: only photos tagged with that entry.
+ * @returns {Promise<{ items: EventPhoto[], more: boolean }>}
+ */
+export function galleryPage(eventId, { before, car } = {}) {
+  const query = new URLSearchParams({ public: '1' });
+  if (before !== undefined) query.set('before', String(before));
+  if (car !== undefined) query.set('car', String(car));
+  return get(`/events/${eventId}/photos?${query}`);
+}
+
+/**
+ * An approver changes a photo (P13.5).
+ * @param {number} id
+ * @param {{ status?: 'approved' | 'hidden' | 'rejected', caption?: string, credit?: string, participantIds?: number[] }} changes
+ * @returns {Promise<{ photo: EventPhoto }>}
+ */
+export const updatePhoto = (id, changes) => patch(`/photos/${id}`, changes);
+
+/**
+ * @param {number} eventId
+ * @param {number[]} photoIds
+ * @returns {Promise<{ approved: number[] }>}
+ */
+export const approvePhotos = (eventId, photoIds) =>
+  post(`/events/${eventId}/photos/approve`, { photoIds });
+
+/**
+ * "Block this uploader": rejects their waiting photos and refuses their next ones at this event.
+ * @param {number} eventId
+ * @param {number} photoId
+ * @returns {Promise<{ rejected: number[] }>}
+ */
+export const blockUploader = (eventId, photoId) =>
+  post(`/events/${eventId}/photo-blocks`, { photoId });
