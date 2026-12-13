@@ -128,6 +128,43 @@ test('POST /demo refuses when a real club is called "demo"', async (t) => {
   assert.match(res.body.error.message, /short name/);
 });
 
+test('POST /demo/refresh: owner only, validated, puts the demo back as new and leaves other clubs', async (t) => {
+  const { url, loginAs, db, demoTimer } = await setup(t);
+  assert.equal((await apiClient(url).post('/demo/refresh', {})).status, 401);
+  assert.equal((await (await loginAs('admin')).post('/demo/refresh', {})).status, 403);
+  const owner = await loginAs('owner');
+  const bad = await owner.post('/demo/refresh', { today: 'tomorrow' });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error.code, 'validation');
+
+  // No demo yet: refresh just adds it.
+  const first = await owner.post('/demo/refresh', { today: '2026-06-13' });
+  assert.equal(first.status, 201);
+  assert.match(first.body.message, /^Added/);
+  const before = first.body.demo;
+  // The demo club's own admin can't refresh it: only the install owner adds and removes.
+  const demoAdmin = await loginAs('demo-admin', DEMO_PASSWORD);
+  assert.equal((await demoAdmin.post('/demo/refresh', {})).status, 403);
+  // Something done in the demo, and its timer running.
+  clubsRepo(db).update(before.clubId, { name: 'Renamed in the demo' });
+  assert.equal(demoTimer.start(before.todayEventId).ok, true);
+
+  const res = await owner.post('/demo/refresh', { today: '2026-06-20' });
+  assert.equal(res.status, 200);
+  assert.match(res.body.message, /^Refreshed "Demo Autocross Club"/);
+  assert.equal(res.body.demo.name, 'Demo Autocross Club');
+  assert.equal(res.body.timer.running, false);
+  assert.deepEqual(
+    clubsRepo(db)
+      .list()
+      .map((c) => c.shortName)
+      .sort(),
+    ['demo', 'real'],
+  );
+  // Demo logins were signed out with the old club: 401 now, not 403.
+  assert.equal((await demoAdmin.post('/demo/refresh', {})).status, 401);
+});
+
 test('DELETE /demo: owner only, removes only the demo club', async (t) => {
   const { url, loginAs, db } = await setup(t);
   const owner = await loginAs('owner');

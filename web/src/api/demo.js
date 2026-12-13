@@ -18,6 +18,13 @@ export const fetchDemo = () => get('/demo');
 /** @param {string} today YYYY-MM-DD on this device. @returns {Promise<DemoInfo>} */
 export const addDemo = (today) => post('/demo', { today });
 
+/**
+ * Removes the demo club and adds it again, fresh.
+ * @param {string} today YYYY-MM-DD on this device.
+ * @returns {Promise<DemoInfo & { message?: string }>}
+ */
+export const refreshDemo = (today) => post('/demo/refresh', { today });
+
 /** @returns {Promise<DemoInfo>} */
 export const removeDemo = () => del('/demo');
 

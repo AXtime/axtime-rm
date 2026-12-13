@@ -4,7 +4,7 @@ The demo club is a made-up autocross club that sits beside your own club. Use it
 
 ## What's in it
 - **Demo Autocross Club** at `/c/demo`: about 150 members with cars, member numbers and dedicated numbers. Every name is invented and every email address is at `example.com`.
-- **A season** with the SCCA classes plus FUN, points tables, eight events (the best six count, four to qualify), and **seven finished points events**, two weeks apart, with about 100 drivers each, four runs each, cones, DNFs and the odd off course. The season standings have drops, rank moves, and Ladies and Rookies boards.
+- **A season** with the SCCA classes plus FUN, points tables, eight events (the best six count, four to qualify), and **seven finished points events**, two weeks apart, with about 100 drivers each, four runs each, cones, DNFs and the odd off course. The sixth is the **Summer Championship Weekend**, a [multi-day event](multi-day-events.md) over two days with combined results: most drivers race both days, a few go home after day 1 and a few come only for day 2, and the weekend counts as one points event from the combined results. The season standings have drops, rank moves, and Ladies and Rookies boards.
 - **Today's event**, part way through the first heat: most drivers checked in and teched (a few walk-ups still to come), the first heat on its third run with six cars queued, the second heat out working the course stations, and a PIN for every event-day role. It goes live if no other event is live. While it is live, only the install owner can change the timing hardware settings, because the demo logins are public.
 - **A login for every role.** They only reach the demo club.
 
@@ -32,6 +32,9 @@ It takes a few seconds on a laptop and up to a minute on a Raspberry Pi. The dem
 The demo timer runs today's event by itself, so every screen and phone has something to show. It does what volunteers would: keeps five cars waiting in the queue, starts a car every 12 seconds, finishes it after its run, and has the cone counter add cones a few seconds later. When a heat has had its runs, the next heat goes out; when the last heat is done it stops. Everything goes through the same timing as real events, so you can work the Time Keeper, Car Queuer or Cone Counter screens while it runs, and watch the live results, announcer, on-course and timer displays update.
 
 Start it from the Demo club page or today's event page (owner, demo admins and the demo Time Keeper). **Speed** runs it 2× or 5× faster. It stops when AXti.me stops, and it never drives any other club's event.
+
+## Refreshing it
+After people have tried things in the demo (registered drivers, edited runs, changed settings), the install owner can put it back as new: **Refresh the demo data** on the Demo club page, or `axtime demo refresh`. This removes the demo club, as below, and adds it again straight away with today's dates, so today's event is today again and the PINs work for another week. The demo timer stops, and anyone using a demo login or PIN is signed out. Your own clubs are not touched. It takes as long as adding it.
 
 ## Removing it
 **Remove the demo club** on the Demo club page (install owner only), or `axtime demo remove`. This deletes the demo club with its members, events, results, logins and history, and signs out anyone using a demo login or PIN. Your own clubs are not touched. You can add the demo again any time; it comes back the same, with today's date.

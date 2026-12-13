@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- The demo club: a made-up club beside your own, to try every screen. The install owner adds
-     and removes it here; its logins, PINs and the demo timer are listed for whoever may use them. -->
+<!-- The demo club: a made-up club beside your own, to try every screen. The install owner adds,
+     refreshes and removes it here; its logins, PINs and the demo timer are listed for whoever
+     may use them. -->
 <script setup>
-import { FlaskConical, Trash2 } from '@lucide/vue';
+import { FlaskConical, RefreshCw, Trash2 } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
 import { ROLES } from '../../../server/src/auth/permissions.js';
 import * as demoApi from '../api/demo.js';
@@ -21,6 +22,7 @@ const demo = useDemoStore();
 const confirm = useConfirmStore();
 const toasts = useToastsStore();
 const busy = ref(false);
+const refreshing = ref(false);
 const error = ref('');
 
 onMounted(() =>
@@ -59,6 +61,35 @@ async function add() {
   }
 }
 
+async function refresh() {
+  const ok = await confirm.ask({
+    title: 'Refresh the demo data?',
+    message:
+      'This deletes the demo club with everything done in it since it was added, and adds it again as new, with today’s dates. Anyone using a demo login or PIN is signed out. Your own clubs are not touched.',
+    confirmLabel: 'Refresh the demo data',
+  });
+  if (!ok) return;
+  busy.value = true;
+  refreshing.value = true;
+  error.value = '';
+  // The refresh stops the demo timer. Saying so now also stops the timer card's status check,
+  // which would otherwise find the demo club gone part way through and swap the page.
+  if (demo.info) demo.set({ ...demo.info, timer: { ...demo.info.timer, running: false } });
+  try {
+    const res = await demoApi.refreshDemo(deviceToday());
+    demo.set(res);
+    await clubs.load({ force: true }).catch(() => {});
+    toasts.success(res.message ?? 'The demo club is fresh again.');
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+    // A failed refresh may have taken the demo away: show what there is now.
+    await demo.load({ force: true }).catch(() => {});
+  } finally {
+    busy.value = false;
+    refreshing.value = false;
+  }
+}
+
 async function remove() {
   const ok = await confirm.ask({
     title: 'Remove the demo club?',
@@ -87,9 +118,9 @@ async function remove() {
     <PageHeader title="Demo club" />
     <p class="muted">
       The demo club is a made-up autocross club that sits beside your own: about 150 members, a
-      season of seven finished events with standings, and today's event part way through its
-      first heat. Try every screen on it, train volunteers or take screenshots; nothing you do
-      there touches your own clubs.
+      season of seven finished events with standings (one a two-day weekend with combined
+      results), and today's event part way through its first heat. Try every screen on it, train
+      volunteers or take screenshots; nothing you do there touches your own clubs.
     </p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
 
@@ -163,10 +194,19 @@ async function remove() {
       </div>
 
       <div v-if="isOwner" class="card stack">
-        <h2>Remove the demo club</h2>
-        <p class="muted">Deletes the demo club and everything in it. Your own clubs stay as they are.</p>
-        <p>
-          <button class="btn btn-danger" type="button" :disabled="busy" data-testid="demo-remove" @click="remove">
+        <h2>Refresh or remove</h2>
+        <p class="muted">
+          <strong>Refresh</strong> puts the demo back as new, with today's dates, after people have
+          tried things in it (a few seconds, up to a minute on a Raspberry Pi).
+          <strong>Remove</strong> deletes the demo club and everything in it. Your own clubs stay
+          as they are either way.
+        </p>
+        <p v-if="refreshing" role="status">Refreshing the demo club: building a season of results…</p>
+        <p class="actions">
+          <button class="btn" type="button" :disabled="busy || info.adding" data-testid="demo-refresh" @click="refresh">
+            <RefreshCw :size="18" aria-hidden="true" /> Refresh the demo data
+          </button>
+          <button class="btn btn-danger" type="button" :disabled="busy || info.adding" data-testid="demo-remove" @click="remove">
             <Trash2 :size="18" aria-hidden="true" /> Remove the demo club
           </button>
         </p>
@@ -186,6 +226,11 @@ async function remove() {
   padding: var(--space-1) var(--space-2);
   border-bottom: var(--border-width) solid var(--color-border);
   text-align: left;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .links {
   margin: 0;

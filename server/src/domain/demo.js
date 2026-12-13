@@ -391,35 +391,84 @@ export function demoMembers(rng, count, paxIndexOf) {
 }
 
 /**
- * @typedef {{
- *   eventNumber: number, name: string, date: string, locationName: string,
- *   entries: { member: number, runGroup: number }[],
- * }} DemoEvent
- * `entries` name members by their index; `runGroup` is 0 (first heat) or 1 (second heat).
+ * @typedef {{ member: number, runGroup: number }} DemoEntry
+ * A member by their index; `runGroup` is 0 (first heat) or 1 (second heat).
  */
 
 /**
+ * @typedef {{
+ *   eventNumber: number, name: string, date: string, locationName: string,
+ *   entries: DemoEntry[],
+ *   nextDay?: { multiDayName: string, name: string, date: string, entries: DemoEntry[] },
+ * }} DemoEvent
+ * `nextDay` makes the event day 1 of a two-day weekend with combined results (phase-14): the
+ * second day is on the next date, at the same place, for the same points event.
+ */
+
+/**
+ * The season's two-day weekend: the event two before today (so the season ends with two plain
+ * events), its name, and who comes back. Most drivers race both days; a few go home after day 1
+ * and a few come only for day 2, so the combined board shows drivers missing a day.
+ */
+export const DEMO_WEEKEND = Object.freeze({
+  fromEnd: 3,
+  name: 'Summer Championship Weekend',
+  returnRate: 0.9,
+  /** Chance, times their turnout, that a member who skipped day 1 comes for day 2. */
+  newcomerRate: 0.1,
+});
+
+/**
  * The season's events, oldest first: `count` events every two weeks, the last one on `today`.
- * Each member comes with their own turnout; heats split by class, so a class runs together.
+ * Each member comes with their own turnout; heats split by class, so a class runs together. One
+ * past event is a two-day weekend (`DEMO_WEEKEND`) when the season has room for it.
  * @param {() => number} rng
  * @param {readonly DemoMember[]} members
- * @param {{ today: string, count: number }} options `today` is YYYY-MM-DD.
+ * @param {{ today: string, count: number, weekendRng: () => number }} options `today` is
+ *   YYYY-MM-DD. `weekendRng` draws the weekend's second day: a stream of its own, so `rng` gives
+ *   the same draws afterwards as it would without the weekend.
  * @returns {DemoEvent[]}
  */
-export function demoEvents(rng, members, { today, count }) {
+export function demoEvents(rng, members, { today, count, weekendRng }) {
   // Heats by class: the popular classes alternate, so both heats are about the same size.
   const heatOf = new Map(POPULAR.map((cls, i) => [cls.name, i % 2]));
-  return Array.from({ length: count }, (_, i) => ({
+  /** @param {number} member @returns {DemoEntry} */
+  const entry = (member) => ({ member, runGroup: heatOf.get(members[member].className) ?? 0 });
+  /** @type {DemoEvent[]} */
+  const events = Array.from({ length: count }, (_, i) => ({
     eventNumber: i + 1,
     name: `Points Event #${i + 1}`,
     date: addDays(today, -(count - 1 - i) * DEMO_EVENT_SPACING_DAYS),
     locationName: LOCATIONS[i % LOCATIONS.length],
     entries: members.flatMap((m, member) =>
-      i >= m.firstEvent && rng() < m.turnout
-        ? [{ member, runGroup: heatOf.get(m.className) ?? 0 }]
-        : [],
+      i >= m.firstEvent && rng() < m.turnout ? [entry(member)] : [],
     ),
   }));
+  // The weekend's second day is drawn after every event, so the other events stay the same.
+  const w = count - DEMO_WEEKEND.fromEnd;
+  if (w >= 0) {
+    const day1 = events[w];
+    const raced = new Set(day1.entries.map((e) => e.member));
+    const back = day1.entries.filter(() => weekendRng() < DEMO_WEEKEND.returnRate);
+    const newcomers = members.flatMap((m, member) =>
+      !raced.has(member) &&
+      w >= m.firstEvent &&
+      weekendRng() < m.turnout * DEMO_WEEKEND.newcomerRate
+        ? [entry(member)]
+        : [],
+    );
+    events[w] = {
+      ...day1,
+      name: `${DEMO_WEEKEND.name} Day 1`,
+      nextDay: {
+        multiDayName: DEMO_WEEKEND.name,
+        name: `${DEMO_WEEKEND.name} Day 2`,
+        date: addDays(day1.date, 1),
+        entries: [...back, ...newcomers].sort((a, b) => a.member - b.member),
+      },
+    };
+  }
+  return events;
 }
 
 /**

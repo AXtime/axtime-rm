@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// `axtime demo` adds the demo club (services/demo.js) to an install, and `axtime demo remove`
-// takes it away again (phase 6, P6.8; `axtime demo` since P8.2). The server's Demo page does the
-// same without a restart. From the command line, stop the server first or restart it
-// afterwards, so its in-memory view of events stays right.
+// `axtime demo` adds the demo club (services/demo.js) to an install, `axtime demo refresh` puts
+// it back as new, and `axtime demo remove` takes it away again (phase 6, P6.8; `axtime demo`
+// since P8.2). The server's Demo page does the same without a restart. From the command line,
+// stop the server first or restart it afterwards, so its in-memory view of events stays right.
 
 import path from 'node:path';
 import { migrate } from '../db/migrate.js';
@@ -23,6 +23,25 @@ export async function addDemo(dataDir, { now = new Date(), hashParams } = {}) {
   return withDemo(dataDir, hashParams, async (demo) => {
     const done = await demo.add({ today: localDate(now) });
     if (!done.added) return done;
+    return {
+      ok: true,
+      message: `${done.message}\nIn ${dataDir}. Open /c/${done.status?.shortName} and sign in as demo-admin (password "demo"), or see the Demo page.`,
+    };
+  });
+}
+
+/**
+ * Removes the demo club and adds it again, fresh and with today's dates.
+ * @param {string} dataDir
+ * @param {object} [options]
+ * @param {Date} [options.now]
+ * @param {Partial<typeof import('../auth/password.js').SCRYPT_PARAMS>} [options.hashParams]
+ * @returns {Promise<{ ok: boolean, message: string }>}
+ */
+export async function refreshDemo(dataDir, { now = new Date(), hashParams } = {}) {
+  return withDemo(dataDir, hashParams, async (demo) => {
+    const done = await demo.refresh({ today: localDate(now) });
+    if (!done.ok) return done;
     return {
       ok: true,
       message: `${done.message}\nIn ${dataDir}. Open /c/${done.status?.shortName} and sign in as demo-admin (password "demo"), or see the Demo page.`,
