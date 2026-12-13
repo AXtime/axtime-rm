@@ -7,7 +7,7 @@
 //   axtime [start]                         run the server (the default)
 //   axtime doctor                          check this machine; paste the output when asking for help
 //   axtime reset-password <user> [--club <short name>]
-//   axtime demo [remove]                   add (or remove) the demo club
+//   axtime demo [refresh|remove]           add (refresh, or remove) the demo club
 //   axtime backup [--out <file>] | restore <file>   (P8.5)
 //   axtime import-rm <backup> [--club <short name>] [--dry-run] [--cone-penalty scored|setting]  (P9.4)
 //   axtime install-service | uninstall-service   start with the computer (P8.3, ADR 004)
@@ -34,6 +34,7 @@ Commands:
                            --owner when more than one account has that name).
   demo                     Add the demo club: made-up members, a season of events and
                            today's event, to try things out beside your own club.
+  demo refresh             Remove the demo club and add it again, fresh, with today's dates.
   demo remove              Remove the demo club again (no other club is touched).
   backup [--out <file>]    Make a backup now (kept in the data folder's backups folder).
   restore <file>           Restore a backup (.axtbak), or a USB live backup (the drive, its
@@ -162,11 +163,16 @@ export async function runCli(argv, io) {
       return done.ok ? 0 : 1;
     }
     case 'demo': {
-      if (rest.length > 1 || (rest.length === 1 && rest[0] !== 'remove')) {
-        return usage(io, 'demo takes no arguments, or "remove"');
+      if (rest.length > 1 || (rest.length === 1 && !['remove', 'refresh'].includes(rest[0]))) {
+        return usage(io, 'demo takes no arguments, "refresh" or "remove"');
       }
-      const { addDemo, removeDemo } = await import('./cli/demo.js');
-      const done = rest[0] === 'remove' ? await removeDemo(dataDir) : await addDemo(dataDir);
+      const { addDemo, refreshDemo, removeDemo } = await import('./cli/demo.js');
+      const done =
+        rest[0] === 'remove'
+          ? await removeDemo(dataDir)
+          : rest[0] === 'refresh'
+            ? await refreshDemo(dataDir)
+            : await addDemo(dataDir);
       (done.ok ? io.out : io.err)(done.message);
       return done.ok ? 0 : 1;
     }

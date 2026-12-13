@@ -8,8 +8,8 @@ import { AddDemoSchema, DemoTimerSchema } from './schemas/demo.js';
 import { parseBody } from './validate.js';
 
 /**
- * The demo club (services/demo.js) and its timer (services/demoTimer.js): what there is, adding
- * and removing it (the install owner only), and starting or stopping the demo timer (whoever
+ * The demo club (services/demo.js) and its timer (services/demoTimer.js): what there is, adding,
+ * refreshing and removing it (the install owner only), and starting or stopping the demo timer (whoever
  * may time the demo club's event).
  *
  * @param {object} deps
@@ -70,6 +70,22 @@ export function demoRouter({ demo, demoTimer, clock = Date.now, hold }) {
       throw new HttpError('conflict', done.message);
     }
     res.status(done.added ? 201 : 200).json({ message: done.message, ...view(req) });
+  });
+
+  // Refresh: take the demo club away and add it again, fresh and with today's dates.
+  router.post('/demo/refresh', requirePermission('clubs.create'), async (req, res) => {
+    const { today } = parseBody(AddDemoSchema, req.body ?? {});
+    if (demo.adding) throw new HttpError('conflict', 'The demo club is still being added.');
+    demoTimer.stop();
+    const release = hold?.();
+    let done;
+    try {
+      done = await demo.refresh({ today: today ?? localDate(new Date(clock())) });
+    } finally {
+      release?.();
+    }
+    if (!done.ok) throw new HttpError('conflict', done.message);
+    res.json({ message: done.message, ...view(req) });
   });
 
   router.delete('/demo', requirePermission('clubs.create'), (req, res) => {

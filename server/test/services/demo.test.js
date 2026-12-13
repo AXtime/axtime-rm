@@ -321,6 +321,36 @@ test('removing the demo deletes its course maps and keeps other clubs’ maps', 
   assert.equal(existsSync(path.join(uploads, 'events', String(real.id), 'map.png')), true);
 });
 
+test('refresh puts the demo back as new, and touches no other club', async (t) => {
+  const { demo, db } = setup(t);
+  const real = aClub(db, { shortName: 'real' });
+  const season = aSeason(db, real.id);
+  const realEvent = anEvent(db, { clubId: real.id, seasonId: season.id });
+  aParticipant(db, realEvent.id);
+  await demo.add({ today: TODAY });
+  const before = /** @type {import('../../src/services/demo.js').DemoStatus} */ (demo.status());
+  const firstCounts = counts(db, before.clubId);
+  aMember(db, before.clubId, { firstName: 'Added', lastName: 'Later' });
+
+  const refreshing = demo.refresh({ today: '2026-06-20' });
+  // Not again while the first refresh is adding the demo back.
+  assert.equal((await demo.refresh({ today: TODAY })).ok, false);
+  const done = await refreshing;
+  assert.equal(done.ok, true);
+  assert.equal(done.added, true);
+  assert.match(done.message, /^Refreshed "Demo Autocross Club"/);
+  const after = /** @type {import('../../src/services/demo.js').DemoStatus} */ (demo.status());
+  assert.equal(clubsRepo(db).count(), 2);
+  const { runs: _r1, ...firstRest } = firstCounts;
+  const { runs: _r2, ...afterRest } = counts(db, after.clubId);
+  assert.deepEqual(afterRest, firstRest, 'the member added in the demo is gone');
+  const today = eventsRepo(db).getById(/** @type {number} */ (after.todayEventId));
+  assert.equal(today?.date, '2026-06-20');
+  // The real club is as it was.
+  assert.ok(clubsRepo(db).getById(real.id));
+  assert.equal(participantsRepo(db).listByEvent(realEvent.id).length, 1);
+});
+
 test('a failed add takes away the half-made demo club', async (t) => {
   const { db, timing } = setup(t);
   const demo = createDemoService({

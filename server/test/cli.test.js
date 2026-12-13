@@ -179,6 +179,12 @@ test('demo needs the setup wizard, then adds the demo club once; demo remove tak
   assert.match(first.out, /demo-admin/);
   assert.match((await run(['demo'], dir)).out, /already a demo club/);
   assert.equal((await run(['demo', 'nonsense'], dir)).code, 2);
+  const refreshed = await run(['demo', 'refresh'], dir);
+  assert.equal(refreshed.code, 0);
+  assert.match(refreshed.out, /Refreshed "Demo Autocross Club"/);
+  withDb(dir, (db) => {
+    assert.equal(clubsRepo(db).count(), 1);
+  });
   const removed = await run(['demo', 'remove'], dir);
   assert.equal(removed.code, 0);
   assert.match(removed.out, /Removed the demo club/);

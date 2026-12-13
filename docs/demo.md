@@ -33,5 +33,8 @@ The demo timer runs today's event by itself, so every screen and phone has somet
 
 Start it from the Demo club page or today's event page (owner, demo admins and the demo Time Keeper). **Speed** runs it 2× or 5× faster. It stops when AXti.me stops, and it never drives any other club's event.
 
+## Refreshing it
+After people have tried things in the demo (registered drivers, edited runs, changed settings), the install owner can put it back as new: **Refresh the demo data** on the Demo club page, or `axtime demo refresh`. This removes the demo club, as below, and adds it again straight away with today's dates, so today's event is today again and the PINs work for another week. The demo timer stops, and anyone using a demo login or PIN is signed out. Your own clubs are not touched. It takes as long as adding it.
+
 ## Removing it
 **Remove the demo club** on the Demo club page (install owner only), or `axtime demo remove`. This deletes the demo club with its members, events, results, logins and history, and signs out anyone using a demo login or PIN. Your own clubs are not touched. You can add the demo again any time; it comes back the same, with today's date.

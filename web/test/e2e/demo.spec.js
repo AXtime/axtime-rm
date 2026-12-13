@@ -2,7 +2,7 @@
 import { ADMIN } from './accounts.js';
 import { expect, test } from './fixtures.js';
 
-test('the owner adds the demo club, runs its timer, and removes it in one click', async ({
+test('the owner adds the demo club, runs its timer, refreshes it, and removes it in one click', async ({
   page,
   outsideRequests,
 }) => {
@@ -36,6 +36,15 @@ test('the owner adds the demo club, runs its timer, and removes it in one click'
   await page.goto('/demo');
   await page.getByRole('button', { name: 'Stop' }).click();
   await expect(page.getByTestId('demo-timer-status')).toContainText('Stopped');
+
+  // Refresh puts the demo back as new (the timer is stopped, a fresh club and today's event).
+  await page.getByTestId('demo-refresh').click();
+  await page
+    .getByRole('dialog', { name: 'Refresh the demo data?' })
+    .getByRole('button', { name: 'Refresh the demo data' })
+    .click();
+  await expect(page.getByText(/Refreshed "Demo Autocross Club"/)).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId('demo-club')).toBeVisible();
 
   await page.getByTestId('demo-remove').click();
   await page

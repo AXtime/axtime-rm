@@ -205,6 +205,23 @@ export function createDemoService({
     },
 
     /**
+     * Refreshes the demo data: removes the demo club (as `remove` does, so no other club is
+     * touched) and adds it again with today's dates, as if it had never been used. With no demo
+     * club it just adds one. Refused while the demo is being added.
+     * @param {{ today: string }} options Today's date, YYYY-MM-DD, in the club's time zone.
+     * @returns {Promise<{ ok: boolean, added: boolean, message: string, status: DemoStatus | null }>}
+     */
+    async refresh({ today }) {
+      if (adding) {
+        return { ok: false, added: false, message: 'The demo club is being added.', status: null };
+      }
+      const removed = removeClub();
+      const done = await this.add({ today });
+      if (!removed || !done.added) return done;
+      return { ...done, message: done.message.replace(/^Added/, 'Refreshed') };
+    },
+
+    /**
      * Removes the demo club and everything in it. Other clubs are never touched.
      * @returns {{ removed: boolean }}
      */
