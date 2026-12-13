@@ -117,6 +117,11 @@ async function signInWithPin() {
   }
 }
 
+async function logOutAndStart() {
+  await auth.logout();
+  await loadInfo();
+}
+
 /** Visitors without a role get an upload session when they send their first photo. */
 async function ensureSession() {
   if (info.value?.signedIn) return;
@@ -247,6 +252,16 @@ watch(eventId, (id) => {
       title="Not today"
       text="Photos can be sent on the event’s day."
     />
+
+    <AuthCard v-else-if="info?.otherSignIn" title="Send photos" :subtitle="event.name">
+      <p data-testid="photo-other-sign-in">
+        This phone is signed in for something else. Sending photos here would end that sign-in, so log
+        out first if you’re done with it.
+      </p>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="button" @click="logOutAndStart">Log out</button>
+      </div>
+    </AuthCard>
 
     <AuthCard v-else-if="info?.needsPin && !info.signedIn" title="Send photos" :subtitle="event.name">
       <p class="muted">Enter the Photo PIN from the sign at the event.</p>

@@ -15,10 +15,10 @@ import EmptyState from '../../components/EmptyState.vue';
 import FormField from '../../components/FormField.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import { formatEventDate } from '../../eventForm.js';
+import { uploadPageUrl } from '../../photoUploads.js';
 import { useClubsStore } from '../../stores/clubs.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
-import { uploadPageUrl } from '../../photoUploads.js';
 import { pinLoginUrl } from '../../workers.js';
 
 /** PIN roles that only make sense while the club takes photos (phase-13). */

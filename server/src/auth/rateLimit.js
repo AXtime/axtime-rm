@@ -98,14 +98,21 @@ function options(message, code) {
  * @returns {import('express').RequestHandler}
  */
 export function apiRateLimit({ anonymous, session }) {
+  // A photo upload session (phase-13) is open to anyone at the event, so it counts as not
+  // logged in: per address, with the anonymous limit.
+  /** @param {import('express').Request} req */
+  const counted = (req) => {
+    const auth = authOf(req);
+    return auth && auth.role !== 'photo_uploader' ? auth : null;
+  };
   return rateLimit({
     ...options('Too many requests from this device. Wait a minute and try again.', 'conflict'),
-    limit: (req) => (authOf(req) ? session : anonymous),
+    limit: (req) => (counted(req) ? session : anonymous),
     keyGenerator: (req) => {
-      const auth = authOf(req);
+      const auth = counted(req);
       return auth ? `session:${auth.session.id}` : `address:${ipKeyGenerator(req.ip ?? '', false)}`;
     },
-    skip: (req) => (authOf(req) ? session : anonymous) === 0,
+    skip: (req) => (counted(req) ? session : anonymous) === 0,
   });
 }
 

@@ -5,7 +5,6 @@
      them on a laptop. -->
 <script setup>
 import {
-  ImagePlus,
   CalendarPlus,
   Car,
   ClipboardCheck,
@@ -13,6 +12,7 @@ import {
   Clock,
   Flag,
   Gauge,
+  ImagePlus,
   KeyRound,
   ListOrdered,
   Map as MapIcon,

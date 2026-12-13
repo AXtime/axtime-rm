@@ -86,7 +86,9 @@ export function sessionStore(db) {
       if (userId == null) {
         const limit = now + workerSessionTtlMs(role);
         end = Math.min(end, limit);
-        Object.assign(session, { expiresAt: end, endsWithPin: end < limit });
+        session.expiresAt = end;
+        // Only a PIN sign-in can end with its PIN; an upload session ends with the event's day.
+        if (workerPinId != null) session.endsWithPin = end < limit;
       }
       repo.insert({ id, userId, workerPinId, clubId, eventId, role, expiresAt: end, userAgent });
       return { token, session };
@@ -131,7 +133,7 @@ export function sessionStore(db) {
       /** @type {Session} */
       const session = { ...rest, expiresAt };
       if (renewed) session.renewed = true;
-      if (row.userId == null) session.endsWithPin = endsWithPin;
+      if (row.workerPinId != null) session.endsWithPin = endsWithPin;
       return session;
     },
 

@@ -299,7 +299,8 @@ test('who waits: the Photographer and admins never; volunteers by setting; appro
 });
 
 test('the Photographer sees every photo and the original; the public only approved ones', async (t) => {
-  const { url, event, entry, db, guest, upload, putCopy, pinFor, pinLogin } = await setup(t);
+  const { url, event, entry, db, guest, upload, putCopy, pinFor, pinLogin, loginAs } =
+    await setup(t);
   const visitor = await guest();
   const waiting = await upload(visitor, { participantIds: [entry] });
   const photographer = await pinLogin('photographer', await pinFor('boss', 'photographer'));
@@ -353,10 +354,30 @@ test('the Photographer sees every photo and the original; the public only approv
 
   // The Photographer may remove any event photo.
   assert.equal((await photographer.del(`/photos/${waiting.id}`)).status, 200);
+  // Car photos' originals stay with the event's admins.
+  const stored = /** @type {import('../../src/db/repos/photos.js').Photo} */ (
+    photosRepo(db).getById(approved.id)
+  );
+  const car = photosRepo(db).create({
+    clubId: stored.clubId,
+    eventId: event.id,
+    kind: 'vehicle',
+    participantId: entry,
+  });
+  photosRepo(db).update(car.id, { status: 'approved', originalFile: stored.originalFile });
+  /** @param {{ cookie: string | null }} who */
+  const carOriginal = async (who) =>
+    (
+      await fetch(`${url}/api/v1/photos/${car.id}/original.jpg`, {
+        headers: { cookie: String(who.cookie) },
+      })
+    ).status;
+  assert.equal(await carOriginal(photographer), 404);
+  assert.equal(await carOriginal(await loginAs('boss')), 200);
 });
 
 test('limits: 50 photos an hour per session and per device; the waiting cap', async (t) => {
-  const { db, club, event, guest } = await setup(t);
+  const { db, club, event, guest, putCopy } = await setup(t);
   const photos = photosRepo(db);
   const visitor = await guest();
   const session = sessionIdOf(visitor);
@@ -388,8 +409,16 @@ test('limits: 50 photos an hour per session and per device; the waiting cap', as
   assert.equal((await visitor.post(`/events/${event.id}/photos`, { kind: 'event' })).status, 201);
   db.prepare('DELETE FROM photos').run();
 
+  // A photo started just under the cap can't send copies past it.
+  const started = await visitor.post(`/events/${event.id}/photos`, { kind: 'event' });
+  assert.equal(started.status, 201);
   const big = photos.create({ clubId: club.id, eventId: event.id, kind: 'event' });
-  photos.update(big.id, { status: 'waiting', originalBytes: UPLOAD_LIMITS.waitingBytesPerEvent });
+  photos.update(big.id, {
+    status: 'waiting',
+    originalBytes: UPLOAD_LIMITS.waitingBytesPerEvent - 10,
+  });
+  assert.equal((await putCopy(visitor, started.body.photo.id, 'display')).status, 409);
+  photos.update(big.id, { originalBytes: UPLOAD_LIMITS.waitingBytesPerEvent });
   assert.equal((await visitor.post(`/events/${event.id}/photos`, { kind: 'event' })).status, 409);
 });
 
@@ -477,4 +506,42 @@ test('photo streams: approved photos to everyone, every photo to approvers', asy
     [approved.id],
   );
   assert.equal(publicMessages[0].photo.uploadSession, undefined);
+});
+
+test('a sign-in for something else is never replaced by an upload session', async (t) => {
+  const { url, db, club, event } = await setup(t);
+  const season = aSeason(db, club.id);
+  const dayTwo = anEvent(db, { clubId: club.id, seasonId: season.id }, { date: today() });
+  const boss = apiClient(url);
+  await boss.post('/auth/login', { username: 'boss', password: PASSWORD });
+  const made = await boss.post(`/events/${dayTwo.id}/worker-pins`, { roles: ['time_keeper'] });
+  const keeper = apiClient(url);
+  await keeper.post(`/events/${dayTwo.id}/worker-login`, {
+    role: 'time_keeper',
+    pin: made.body.items[0].pin,
+  });
+  const cookie = keeper.cookie;
+  const info = await keeper.get(`/events/${event.id}/photo-upload`);
+  assert.equal(info.body.otherSignIn, true);
+  assert.equal(info.body.signedIn, false);
+  const refused = await keeper.post(`/events/${event.id}/photo-sessions`, {});
+  assert.equal(refused.status, 409);
+  assert.equal(keeper.cookie, cookie);
+  assert.equal((await keeper.get('/auth/me')).body.role, 'time_keeper');
+});
+
+test('upload sessions count against the anonymous rate limit, by address', async (t) => {
+  const { url, running } = await startTestServer(t, { env: { AXTIME_RATE_LIMIT: '5' } });
+  const { db } = running;
+  const club = aClub(db, { shortName: 'home' });
+  clubsRepo(db).update(club.id, { settings: { photos: { enabled: true } } });
+  const season = aSeason(db, club.id);
+  const event = anEvent(db, { clubId: club.id, seasonId: season.id }, { date: today() });
+  const visitor = apiClient(url);
+  assert.equal((await visitor.post(`/events/${event.id}/photo-sessions`, {})).status, 201);
+  let limited = false;
+  for (let i = 0; i < 10 && !limited; i += 1) {
+    limited = (await visitor.get(`/events/${event.id}/photo-upload`)).status === 429;
+  }
+  assert.equal(limited, true);
 });

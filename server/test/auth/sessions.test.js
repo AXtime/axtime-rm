@@ -229,3 +229,15 @@ test('a photo upload session (no user, no PIN) has a fixed end, at most 12 hours
   assert.equal(store.load(token), null);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get()?.n, 0);
 });
+
+test('an upload session that ends with the event day doesn’t claim to end with a PIN', (t) => {
+  const { store, club, clock } = setup(t);
+  const { token, session } = store.create({
+    userId: null,
+    role: 'photo_uploader',
+    clubId: club.id,
+    expiresAt: clock.now + 60 * 60 * 1000,
+  });
+  assert.equal(session.endsWithPin, undefined);
+  assert.equal(store.load(token)?.endsWithPin, undefined);
+});

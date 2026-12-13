@@ -16,8 +16,8 @@ import { cleanJpeg, JPEG_PROBLEMS } from '../domain/photos/jpeg.js';
 import { PHOTO_LIMITS, photoSettingsOf } from '../domain/photos/settings.js';
 import { HOUR_MS, statusWhenDone, UPLOAD_LIMITS, uploadWindow } from '../domain/photos/uploads.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
-import { eventPhotoViews, photoView, REVIEW_STATUSES } from '../services/photoViews.js';
 import { copyCarPhotoFiles } from '../services/photos.js';
+import { eventPhotoViews, photoView, REVIEW_STATUSES } from '../services/photoViews.js';
 import { HttpError } from './errors.js';
 import { CreatePhotoSchema, PhotoSessionSchema } from './schemas/photos.js';
 import { parseBody } from './validate.js';
@@ -219,12 +219,16 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
     const guest = !signedIn || auth?.role === 'photo_uploader';
     const moderator = can(auth, 'photos.moderate', scope);
     const { opensAt, closesAt } = uploadWindow(event.date, localMidnight);
+    // Signed in for something else (another event's role, another club): an upload session
+    // would replace that sign-in, so the page asks them to log out first.
+    const otherSignIn = Boolean(auth) && !signedIn && auth?.role !== 'photo_uploader';
     const now = db.clock();
     return {
       settings,
       signedIn,
       guest,
       moderator,
+      otherSignIn,
       // A session from before the club asked for the Photo PIN no longer counts.
       pinMissing:
         settings?.uploads === 'pin' &&
@@ -261,6 +265,7 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
       needsPin: info.settings?.uploads === 'pin',
       // Whether this visitor can send photos now: a volunteer's role, or an upload session.
       signedIn: info.signedIn && !info.pinMissing,
+      otherSignIn: info.otherSignIn,
       needsApproval: info.needsApproval,
       open: info.open,
       opensAt: info.opensAt,
@@ -288,6 +293,12 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
     if (info.signedIn && !info.pinMissing) {
       res.json({ ok: true, created: false });
       return;
+    }
+    if (info.otherSignIn) {
+      throw new HttpError(
+        'conflict',
+        'You’re signed in for something else. Log out to send photos here.',
+      );
     }
     if (info.settings.uploads === 'pin') {
       throw new HttpError('conflict', 'Enter the event’s Photo PIN to send photos');
@@ -476,6 +487,20 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
             if (!current || current.status === 'rejected') {
               throw new HttpError('conflict', 'This photo was removed');
             }
+            // The waiting cap counts what arrives too: records started just under the cap, or an
+            // original sent after its photo is waiting, can't take it past the limit.
+            if (
+              current.kind === 'event' &&
+              ['uploading', 'waiting'].includes(current.status) &&
+              uploadInfo(req, eventById(/** @type {number} */ (current.eventId))).needsApproval &&
+              photos.waitingBytes(/** @type {number} */ (current.eventId)) + saved.bytes >
+                UPLOAD_LIMITS.waitingBytesPerEvent
+            ) {
+              throw new HttpError(
+                'conflict',
+                'Too many photos are waiting for approval. Try again once they are checked.',
+              );
+            }
             /** @type {Partial<import('../db/repos/photos.js').Photo>} */
             const changes = {
               [names.file]: saved.file,
@@ -587,7 +612,9 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
       /** @type {readonly import('../auth/permissions.js').Permission[]} */
       const viewers =
         copy === 'original'
-          ? ['events.manage', 'photos.moderate']
+          ? photo.kind === 'event'
+            ? ['events.manage', 'photos.moderate']
+            : ['events.manage']
           : photo.kind === 'event'
             ? ['photos.moderate']
             : photo.eventId === null

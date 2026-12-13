@@ -70,6 +70,8 @@ export const photoUrl = (id, copy) => `/api/v1/photos/${id}/${copy}.jpg`;
  * @property {boolean} enabled Photos are on for this club.
  * @property {boolean} needsPin Only people with the event's Photo PIN may send photos.
  * @property {boolean} signedIn This visitor can send photos now.
+ * @property {boolean} otherSignIn Signed in for something else (another event's role, another
+ *   club), which an upload session would replace.
  * @property {boolean} needsApproval This visitor's photos wait for an approver.
  * @property {boolean} open It is the event's day (visitors without a role send only then).
  * @property {number} opensAt

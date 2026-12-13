@@ -4,10 +4,10 @@ import { authResolver } from '../auth/middleware.js';
 import { can } from '../auth/permissions.js';
 import { limitsOf } from '../auth/rateLimit.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { eventPhotoViews } from '../services/photoViews.js';
 import { EVENTS, STREAMS } from './events.js';
 import { roomFor } from './hub.js';
 import { socketLimits } from './limits.js';
-import { eventPhotoViews } from '../services/photoViews.js';
 import { regSnapshotOf } from './snapshots.js';
 
 // Event streams and resync (conventions §6): clients join `event:<id>:<stream>` rooms and get
