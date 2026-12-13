@@ -17,9 +17,11 @@ import {
   planRegistrationImport,
   REG_FIELDS,
 } from '../domain/importers/registrationCsv.js';
+import { photoSettingsOf } from '../domain/photos/settings.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
 import { regSnapshotOf } from '../realtime/snapshots.js';
 import { carryOverService } from '../services/carryOver.js';
+import { giveSavedCarPhoto } from '../services/photos.js';
 import { SETTLED } from '../services/timing.js';
 import { HttpError } from './errors.js';
 import { carPhotoShown } from './photos.js';
@@ -80,12 +82,31 @@ const REQUIRED_MISSING = 'Choose the first name, last name, car number and class
  *   Refreshes public results viewers after a change to who is entered (names, numbers, classes,
  *   run groups), rescores after a driver is removed, and combines a multi-day event's days again
  *   after an entry or its link to the day before changed.
+ * @param {import('../services/photos.js').PhotoFiles} [deps.photoFiles] With it, a new entry (or
+ *   one whose car changes) for a member's car with a saved photo starts with that photo (P13.3).
  * @returns {import('express').Router}
  */
-export function participantsRouter({ db, hub, timing }) {
+export function participantsRouter({ db, hub, timing, photoFiles }) {
   const router = Router();
   const events = eventsRepo(db);
   const clubs = clubsRepo(db);
+
+  /**
+   * The entry with its member car's saved photo when it has none yet and photos are on (P13.3).
+   * A failure here only means no photo; the entry is saved either way.
+   * @param {import('../db/repos/participants.js').Participant} entry
+   * @param {number} clubId
+   */
+  function withSavedPhoto(entry, clubId) {
+    if (!photoFiles || entry.memberId === null || entry.vehiclePhotoId !== null) return entry;
+    const club = clubs.getById(clubId);
+    if (!club || !photoSettingsOf(club).enabled) return entry;
+    try {
+      return giveSavedCarPhoto({ db, files: photoFiles, participantId: entry.id }) ?? entry;
+    } catch {
+      return entry;
+    }
+  }
   const members = membersRepo(db);
   const participants = participantsRepo(db);
   const runGroups = runGroupsRepo(db);
@@ -446,10 +467,11 @@ export function participantsRouter({ db, hub, timing }) {
         participants.getById(id)
       );
     });
+    const created = withSavedPhoto(participant, event.clubId);
     // `seq` lets the client tell whether the live stream already brought something newer.
-    const seq = hub.publish(event.id, STREAMS.REG, EVENTS.REG_UPSERT, { participant });
+    const seq = hub.publish(event.id, STREAMS.REG, EVENTS.REG_UPSERT, { participant: created });
     refreshResults(event.id);
-    res.status(201).json({ participant, seq });
+    res.status(201).json({ participant: created, seq });
   });
 
   router.post('/events/:id/participants/import', onEvent, (req, res) => {
@@ -644,7 +666,12 @@ export function participantsRouter({ db, hub, timing }) {
 
   router.patch('/participants/:id', onCheckinEdit, (req, res) => {
     const changes = parseBody(UpdateParticipantSchema, req.body);
-    const { participant, eventId, classChanged } = db.transaction(() => {
+    const {
+      participant: changed,
+      eventId,
+      classChanged,
+      carChanged,
+    } = db.transaction(() => {
       const current = participantOf(req);
       const event = eventById(current.eventId);
       const scope = { clubId: event.clubId, eventId: event.id };
@@ -702,8 +729,18 @@ export function participantsRouter({ db, hub, timing }) {
         participant: updated,
         eventId: event.id,
         classChanged: className !== current.className,
+        carChanged:
+          updated !== null &&
+          ['carYear', 'carMake', 'carModel', 'carColor'].some(
+            (key) =>
+              updated[/** @type {'carYear'} */ (key)] !== current[/** @type {'carYear'} */ (key)],
+          ),
       };
     });
+    // Only when the car really changed (a saved car picked at check-in), so a photo someone
+    // removed doesn't come back with an unrelated edit (forms send the car every time).
+    const updated = /** @type {import('../db/repos/participants.js').Participant} */ (changed);
+    const participant = carChanged ? withSavedPhoto(updated, eventById(eventId).clubId) : updated;
     const seq = hub.publish(eventId, STREAMS.REG, EVENTS.REG_UPSERT, { participant });
     // A new class brings a new PAX index and class group: rescore the event (and any later days
     // of a multi-day event) now rather than at its next timed run.

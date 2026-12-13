@@ -132,3 +132,16 @@ test('fromMemberForm maps API errors for kept rows back to the rows on screen', 
     },
   );
 });
+
+test('a car row keeps its saved photo for show and never sends it', () => {
+  const form = toMemberForm({
+    ...MEMBER,
+    cars: [{ year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red', description: '', photoId: 7 }],
+  });
+  assert.equal(form.cars[0].photoId, 7);
+  form.cars.push({ year: '', make: '', model: '', color: '', description: '', photoId: null });
+  const { body } = fromMemberForm(form);
+  assert.deepEqual(/** @type {any} */ (body).cars, [
+    { year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red', description: '' },
+  ]);
+});

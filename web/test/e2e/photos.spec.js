@@ -43,8 +43,20 @@ test('tech takes a car photo; it shows on the car and in the entry list', async 
       })
     ).json()
   ).event;
+  // A member, so the photo can be kept for their car next time (P13.3).
+  const member = (
+    await (
+      await api.post(`/api/v1/clubs/${clubId}/members`, {
+        data: {
+          firstName: 'Casey',
+          lastName: 'Photo',
+          cars: [{ year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red', description: '' }],
+        },
+      })
+    ).json()
+  ).member;
   await api.post(`/api/v1/events/${event.id}/participants`, {
-    data: { firstName: 'Casey', lastName: 'Photo', carNumber: '42', className: 'SS' },
+    data: { memberId: member.id, carNumber: '42', className: 'SS' },
   });
 
   await page.goto(`/c/${shortName}/events/${event.id}`);
@@ -72,7 +84,11 @@ test('tech takes a car photo; it shows on the car and in the entry list', async 
   const view = page.getByRole('dialog', { name: 'Car 42' });
   await expect(view.getByRole('img', { name: 'Photo of car 42' })).toBeVisible();
   await expect(view.getByRole('button', { name: 'Retake' })).toBeVisible();
+  await view.getByRole('button', { name: 'Use for this car next time' }).click();
+  await expect(page.getByTestId('toasts')).toContainText('Saved for car 42 next time');
   await page.keyboard.press('Escape');
+  const saved = await (await api.get(`/api/v1/members/${member.id}`)).json();
+  expect(saved.member.cars[0].photoId).not.toBeNull();
 
   // Anyone's entry list carries the photo while the driver hasn't opted out.
   const publicList = await (

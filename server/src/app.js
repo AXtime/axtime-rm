@@ -235,7 +235,7 @@ export function createApp({
     api.use(eventsRouter({ db, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing }));
     api.use(exportsRouter({ db, clock }));
-    api.use(participantsRouter({ db, hub, timing }));
+    api.use(participantsRouter({ db, hub, timing, photoFiles }));
     if (photoFiles) api.use(photosRouter({ db, hub, files: photoFiles }));
     api.use(classRunGroupsRouter({ db, hub, timing }));
     api.use(

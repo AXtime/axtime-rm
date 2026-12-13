@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { memberCarsRepo } from '../../src/db/repos/memberCars.js';
+import { membersRepo } from '../../src/db/repos/members.js';
 import { participantsRepo } from '../../src/db/repos/participants.js';
 import { photosRepo } from '../../src/db/repos/photos.js';
 import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS } from '../../src/domain/photos/settings.js';
@@ -14,7 +16,7 @@ import {
   REJECTED_KEEP_MS,
   UNFINISHED_KEEP_MS,
 } from '../../src/services/photos.js';
-import { aClub, anEvent, aParticipant, aSeason } from '../builders.js';
+import { aClub, aMember, anEvent, aParticipant, aSeason } from '../builders.js';
 import { testDb } from '../helpers/db.js';
 import { tempDir } from '../helpers/tmp.js';
 
@@ -116,6 +118,36 @@ test('a car photo goes when its entry is removed', (t) => {
   assert.equal(photos.getById(photo.id), null);
   assert.equal(existsSync(files.resolve(d.file)), false);
   assert.ok(photos.getById(kept.id));
+});
+
+test('a saved car photo goes once no member’s car points at it', (t) => {
+  const db = testDb(t);
+  const club = aClub(db);
+  const files = createPhotoFiles({ dataDir: tempDir(t), freeBytes: () => 0 });
+  const photos = photosRepo(db);
+  const member = aMember(db, club.id, {
+    cars: [{ year: null, make: 'Mazda', model: 'MX-5', color: '', description: '' }],
+  });
+  const make = () => {
+    const photo = photos.create({ clubId: club.id, eventId: null, kind: 'vehicle' });
+    const d = files.write('members', 'display', Buffer.from('d'));
+    photos.update(photo.id, { status: 'approved', displayFile: d.file });
+    return { id: photo.id, file: d.file };
+  };
+  const used = make();
+  const loose = make();
+  const cars = memberCarsRepo(db);
+  cars.setPhoto(/** @type {{ id: number }} */ (cars.find(member.id, member.cars[0])).id, used.id);
+
+  assert.equal(clearStalePhotos({ db, files }), 1);
+  assert.equal(photos.getById(loose.id), null);
+  assert.equal(existsSync(files.resolve(loose.file)), false);
+  assert.ok(photos.getById(used.id));
+
+  // The member's car is removed: its photo goes at the next clearing.
+  membersRepo(db).update(member.id, { cars: [] });
+  assert.equal(clearStalePhotos({ db, files }), 1);
+  assert.equal(photos.getById(used.id), null);
 });
 
 test('photoStorage reports bytes held and free space', (t) => {

@@ -5,11 +5,15 @@ import { can } from '../auth/permissions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { memberCarsRepo } from '../db/repos/memberCars.js';
+import { membersRepo } from '../db/repos/members.js';
 import { participantsRepo } from '../db/repos/participants.js';
 import { photosRepo } from '../db/repos/photos.js';
+import { MEMBER_LIMITS } from '../domain/members/merge.js';
 import { cleanJpeg, JPEG_PROBLEMS } from '../domain/photos/jpeg.js';
 import { PHOTO_LIMITS, photoSettingsOf } from '../domain/photos/settings.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
+import { copyCarPhotoFiles } from '../services/photos.js';
 import { HttpError } from './errors.js';
 import { CreatePhotoSchema } from './schemas/photos.js';
 import { parseBody } from './validate.js';
@@ -20,6 +24,13 @@ export const CAR_PHOTO_PERMISSIONS = /** @type {const} */ ([
   'checkin.drivers',
   'tech.inspect',
 ]);
+
+/**
+ * Who sees and removes a member's saved car photo (P13.3): staff at the club. Event PIN sessions
+ * (check-in, tech) may save a photo for a member's car, which is what those desks see, but can't
+ * browse members' saved photos; the member desk can undo a wrong one on the member page.
+ */
+const SAVED_PHOTO_PERMISSIONS = /** @type {const} */ (['members.manage', ...CAR_PHOTO_PERMISSIONS]);
 
 /** Volunteers who see every car photo of their event, opted out or not (phase-13). */
 export const VOLUNTEER_VIEW = /** @type {const} */ ([
@@ -90,6 +101,8 @@ export function photosRouter({ db, hub, files }) {
   const events = eventsRepo(db);
   const participants = participantsRepo(db);
   const photos = photosRepo(db);
+  const members = membersRepo(db);
+  const memberCars = memberCarsRepo(db);
 
   /** @param {import('express').Request} req */
   const actorOf = (req) => {
@@ -107,7 +120,14 @@ export function photosRouter({ db, hub, files }) {
   /** @param {import('express').Request} req */
   function photoOf(req) {
     const photo = photos.getById(Number(req.params.id));
-    if (!photo || photo.eventId === null) throw new HttpError('not_found', 'Photo not found');
+    if (!photo) throw new HttpError('not_found', 'Photo not found');
+    return photo;
+  }
+
+  /** An event's photo, not a member's saved car photo. @param {import('express').Request} req */
+  function eventPhotoOf(req) {
+    const photo = photoOf(req);
+    if (photo.eventId === null) throw new HttpError('not_found', 'Photo not found');
     return photo;
   }
 
@@ -125,7 +145,13 @@ export function photosRouter({ db, hub, files }) {
   /** @param {import('express').Request} req @param {import('../db/repos/photos.js').Photo} photo */
   function assertCanChange(req, photo) {
     const auth = authOf(req);
-    const wanted = photo.kind === 'vehicle' ? CAR_PHOTO_PERMISSIONS : [];
+    // A member's saved car photo (no event) is also the member desk's to remove.
+    const wanted =
+      photo.kind !== 'vehicle'
+        ? []
+        : photo.eventId === null
+          ? [...SAVED_PHOTO_PERMISSIONS]
+          : CAR_PHOTO_PERMISSIONS;
     if (!wanted.some((perm) => can(auth, perm, scopeOf(photo)))) {
       throw new HttpError('forbidden', 'You do not have permission to do that');
     }
@@ -182,12 +208,12 @@ export function photosRouter({ db, hub, files }) {
     router.put(
       `/photos/:id/${copy}`,
       requirePermission([...CAR_PHOTO_PERMISSIONS], {
-        resolve: (req) => scopeOf(photoOf(req)),
+        resolve: (req) => scopeOf(eventPhotoOf(req)),
       }),
       express.raw({ type: () => true, limit: PHOTO_LIMITS[copy].maxBytes }),
       (req, res) => {
         // Checked again with the body in: the photo could have been removed while it uploaded.
-        const before = photoOf(req);
+        const before = eventPhotoOf(req);
         assertCanChange(req, before);
         if (before.status === 'rejected') throw new HttpError('conflict', 'This photo was removed');
         if (copy !== 'original' && before.status !== 'uploading') {
@@ -305,7 +331,10 @@ export function photosRouter({ db, hub, files }) {
       const allowed =
         copy === 'original'
           ? can(auth, 'events.manage', scopeOf(photo))
-          : visibleToAll || VOLUNTEER_VIEW.some((perm) => can(auth, perm, scopeOf(photo)));
+          : visibleToAll ||
+            (photo.eventId === null ? SAVED_PHOTO_PERMISSIONS : VOLUNTEER_VIEW).some((perm) =>
+              can(auth, perm, scopeOf(photo)),
+            );
       // Not found rather than forbidden, so a guessed id says nothing about a private photo.
       if (!allowed || !file) throw new HttpError('not_found', 'Photo not found');
       // A copy never changes under its id (a new photo gets a new id, and the original is sent
@@ -326,13 +355,99 @@ export function photosRouter({ db, hub, files }) {
     });
   }
 
+  // "Use for this car next time" (P13.3): the photo is copied onto the member's car (added to
+  // their cars when it isn't there yet), and their next entry with that car starts with it.
+  router.post(
+    '/photos/:id/save-for-car',
+    requirePermission([...CAR_PHOTO_PERMISSIONS], { resolve: (req) => scopeOf(eventPhotoOf(req)) }),
+    (req, res) => {
+      const photo = eventPhotoOf(req);
+      assertCanChange(req, photo);
+      const entry = photo.participantId === null ? null : participants.getById(photo.participantId);
+      if (photo.status !== 'approved' || !entry || entry.vehiclePhotoId !== photo.id) {
+        throw new HttpError('conflict', 'This isn’t the car’s current photo');
+      }
+      if (entry.memberId === null) {
+        throw new HttpError(
+          'conflict',
+          'This driver isn’t a member, so there is no car to save it on',
+        );
+      }
+      if (!entry.carMake && !entry.carModel) {
+        throw new HttpError('conflict', 'Enter the car’s make or model first');
+      }
+      assertPhotosOn(photo.clubId);
+      const memberId = entry.memberId;
+      let copied;
+      try {
+        copied = copyCarPhotoFiles({ files, photo, owner: 'members' });
+      } catch {
+        // After a restore without the photos folder, the record can be here without its files.
+        throw new HttpError('conflict', 'This photo isn’t on this computer');
+      }
+      /** @type {string[]} */
+      let unused = [];
+      let saved;
+      try {
+        saved = db.transaction(() => {
+          const member = members.getById(memberId);
+          if (!member) throw new HttpError('conflict', 'That member was removed');
+          const car = {
+            year: entry.carYear,
+            make: entry.carMake,
+            model: entry.carModel,
+            color: entry.carColor,
+          };
+          let found = memberCars.find(member.id, car);
+          if (!found && member.cars.length >= MEMBER_LIMITS.cars) {
+            throw new HttpError(
+              'conflict',
+              `This member already has ${MEMBER_LIMITS.cars} cars. Remove one on their page first.`,
+            );
+          }
+          if (!found) {
+            members.update(member.id, { cars: [...member.cars, { ...car, description: '' }] });
+            found = /** @type {{ id: number, photoId: number | null }} */ (
+              memberCars.find(member.id, car)
+            );
+          }
+          const made = photos.create({ clubId: photo.clubId, eventId: null, kind: 'vehicle' });
+          const done = /** @type {import('../db/repos/photos.js').Photo} */ (
+            photos.update(made.id, copied.fields)
+          );
+          memberCars.setPhoto(found.id, done.id);
+          const old = found.photoId === null ? null : photos.getById(found.photoId);
+          if (old) {
+            photos.remove(old.id);
+            unused = [old.displayFile, old.thumbFile, old.originalFile].filter((f) => f !== null);
+          }
+          audit.record({
+            actor: actorOf(req),
+            clubId: photo.clubId,
+            eventId: photo.eventId,
+            action: 'photo.member_car.set',
+            detail: { photoId: done.id, fromPhotoId: photo.id, memberId: member.id },
+          });
+          return done;
+        });
+      } catch (err) {
+        files.remove(copied.files);
+        throw err;
+      }
+      files.remove(unused);
+      res.status(201).json({ photo: photoView(saved) });
+    },
+  );
+
   router.delete(
     '/photos/:id',
-    requirePermission([...CAR_PHOTO_PERMISSIONS], { resolve: (req) => scopeOf(photoOf(req)) }),
+    requirePermission([...SAVED_PHOTO_PERMISSIONS], { resolve: (req) => scopeOf(photoOf(req)) }),
     (req, res) => {
       const { gone, entryId } = db.transaction(() => {
         const photo = photoOf(req);
         assertCanChange(req, photo);
+        // A saved car photo: its car forgets it. Past entries keep their own copies.
+        if (photo.eventId === null) memberCars.clearPhoto(photo.id);
         const linked =
           photo.participantId === null ? null : participants.getById(photo.participantId);
         const entry = linked?.vehiclePhotoId === photo.id ? linked : null;
@@ -348,7 +463,7 @@ export function photosRouter({ db, hub, files }) {
         return { gone: photo, entryId: entry?.id ?? null };
       });
       files.remove([gone.displayFile, gone.thumbFile, gone.originalFile]);
-      const seq = publishEntry(/** @type {number} */ (gone.eventId), entryId);
+      const seq = gone.eventId === null ? null : publishEntry(gone.eventId, entryId);
       res.json({ ok: true, seq });
     },
   );

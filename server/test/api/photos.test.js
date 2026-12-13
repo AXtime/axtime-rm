@@ -5,10 +5,20 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
+import { membersRepo } from '../../src/db/repos/members.js';
 import { participantsRepo } from '../../src/db/repos/participants.js';
 import { photosRepo } from '../../src/db/repos/photos.js';
 import { PHOTOS_DIR } from '../../src/services/photos.js';
-import { aClub, anEvent, aParticipant, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
+import {
+  aClub,
+  aMember,
+  anEvent,
+  aParticipant,
+  aSeason,
+  aUser,
+  someClasses,
+  TEST_HASH_PARAMS,
+} from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { exifWithGps, segment, tinyJpeg, withSegments } from '../helpers/jpeg.js';
 import { startTestServer } from '../helpers/server.js';
@@ -33,6 +43,7 @@ async function setup(t) {
     ['queuer', 'car_queuer', club.id],
     ['away', 'club_admin', other.id],
     ['boss', 'event_admin', club.id],
+    ['admin', 'club_admin', club.id],
   ])) {
     aUser(db, { clubId, username, role, passwordHash });
   }
@@ -294,4 +305,157 @@ test('removing a car photo: permissions, entry cleared, files gone', async (t) =
   assert.equal(onDisk(stored.displayFile), false);
   assert.equal(audits('photo.delete'), 1);
   assert.equal((await (await loginAs('tech')).del(`/photos/${photo.id}`)).status, 404);
+});
+
+test('a car photo saved on the member’s car starts their next entry (P13.3)', async (t) => {
+  const { url, db, club, event, loginAs, getCopy, onDisk, audits, takePhoto } = await setup(t);
+  someClasses(db, event.seasonId);
+  const member = aMember(db, club.id, {
+    cars: [{ year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red', description: '' }],
+  });
+  const reg = await loginAs('reg');
+  const first = await reg.post(`/events/${event.id}/participants`, {
+    memberId: member.id,
+    carNumber: '8',
+    className: 'SS',
+  });
+  assert.equal(first.status, 201);
+  const entryId = first.body.participant.id;
+  assert.equal(first.body.participant.vehiclePhotoId, null, 'nothing saved yet');
+  const photo = await takePhoto(reg, entryId);
+  const route = `/photos/${photo.id}/save-for-car`;
+
+  assert.equal((await apiClient(url).post(route)).status, 401);
+  assert.equal((await (await loginAs('queuer')).post(route)).status, 403);
+  assert.equal((await (await loginAs('away')).post(route)).status, 403);
+  const walkUp = await takePhoto(reg, aParticipant(db, event.id));
+  assert.equal((await reg.post(`/photos/${walkUp.id}/save-for-car`)).status, 409, 'not a member');
+
+  const saved = await (await loginAs('tech')).post(route);
+  assert.equal(saved.status, 201);
+  assert.equal(saved.body.photo.eventId, null);
+  assert.equal(audits('photo.member_car.set'), 1);
+  const cars = membersRepo(db).getById(member.id)?.cars ?? [];
+  assert.equal(cars[0].photoId, saved.body.photo.id);
+  const savedRow = /** @type {import('../../src/db/repos/photos.js').Photo} */ (
+    photosRepo(db).getById(saved.body.photo.id)
+  );
+  assert.match(String(savedRow.displayFile), /^members\//);
+  assert.equal(savedRow.originalFile, null, 'no original kept for a saved photo');
+  // Staff see it; nobody else.
+  assert.equal((await getCopy(reg, savedRow.id, 'thumb')).status, 200);
+  assert.equal((await getCopy(null, savedRow.id, 'thumb')).status, 404);
+
+  // Editing the member keeps the photo with its car.
+  membersRepo(db).update(member.id, {
+    cars: [
+      { year: 2010, make: 'Honda', model: 'S2000', color: 'Black', description: '' },
+      { year: 2019, make: 'mazda', model: 'MX-5 ', color: 'red', description: 'track car' },
+    ],
+  });
+  assert.equal(membersRepo(db).getById(member.id)?.cars[1].photoId, savedRow.id);
+
+  // The next event: the entry for that car starts with a copy of the saved photo.
+  const next = anEvent(db, { clubId: club.id, seasonId: event.seasonId });
+  const second = await reg.post(`/events/${next.id}/participants`, {
+    memberId: member.id,
+    carNumber: '8',
+    className: 'SS',
+    carYear: 2019,
+    carMake: 'Mazda',
+    carModel: 'MX-5',
+    carColor: 'Red',
+  });
+  assert.equal(second.status, 201);
+  const copyId = second.body.participant.vehiclePhotoId;
+  assert.equal(typeof copyId, 'number');
+  assert.notEqual(copyId, savedRow.id);
+  assert.equal(photosRepo(db).getById(copyId)?.eventId, next.id);
+
+  // Removing the saved photo leaves past entries' photos alone.
+  const gone = await reg.del(`/photos/${savedRow.id}`);
+  assert.equal(gone.status, 200);
+  assert.equal(membersRepo(db).getById(member.id)?.cars[1].photoId, null);
+  assert.equal(onDisk(savedRow.displayFile), false);
+  assert.equal(participantsRepo(db).getById(entryId)?.vehiclePhotoId, photo.id);
+  assert.ok(photosRepo(db).getById(copyId));
+});
+
+test('saving for a car the member doesn’t have yet adds the car', async (t) => {
+  const { db, club, event, loginAs, takePhoto } = await setup(t);
+  const member = aMember(db, club.id);
+  const entryId = aParticipant(db, event.id, {
+    memberId: member.id,
+    carMake: 'Subaru',
+    carModel: 'BRZ',
+  });
+  const reg = await loginAs('reg');
+  const photo = await takePhoto(reg, entryId);
+  assert.equal((await reg.post(`/photos/${photo.id}/save-for-car`)).status, 201);
+  const cars = membersRepo(db).getById(member.id)?.cars ?? [];
+  assert.equal(cars.length, 1);
+  assert.equal(cars[0].make, 'Subaru');
+  assert.equal(typeof cars[0].photoId, 'number');
+});
+
+test('saved photos survive car edits and merges; a removed entry photo stays removed', async (t) => {
+  const { db, club, event, loginAs, takePhoto } = await setup(t);
+  someClasses(db, event.seasonId);
+  const car = { year: 2019, make: 'Mazda', model: 'Mx5', color: 'Red', description: '' };
+  const member = aMember(db, club.id, { cars: [car] });
+  const reg = await loginAs('reg');
+  const entryId = (
+    await reg.post(`/events/${event.id}/participants`, {
+      memberId: member.id,
+      carNumber: '8',
+      className: 'SS',
+    })
+  ).body.participant.id;
+  const photo = await takePhoto(reg, entryId);
+  const savedId = (await reg.post(`/photos/${photo.id}/save-for-car`)).body.photo.id;
+
+  // A typo fixed in place keeps the photo.
+  membersRepo(db).update(member.id, { cars: [{ ...car, model: 'MX-5' }] });
+  assert.equal(membersRepo(db).getById(member.id)?.cars[0].photoId, savedId);
+
+  // Merging a duplicate that has the saved photo moves it to the kept member's same car.
+  const kept = aMember(db, club.id, { cars: [{ ...car, model: 'MX-5' }] });
+  const admin = await loginAs('admin');
+  const merged = await admin.post(`/clubs/${club.id}/members/merge`, {
+    keepId: kept.id,
+    mergeIds: [member.id],
+  });
+  assert.equal(merged.status, 200, JSON.stringify(merged.body));
+  assert.equal(membersRepo(db).getById(kept.id)?.cars[0].photoId, savedId);
+
+  // The entry's photo removed on purpose doesn't come back with an unrelated save.
+  assert.equal((await reg.del(`/photos/${photo.id}`)).status, 200);
+  const edited = await reg.patch(`/participants/${entryId}`, {
+    carYear: 2019,
+    carMake: 'Mazda',
+    carModel: 'Mx5',
+    carColor: 'Red',
+    paid: true,
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.participant.vehiclePhotoId, null);
+});
+
+test('saving for a new car refuses a member who already has 20 cars, or photos turned off', async (t) => {
+  const { db, club, event, loginAs, takePhoto } = await setup(t);
+  const cars = Array.from({ length: 20 }, (_, i) => ({
+    year: null,
+    make: 'Make',
+    model: `Model ${i}`,
+    color: '',
+    description: '',
+  }));
+  const member = aMember(db, club.id, { cars });
+  const entryId = aParticipant(db, event.id, { memberId: member.id, carMake: 'Subaru' });
+  const reg = await loginAs('reg');
+  const photo = await takePhoto(reg, entryId);
+  assert.equal((await reg.post(`/photos/${photo.id}/save-for-car`)).status, 409);
+  assert.equal(membersRepo(db).getById(member.id)?.cars.length, 20);
+  clubsRepo(db).update(club.id, { settings: { photos: { enabled: false } } });
+  assert.equal((await reg.post(`/photos/${photo.id}/save-for-car`)).status, 409);
 });

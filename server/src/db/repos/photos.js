@@ -218,13 +218,17 @@ export function photosRepo(db) {
     },
 
     /**
-     * Car photos whose entry was removed (the entry's delete sets `participant_id` to null).
+     * Car photos nobody uses: an event's whose entry was removed (the entry's delete sets
+     * `participant_id` to null), and saved car photos no member's car points at any more.
      * @returns {Photo[]}
      */
     listOrphanedCarPhotos() {
       return db
         .prepare(
-          `${SELECT} WHERE kind = 'vehicle' AND event_id IS NOT NULL AND participant_id IS NULL`,
+          `${SELECT} WHERE kind = 'vehicle' AND (
+             (event_id IS NOT NULL AND participant_id IS NULL)
+             OR (event_id IS NULL AND status <> 'uploading' AND id NOT IN (
+               SELECT photo_id FROM member_cars WHERE photo_id IS NOT NULL)))`,
         )
         .all()
         .map((row) => /** @type {Photo} */ (toPhoto(row)));

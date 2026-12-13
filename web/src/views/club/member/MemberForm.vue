@@ -6,6 +6,7 @@ import { Plus, Trash2 } from '@lucide/vue';
 import { ref } from 'vue';
 import * as membersApi from '../../../api/members.js';
 import FormField from '../../../components/FormField.vue';
+import PhotoThumb from '../../../components/PhotoThumb.vue';
 import { blankAddress, blankCar, blankPhone } from '../../../memberForm.js';
 
 const props = defineProps({
@@ -146,6 +147,7 @@ async function checkNumber() {
       <legend>Cars</legend>
       <p v-if="form.cars.length === 0" class="muted">No cars yet.</p>
       <div v-for="(car, i) in form.cars" :key="`car-${i}`" class="row car" data-testid="car-row">
+        <PhotoThumb v-if="car.photoId" :photo-id="car.photoId" />
         <FormField v-model="car.year" :label="`Car ${i + 1} year`" :error="err(`cars.${i}.year`)" />
         <FormField v-model="car.make" :label="`Car ${i + 1} make`" :error="err(`cars.${i}.make`)" />
         <FormField v-model="car.model" :label="`Car ${i + 1} model`" :error="err(`cars.${i}.model`)" />

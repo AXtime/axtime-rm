@@ -130,6 +130,7 @@ async function saveNote(passed) {
             :car-number="entry.carNumber"
             :photo-id="entry.vehiclePhotoId"
             :can-take="Boolean(club?.photosEnabled)"
+            :member-id="entry.memberId"
           />
           <button class="icon-btn" type="button" :aria-label="`Note for car ${entry.carNumber}`" @click="openNote(entry)">
             <NotebookPen :size="20" aria-hidden="true" />

@@ -39,6 +39,13 @@ export const startCarPhoto = (eventId, participantId, takenAt) =>
 export const putPhotoCopy = (id, copy, file) =>
   request('PUT', `/photos/${id}/${copy}`, undefined, { file });
 
+/**
+ * "Use for this car next time" (P13.3): keep a car photo on the member's car.
+ * @param {number} id
+ * @returns {Promise<{ photo: Photo }>}
+ */
+export const saveForCar = (id) => post(`/photos/${id}/save-for-car`);
+
 /** @param {number} id @returns {Promise<{ ok: true, seq: number | null }>} */
 export const deletePhoto = (id) => del(`/photos/${id}`);
 
