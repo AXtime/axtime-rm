@@ -36,6 +36,8 @@ import { formatEntryCode } from '../../domain/entryCode.js';
  * @property {number} createdAt
  * @property {number} updatedAt
  * @property {string} entryCode The code on the entry's label, for scanners (issue #157).
+ * @property {number | null} vehiclePhotoId The entry's car photo (phase-13), or null.
+ * @property {boolean} photoOptOut "No photo tags": no car photo or tags in public (phase-13).
  */
 
 /**
@@ -68,6 +70,8 @@ const COLUMNS = /** @type {const} */ ([
   ['workerRole', 'worker_role'],
   ['externalId', 'external_id'],
   ['notes', 'notes'],
+  ['vehiclePhotoId', 'vehicle_photo_id'],
+  ['photoOptOut', 'photo_opt_out'],
 ]);
 
 /**
@@ -557,6 +561,8 @@ function toParticipant(row) {
     notes: row.notes,
     previousDayParticipantId:
       row.previous_day_participant_id == null ? null : Number(row.previous_day_participant_id),
+    vehiclePhotoId: row.vehicle_photo_id == null ? null : Number(row.vehicle_photo_id),
+    photoOptOut: Boolean(row.photo_opt_out),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     entryCode: formatEntryCode({

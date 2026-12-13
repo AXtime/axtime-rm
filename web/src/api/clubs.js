@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { get, patch, post } from './client.js';
 
-/** @typedef {{ id: number, name: string, shortName: string }} ClubSummary */
+/** @typedef {{ id: number, name: string, shortName: string, photosEnabled: boolean }} ClubSummary */
 
 /** @returns {Promise<{ items: ClubSummary[] }>} */
 export const listClubs = () => get('/clubs');

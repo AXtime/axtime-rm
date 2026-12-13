@@ -333,8 +333,8 @@ export async function startServer({
       install: machine,
       updates,
       updatesEnabled: config.updatesEnabled,
-      photoFiles,
     },
+    photoFiles,
   });
   const server = http.createServer(app);
   const io = attachRealtime(server, {

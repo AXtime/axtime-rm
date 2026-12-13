@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { tinyJpeg } from '../../../server/test/helpers/jpeg.js';
+import { ADMIN } from './accounts.js';
+import { expect, test } from './fixtures.js';
+
+/** @param {import('@playwright/test').Page} page */
+async function logInAsAdmin(page) {
+  await page.goto('/login');
+  await page.getByLabel('Username').fill(ADMIN.username);
+  await page.getByLabel('Password').fill(ADMIN.password);
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
+}
+
+test('tech takes a car photo; it shows on the car and in the entry list', async ({
+  page,
+  outsideRequests,
+}) => {
+  const year = 2060;
+  await logInAsAdmin(page);
+  const api = page.request;
+  // A club of its own with photos on (the project runs after the specs that expect one club).
+  const shortName = 'photo-club';
+  const club = (
+    await (
+      await api.post('/api/v1/clubs', { data: { name: `Photos ${shortName}`, shortName } })
+    ).json()
+  ).club;
+  const clubId = club.id;
+  await api.patch(`/api/v1/clubs/${clubId}`, { data: { photos: { enabled: true } } });
+  const season = (
+    await (await api.post(`/api/v1/clubs/${clubId}/seasons`, { data: { year } })).json()
+  ).season;
+  await api.put(`/api/v1/seasons/${season.id}/classes`, {
+    data: {
+      classes: [{ name: 'SS', paxClass: '', paxIndexE4: 8570, category: '', description: '' }],
+    },
+  });
+  const event = (
+    await (
+      await api.post(`/api/v1/clubs/${clubId}/events`, {
+        data: { seasonId: season.id, name: `Photos ${year}`, date: `${year}-06-01` },
+      })
+    ).json()
+  ).event;
+  await api.post(`/api/v1/events/${event.id}/participants`, {
+    data: { firstName: 'Casey', lastName: 'Photo', carNumber: '42', className: 'SS' },
+  });
+
+  await page.goto(`/c/${shortName}/events/${event.id}`);
+  await page.getByRole('link', { name: 'Tech Inspector' }).click();
+  const car = page.locator('li[data-car="42"]');
+  await expect(car.getByRole('button', { name: 'Take a photo of car 42' })).toBeVisible();
+
+  // The camera gives the browser a picture; the page makes the copies and sends them.
+  await car.getByTestId('car-photo-input').setInputFiles({
+    name: 'car.jpg',
+    mimeType: 'image/jpeg',
+    buffer: tinyJpeg(),
+  });
+  await expect(page.getByTestId('toasts')).toContainText('Saved the photo of car 42');
+  const thumb = car.getByRole('button', { name: 'Photo of car 42, show larger' });
+  await expect(thumb).toBeVisible();
+  await expect(thumb.locator('img')).toHaveJSProperty('complete', true);
+  expect(
+    await thumb
+      .locator('img')
+      .evaluate((img) => /** @type {HTMLImageElement} */ (img).naturalWidth),
+  ).toBeGreaterThan(0);
+
+  await thumb.click();
+  const view = page.getByRole('dialog', { name: 'Car 42' });
+  await expect(view.getByRole('img', { name: 'Photo of car 42' })).toBeVisible();
+  await expect(view.getByRole('button', { name: 'Retake' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Anyone's entry list carries the photo while the driver hasn't opted out.
+  const publicList = await (
+    await page.context().request.get(`/api/v1/events/${event.id}/participants`)
+  ).json();
+  expect(publicList.items[0].vehiclePhotoId).not.toBeNull();
+  expect(outsideRequests).toEqual([]);
+});

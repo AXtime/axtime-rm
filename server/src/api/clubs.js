@@ -51,10 +51,16 @@ export function clubsRouter({ db }) {
     }
   }
 
-  // Public: the club chooser and `/c/:clubShort` URLs need it before anyone logs in.
+  // Public: the club chooser and `/c/:clubShort` URLs need it before anyone logs in. Whether
+  // photos are on tells the volunteer screens to offer the car photo button (P13.2).
   router.get('/clubs', (_req, res) => {
     res.json({
-      items: clubs.list().map(({ id, name, shortName }) => ({ id, name, shortName })),
+      items: clubs.list().map((club) => ({
+        id: club.id,
+        name: club.name,
+        shortName: club.shortName,
+        photosEnabled: photoSettingsOf(club).enabled,
+      })),
     });
   });
 

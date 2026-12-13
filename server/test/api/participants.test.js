@@ -196,7 +196,9 @@ test('the entry list is reduced for the public and full for registration roles',
     'isPlaceholder',
     'lastName',
     'runGroupId',
+    'vehiclePhotoId',
   ]);
+  assert.equal(anonymous.body.items[0].vehiclePhotoId, null, 'photos are off');
   const tech = await (await loginAs('tech')).get(path);
   assert.equal(tech.body.full, true);
   assert.equal(tech.body.items[0].notes, 'owes $20');

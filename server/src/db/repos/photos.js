@@ -12,6 +12,7 @@
  * @property {number} clubId
  * @property {number | null} eventId Null for a member's saved car photo.
  * @property {PhotoKind} kind
+ * @property {number | null} participantId The entry a car photo belongs to.
  * @property {PhotoStatus} status
  * @property {string | null} displayFile
  * @property {string | null} thumbFile
@@ -43,6 +44,7 @@ const COLUMNS = /** @type {const} */ ([
   ['clubId', 'club_id'],
   ['eventId', 'event_id'],
   ['kind', 'kind'],
+  ['participantId', 'participant_id'],
   ['status', 'status'],
   ['displayFile', 'display_file'],
   ['thumbFile', 'thumb_file'],
@@ -73,6 +75,7 @@ const COLUMNS = /** @type {const} */ ([
 const NUMBERS = new Set([
   'clubId',
   'eventId',
+  'participantId',
   'width',
   'height',
   'displayBytes',
@@ -119,7 +122,7 @@ function toPhoto(row) {
 export function photosRepo(db) {
   return {
     /**
-     * @param {{ clubId: number, eventId: number | null, kind: PhotoKind, status?: PhotoStatus,
+     * @param {{ clubId: number, eventId: number | null, kind: PhotoKind, participantId?: number | null, status?: PhotoStatus,
      *   caption?: string, credit?: string, uploadedByUserId?: number | null,
      *   uploadSession?: string | null, uploadAddress?: string | null, takenAt?: number | null }} fields
      * @returns {Photo}
@@ -127,14 +130,15 @@ export function photosRepo(db) {
     create(fields) {
       const result = db
         .prepare(
-          `INSERT INTO photos (club_id, event_id, kind, status, caption, credit,
+          `INSERT INTO photos (club_id, event_id, kind, participant_id, status, caption, credit,
              uploaded_by_user_id, upload_session, upload_address, taken_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           fields.clubId,
           fields.eventId,
           fields.kind,
+          fields.participantId ?? null,
           fields.status ?? 'uploading',
           fields.caption ?? '',
           fields.credit ?? '',
@@ -210,6 +214,19 @@ export function photosRepo(db) {
       return db
         .prepare(`${SELECT} WHERE status = ? AND COALESCE(reviewed_at, created_at) < ?`)
         .all(status, before)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * Car photos whose entry was removed (the entry's delete sets `participant_id` to null).
+     * @returns {Photo[]}
+     */
+    listOrphanedCarPhotos() {
+      return db
+        .prepare(
+          `${SELECT} WHERE kind = 'vehicle' AND event_id IS NOT NULL AND participant_id IS NULL`,
+        )
+        .all()
         .map((row) => /** @type {Photo} */ (toPhoto(row)));
     },
 

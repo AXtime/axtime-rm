@@ -49,6 +49,9 @@
   --check-size: 1.25rem;
   --check-size-lg: 1.75rem;
   --select-arrow-size: 0.375rem;
+  /* Car photo thumbnails on the volunteer lists (P13.2), the size of a tap target. */
+  --photo-thumb-size: 44px;
+  --photo-view-max-height: 70dvh;
 
   /* Overlays. */
   --shadow-2: 0 4px 16px rgb(0 0 0 / 0.15);

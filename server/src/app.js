@@ -23,6 +23,7 @@ import { membersRouter } from './api/members.js';
 import { msrRouter } from './api/msr.js';
 import { multiDayRouter } from './api/multiDay.js';
 import { participantsRouter } from './api/participants.js';
+import { photosRouter } from './api/photos.js';
 import { rmImportRouter } from './api/rmImport.js';
 import { seasonsRouter } from './api/seasons.js';
 import { serverRouter } from './api/server.js';
@@ -47,6 +48,7 @@ import { createConnectInfo } from './services/connectInfo.js';
 import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createLiveLink } from './services/liveLink.js';
+import { createPhotoFiles } from './services/photos.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
 import { createTimingService } from './services/timing.js';
@@ -117,10 +119,12 @@ const CONTENT_SECURITY_POLICY = [
  *   the integration is checked against MSR's current API.
  * @param {import('./integrations/msr/index.js').MsrIntegration} [deps.msr] The MotorsportReg
  *   integration; made here when not given, with a key that lasts only while the app runs.
- * @param {{ dataDir: string, install: import('./services/updates.js').InstallInfo, updates: ReturnType<typeof import('./services/updates.js').createUpdates>, updatesEnabled: boolean, photoFiles?: import('./services/photos.js').PhotoFiles }} [deps.server]
+ * @param {{ dataDir: string, install: import('./services/updates.js').InstallInfo, updates: ReturnType<typeof import('./services/updates.js').createUpdates>, updatesEnabled: boolean }} [deps.server]
  *   Server settings and the update check; `index.js` passes them.
  * @param {import('./auth/rateLimit.js').Limits} [deps.limits] Rate limits; the defaults when
  *   not given (`auth/rateLimit.js`).
+ * @param {import('./services/photos.js').PhotoFiles} [deps.photoFiles] Where photos are kept
+ *   (phase-13); `index.js` passes the data folder's, tests get a temp folder.
  * @param {(api: import('express').Router) => void} [deps.mountApi] Hook for later chunks and tests
  *   to add routes under `/api/v1`.
  * @returns {import('express').Express}
@@ -135,6 +139,7 @@ export function createApp({
   getMdnsUrl = () => null,
   webDist = DEFAULT_WEB_DIST,
   uploadsDir = path.join(tmpdir(), 'axtime-uploads'),
+  photoFiles = createPhotoFiles({ dataDir: path.join(tmpdir(), 'axtime-photos') }),
   hub = createHub({ clock }),
   timing = db ? createTimingService({ db, hub, clock }) : undefined,
   hardware,
@@ -228,10 +233,11 @@ export function createApp({
     api.use(seasonsRouter({ db, timing }));
     api.use(standingsRouter({ db }));
     api.use(membersRouter({ db }));
-    api.use(eventsRouter({ db, uploadsDir, timing }));
+    api.use(eventsRouter({ db, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing }));
     api.use(exportsRouter({ db, clock }));
     api.use(participantsRouter({ db, hub, timing }));
+    api.use(photosRouter({ db, hub, files: photoFiles }));
     api.use(classRunGroupsRouter({ db, hub, timing }));
     api.use(
       workersRouter({
@@ -246,7 +252,7 @@ export function createApp({
     if (timing) api.use(timingRouter({ db, timing }));
     if (hardware) api.use(hardwareRouter({ db, hardware, capturesDir, installId: install.id }));
     if (backups) api.use(backupsRouter({ db, backups }));
-    if (server) api.use(serverRouter({ db, version, build: BUILD, clock, ...server }));
+    if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
     if (sync && syncSender) {
       api.use(

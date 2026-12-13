@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { participantsRepo } from '../../src/db/repos/participants.js';
 import { photosRepo } from '../../src/db/repos/photos.js';
 import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS } from '../../src/domain/photos/settings.js';
 import {
@@ -13,7 +14,7 @@ import {
   REJECTED_KEEP_MS,
   UNFINISHED_KEEP_MS,
 } from '../../src/services/photos.js';
-import { aClub, anEvent, aSeason } from '../builders.js';
+import { aClub, anEvent, aParticipant, aSeason } from '../builders.js';
 import { testDb } from '../helpers/db.js';
 import { tempDir } from '../helpers/tmp.js';
 
@@ -83,6 +84,38 @@ test('rejected photos go after a week and unfinished uploads after a day, files 
   assert.equal(existsSync(files.resolve(rejected.file)), false);
   assert.ok(photos.getById(approved.id), 'approved photos are never cleared');
   assert.equal(existsSync(files.resolve(approved.file)), true);
+});
+
+test('a car photo goes when its entry is removed', (t) => {
+  const db = testDb(t);
+  const club = aClub(db);
+  const event = anEvent(db, { clubId: club.id, seasonId: aSeason(db, club.id).id });
+  const files = createPhotoFiles({ dataDir: tempDir(t), freeBytes: () => 0 });
+  const photos = photosRepo(db);
+  const entryId = aParticipant(db, event.id);
+  const keep = aParticipant(db, event.id);
+  const photo = photos.create({
+    clubId: club.id,
+    eventId: event.id,
+    kind: 'vehicle',
+    participantId: entryId,
+  });
+  const kept = photos.create({
+    clubId: club.id,
+    eventId: event.id,
+    kind: 'vehicle',
+    participantId: keep,
+  });
+  const d = files.write(event.id, 'display', Buffer.from('d'));
+  photos.update(photo.id, { status: 'approved', displayFile: d.file });
+  photos.update(kept.id, { status: 'approved' });
+
+  assert.equal(clearStalePhotos({ db, files }), 0);
+  participantsRepo(db).remove(entryId);
+  assert.equal(clearStalePhotos({ db, files }), 1);
+  assert.equal(photos.getById(photo.id), null);
+  assert.equal(existsSync(files.resolve(d.file)), false);
+  assert.ok(photos.getById(kept.id));
 });
 
 test('photoStorage reports bytes held and free space', (t) => {

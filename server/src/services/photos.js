@@ -83,6 +83,16 @@ export function createPhotoFiles({
       }
     },
 
+    /**
+     * Deletes every file of an event, after the event (and with it its photo records) is gone.
+     * @param {number} eventId
+     */
+    removeEvent(eventId) {
+      if (!Number.isInteger(eventId) || eventId <= 0)
+        throw new Error(`Not an event id: ${eventId}`);
+      rmSync(path.join(root, String(eventId)), { recursive: true, force: true });
+    },
+
     /** Free bytes on the disk that holds the photos (the data folder's disk until it exists). */
     freeBytes() {
       mkdirSync(root, { recursive: true });
@@ -99,8 +109,8 @@ export function createPhotoFiles({
 /** @typedef {ReturnType<typeof createPhotoFiles>} PhotoFiles */
 
 /**
- * Clears rejected photos after a week and uploads that never finished after a day: the rows in
- * one transaction, then the files.
+ * Clears rejected photos after a week, uploads that never finished after a day, and car photos
+ * of entries that were removed: the rows in one transaction, then the files.
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {PhotoFiles} deps.files
@@ -113,6 +123,7 @@ export function clearStalePhotos({ db, files }) {
     const stale = [
       ...photos.listStaleWithStatus('rejected', now - REJECTED_KEEP_MS),
       ...photos.listStaleWithStatus('uploading', now - UNFINISHED_KEEP_MS),
+      ...photos.listOrphanedCarPhotos(),
     ];
     for (const photo of stale) photos.remove(photo.id);
     return stale;

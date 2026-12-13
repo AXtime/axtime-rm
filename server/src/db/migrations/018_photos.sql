@@ -7,6 +7,7 @@ CREATE TABLE photos (
   club_id             INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
   event_id            INTEGER REFERENCES events(id) ON DELETE CASCADE,  -- null: a member's saved car photo
   kind                TEXT NOT NULL CHECK (kind IN ('vehicle', 'event')),
+  participant_id      INTEGER REFERENCES participants(id) ON DELETE SET NULL,  -- a car photo's entry
   status              TEXT NOT NULL
                         CHECK (status IN ('uploading', 'waiting', 'approved', 'hidden', 'rejected')),
   display_file        TEXT,            -- paths relative to photos/, generated names

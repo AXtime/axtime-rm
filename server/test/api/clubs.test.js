@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
+import { clubsRepo } from '../../src/db/repos/clubs.js';
 import { aClub, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
@@ -27,14 +28,15 @@ async function setup(t) {
   return { url, db, club, other, loginAs };
 }
 
-test('GET /clubs is public and returns only id, name and short name, sorted by name', async (t) => {
-  const { url, club, other } = await setup(t);
+test('GET /clubs is public and returns only id, name, short name and photos on, sorted by name', async (t) => {
+  const { url, db, club, other } = await setup(t);
+  clubsRepo(db).update(club.id, { settings: { photos: { enabled: true } } });
   const res = await apiClient(url).get('/clubs');
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, {
     items: [
-      { id: other.id, name: 'Away Solo', shortName: 'away' },
-      { id: club.id, name: 'Home Solo', shortName: 'home' },
+      { id: other.id, name: 'Away Solo', shortName: 'away', photosEnabled: false },
+      { id: club.id, name: 'Home Solo', shortName: 'home', photosEnabled: true },
     ],
   });
 });

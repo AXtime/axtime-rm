@@ -68,9 +68,11 @@ const COURSE_MAP_TYPES = [
  * @param {{ publishResults: (eventId: number) => void, recombine: (multiDayId: number) => unknown }} [deps.timing]
  *   Refreshes public results viewers after a run group change (they show group names and colors),
  *   and combines a multi-day event again when one of its days is deleted.
+ * @param {Pick<import('../services/photos.js').PhotoFiles, 'removeEvent'>} [deps.photoFiles] The
+ *   event's photo files go with it (phase-13).
  * @returns {import('express').Router}
  */
-export function eventsRouter({ db, uploadsDir, timing }) {
+export function eventsRouter({ db, uploadsDir, timing, photoFiles }) {
   const router = Router();
   const clubs = clubsRepo(db);
   const seasons = seasonsRepo(db);
@@ -245,6 +247,7 @@ export function eventsRouter({ db, uploadsDir, timing }) {
     if (multiDayId !== null) timing?.recombine(multiDayId);
     if (mapPath)
       rmSync(path.join(uploadsDir, path.dirname(mapPath)), { recursive: true, force: true });
+    photoFiles?.removeEvent(event.id);
     res.status(204).end();
   });
 
