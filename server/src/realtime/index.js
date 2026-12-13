@@ -46,7 +46,7 @@ function streamDefs(db, timing) {
       permissions: [],
       isPublic: true,
       initEvent: EVENTS.PHOTOS_INIT,
-      snapshot: (eventId) => ({ items: photoViews.publicList(eventId) }),
+      snapshot: (eventId) => photoViews.publicList(eventId),
     },
     [STREAMS.PHOTO_REVIEW]: {
       permissions: ['photos.moderate'],

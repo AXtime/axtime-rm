@@ -11,15 +11,28 @@ import { memberCarsRepo } from '../db/repos/memberCars.js';
 import { membersRepo } from '../db/repos/members.js';
 import { participantsRepo } from '../db/repos/participants.js';
 import { photosRepo } from '../db/repos/photos.js';
+import { sessionsRepo } from '../db/repos/sessions.js';
 import { MEMBER_LIMITS } from '../domain/members/merge.js';
 import { cleanJpeg, JPEG_PROBLEMS } from '../domain/photos/jpeg.js';
 import { PHOTO_LIMITS, photoSettingsOf } from '../domain/photos/settings.js';
-import { HOUR_MS, statusWhenDone, UPLOAD_LIMITS, uploadWindow } from '../domain/photos/uploads.js';
+import {
+  canReview,
+  HOUR_MS,
+  statusWhenDone,
+  UPLOAD_LIMITS,
+  uploadWindow,
+} from '../domain/photos/uploads.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
 import { copyCarPhotoFiles } from '../services/photos.js';
 import { eventPhotoViews, photoView, REVIEW_STATUSES } from '../services/photoViews.js';
 import { HttpError } from './errors.js';
-import { CreatePhotoSchema, PhotoSessionSchema } from './schemas/photos.js';
+import {
+  ApprovePhotosSchema,
+  BlockUploaderSchema,
+  CreatePhotoSchema,
+  PhotoSessionSchema,
+  UpdatePhotoSchema,
+} from './schemas/photos.js';
 import { parseBody } from './validate.js';
 
 /** Who may take, replace and remove a car photo: the registration, check-in and tech desks. */
@@ -69,6 +82,22 @@ const COPY_FIELDS = Object.freeze({
   original: { file: 'originalFile', bytes: 'originalBytes', sha: 'originalSha256' },
 });
 
+/**
+ * A whole number from the query string, or undefined when absent.
+ * @param {unknown} value
+ * @param {string} name
+ */
+function positiveInt(value, name) {
+  if (value === undefined) return undefined;
+  const n = typeof value === 'string' && /^\d{1,15}$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new HttpError('validation', 'Use a whole number', {
+      fields: { [name]: 'Use a whole number' },
+    });
+  }
+  return n;
+}
+
 /** Local midnight of a calendar day, for the event day's upload window. */
 const localMidnight = (/** @type {number} */ y, /** @type {number} */ m, /** @type {number} */ d) =>
   new Date(y, m, d).getTime();
@@ -91,6 +120,7 @@ const localMidnight = (/** @type {number} */ y, /** @type {number} */ m, /** @ty
 export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limitsOf()) }) {
   const router = Router();
   const sessions = sessionStore(db);
+  const sessionRows = sessionsRepo(db);
   const views = eventPhotoViews(db);
   const audit = auditRepo(db);
   const clubs = clubsRepo(db);
@@ -654,8 +684,13 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
       res.json({ items: auth ? views.mine(event.id, auth.session.id) : [] });
       return;
     }
-    if (!can(auth, 'photos.moderate', scope)) {
-      res.json({ items: views.publicList(event.id) });
+    if (!can(auth, 'photos.moderate', scope) || req.query.public === '1') {
+      res.json(
+        views.publicList(event.id, {
+          beforeId: positiveInt(req.query.before, 'before'),
+          participantId: positiveInt(req.query.car, 'car'),
+        }),
+      );
       return;
     }
     const wanted = req.query.status;
@@ -672,6 +707,186 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
     }
     res.json({ items: views.reviewList(event.id, statuses) });
   });
+
+  // ---- Approval (P13.5) -------------------------------------------------------------------
+
+  /**
+   * Checks car tags are entries of the photo's event.
+   * @param {readonly number[]} ids
+   * @param {number} eventId
+   */
+  function assertEventEntries(ids, eventId) {
+    for (const id of ids) {
+      const entry = participants.getById(id);
+      if (!entry || entry.eventId !== eventId) {
+        throw new HttpError('validation', 'Please check the highlighted fields', {
+          fields: { participantIds: 'Choose cars of this event' },
+        });
+      }
+    }
+  }
+
+  const onEventPhoto = requirePermission('photos.moderate', {
+    resolve: (req) => scopeOf(eventPhotoOf(req)),
+  });
+
+  // An approver approves, hides or rejects a photo, or edits its caption, credit or car tags.
+  router.patch('/photos/:id', onEventPhoto, (req, res) => {
+    const body = parseBody(UpdatePhotoSchema, req.body);
+    const auth = authOf(req);
+    let wasPublic = false;
+    const photo = db.transaction(() => {
+      const current = eventPhotoOf(req);
+      if (current.kind !== 'event') throw new HttpError('not_found', 'Photo not found');
+      if (current.status === 'uploading' || current.status === 'rejected') {
+        throw new HttpError(
+          'conflict',
+          current.status === 'rejected' ? 'This photo was rejected' : 'This photo isn’t finished',
+        );
+      }
+      wasPublic = views.publicOne(current) !== null;
+      /** @type {Partial<import('../db/repos/photos.js').Photo>} */
+      const changes = {};
+      if (body.status !== undefined && body.status !== current.status) {
+        if (!canReview(current.status, body.status)) {
+          throw new HttpError('conflict', 'This photo can’t change that way');
+        }
+        Object.assign(changes, {
+          status: body.status,
+          reviewedByUserId: auth?.user?.id ?? null,
+          reviewedAt: db.clock(),
+        });
+      }
+      if (body.caption !== undefined) changes.caption = body.caption;
+      if (body.credit !== undefined) changes.credit = body.credit;
+      if (body.participantIds !== undefined) {
+        const ids = [...new Set(body.participantIds)];
+        assertEventEntries(ids, /** @type {number} */ (current.eventId));
+        photos.setCars(current.id, ids);
+      }
+      const next = /** @type {import('../db/repos/photos.js').Photo} */ (
+        photos.update(current.id, changes)
+      );
+      audit.record({
+        actor: actorOf(req),
+        clubId: next.clubId,
+        eventId: next.eventId,
+        action: 'photo.event.update',
+        detail: {
+          photoId: next.id,
+          ...(changes.status && { from: current.status, to: changes.status }),
+          fields: Object.keys(body),
+        },
+      });
+      return next;
+    });
+    publishEventPhoto(photo, { wasPublic });
+    const [item] = views.withCars([photo], { forPublic: false });
+    res.json({ photo: item });
+  });
+
+  // Approve many waiting photos at once. Photos that aren't waiting any more are skipped.
+  router.post(
+    '/events/:id/photos/approve',
+    requirePermission('photos.moderate', {
+      resolve: (req) => {
+        const event = eventById(Number(req.params.id));
+        return { clubId: event.clubId, eventId: event.id };
+      },
+    }),
+    (req, res) => {
+      const body = parseBody(ApprovePhotosSchema, req.body);
+      const auth = authOf(req);
+      const event = eventById(Number(req.params.id));
+      const approved = db.transaction(() => {
+        /** @type {import('../db/repos/photos.js').Photo[]} */
+        const done = [];
+        for (const id of new Set(body.photoIds)) {
+          const current = photos.getById(id);
+          if (!current || current.eventId !== event.id || current.kind !== 'event') continue;
+          if (current.status !== 'waiting') continue;
+          done.push(
+            /** @type {import('../db/repos/photos.js').Photo} */ (
+              photos.update(id, {
+                status: 'approved',
+                reviewedByUserId: auth?.user?.id ?? null,
+                reviewedAt: db.clock(),
+              })
+            ),
+          );
+        }
+        if (done.length > 0) {
+          audit.record({
+            actor: actorOf(req),
+            clubId: event.clubId,
+            eventId: event.id,
+            action: 'photo.event.approve',
+            detail: { photoIds: done.map((p) => p.id) },
+          });
+        }
+        return done;
+      });
+      for (const photo of approved) publishEventPhoto(photo);
+      res.json({ approved: approved.map((p) => p.id) });
+    },
+  );
+
+  // "Block this uploader": the photo's upload session and device can't send photos to this event
+  // any more, and their waiting photos are rejected. A visitor's upload session is ended too.
+  router.post(
+    '/events/:id/photo-blocks',
+    requirePermission('photos.moderate', {
+      resolve: (req) => {
+        const event = eventById(Number(req.params.id));
+        return { clubId: event.clubId, eventId: event.id };
+      },
+    }),
+    (req, res) => {
+      const body = parseBody(BlockUploaderSchema, req.body);
+      const auth = authOf(req);
+      const event = eventById(Number(req.params.id));
+      const rejected = db.transaction(() => {
+        const photo = photos.getById(body.photoId);
+        if (!photo || photo.eventId !== event.id || photo.kind !== 'event') {
+          throw new HttpError('validation', 'Please check the highlighted fields', {
+            fields: { photoId: 'Choose a photo of this event' },
+          });
+        }
+        // Never one of the event's own team: their photos are theirs to remove instead.
+        if (photo.uploadedByUserId !== null) {
+          throw new HttpError('conflict', 'This photo is from a signed-in user, not a visitor');
+        }
+        const who = { uploadSession: photo.uploadSession, uploadAddress: photo.uploadAddress };
+        const session = photo.uploadSession === null ? null : sessionRows.get(photo.uploadSession);
+        if (session && session.role !== 'photo_uploader') {
+          throw new HttpError('conflict', 'This photo is from an event role, not a visitor');
+        }
+        photos.addBlock({ eventId: event.id, ...who, createdByUserId: auth?.user?.id ?? null });
+        const waiting = photos.listWaitingFrom(event.id, who);
+        const done = waiting.map(
+          (p) =>
+            /** @type {import('../db/repos/photos.js').Photo} */ (
+              photos.update(p.id, {
+                status: 'rejected',
+                reviewedByUserId: auth?.user?.id ?? null,
+                reviewedAt: db.clock(),
+              })
+            ),
+        );
+        if (session) sessionRows.remove(session.id);
+        audit.record({
+          actor: actorOf(req),
+          clubId: event.clubId,
+          eventId: event.id,
+          action: 'photo.uploader.block',
+          detail: { photoId: photo.id, rejected: done.map((p) => p.id) },
+        });
+        return done;
+      });
+      for (const photo of rejected) publishEventPhoto(photo);
+      res.status(201).json({ rejected: rejected.map((p) => p.id) });
+    },
+  );
 
   // "Use for this car next time" (P13.3): the photo is copied onto the member's car (added to
   // their cars when it isn't there yet), and their next entry with that car starts with it.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { statusWhenDone, uploadWindow } from '../../../src/domain/photos/uploads.js';
+import { canReview, statusWhenDone, uploadWindow } from '../../../src/domain/photos/uploads.js';
 
 test('statusWhenDone: who waits for approval', () => {
   const on = { requireApproval: true, autoApproveVolunteers: true };
@@ -34,4 +34,14 @@ test('uploadWindow: local midnight to the next midnight, across a month end', ()
     opensAt: Date.UTC(2026, 4, 31),
     closesAt: Date.UTC(2026, 5, 1),
   });
+});
+
+test('canReview: finished photos move between approved, hidden and rejected; rejected is final', () => {
+  assert.equal(canReview('waiting', 'approved'), true);
+  assert.equal(canReview('waiting', 'rejected'), true);
+  assert.equal(canReview('approved', 'hidden'), true);
+  assert.equal(canReview('hidden', 'approved'), true);
+  assert.equal(canReview('approved', 'approved'), false);
+  assert.equal(canReview('rejected', 'approved'), false);
+  assert.equal(canReview('uploading', 'approved'), false);
 });

@@ -29,6 +29,9 @@ export const photoView = (photo) => ({
  * @typedef {{ participantId: number, carNumber: string, className: string }} PhotoCar
  */
 
+/** Approved photos in one page of the public gallery (and the `photos` stream's snapshot). */
+export const PUBLIC_PAGE = 60;
+
 /** Statuses the approvers' list shows; `uploading` photos aren't finished yet. */
 export const REVIEW_STATUSES = /** @type {const} */ (['waiting', 'approved', 'hidden', 'rejected']);
 
@@ -79,12 +82,29 @@ export function eventPhotoViews(db) {
   return {
     withCars,
 
-    /** Approved event photos, newest first: the public gallery. @param {number} eventId */
-    publicList(eventId) {
-      if (!photosOn(eventId)) return [];
-      return withCars(photos.listByEvent(eventId, { kind: 'event', statuses: ['approved'] }), {
-        forPublic: true,
+    /**
+     * Approved event photos, newest first, a page at a time: the public gallery. `more` says
+     * whether older ones follow (ask again with `beforeId` set to the last id).
+     * @param {number} eventId
+     * @param {{ beforeId?: number, participantId?: number, limit?: number }} [page]
+     */
+    publicList(eventId, { beforeId, participantId, limit = PUBLIC_PAGE } = {}) {
+      if (!photosOn(eventId)) return { items: [], more: false };
+      // A car's photos skip tags of an entry that chose "No photo tags".
+      if (participantId !== undefined && participants.getById(participantId)?.photoOptOut) {
+        return { items: [], more: false };
+      }
+      const found = photos.listByEvent(eventId, {
+        kind: 'event',
+        statuses: ['approved'],
+        participantId,
+        beforeId,
+        limit: limit + 1,
       });
+      return {
+        items: withCars(found.slice(0, limit), { forPublic: true }),
+        more: found.length > limit,
+      };
     },
 
     /**

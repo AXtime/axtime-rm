@@ -45,3 +45,15 @@ export function statusWhenDone({ settings, moderator, guest }) {
   if (guest) return 'waiting';
   return settings.autoApproveVolunteers ? 'approved' : 'waiting';
 }
+
+/**
+ * Whether an approver may move an event photo from one state to another (P13.5): a finished
+ * photo (waiting, approved or hidden) may be approved, hidden or rejected. Rejected is final (its
+ * files are cleared after a week), and an unfinished upload has nothing to look at yet.
+ * @param {'uploading' | 'waiting' | 'approved' | 'hidden' | 'rejected'} from
+ * @param {'approved' | 'hidden' | 'rejected'} to
+ * @returns {boolean}
+ */
+export function canReview(from, to) {
+  return from !== to && ['waiting', 'approved', 'hidden'].includes(from);
+}

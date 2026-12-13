@@ -55,3 +55,50 @@ export const CreatePhotoSchema = v.variant(
 
 /** Start an upload session from the upload page (P13.4). Nothing to send. */
 export const PhotoSessionSchema = v.strictObject({});
+
+const PhotoIdSchema = v.pipe(v.number('Choose a photo'), v.integer('Choose a photo'));
+
+/**
+ * An approver changes an event photo (P13.5): its state, caption, credit or car tags. At least
+ * one field.
+ */
+export const UpdatePhotoSchema = v.pipe(
+  v.strictObject({
+    status: v.optional(
+      v.picklist(['approved', 'hidden', 'rejected'], 'Choose approved, hidden or rejected'),
+    ),
+    caption: v.optional(
+      v.pipe(
+        v.string('Enter text'),
+        v.trim(),
+        v.maxLength(UPLOAD_LIMITS.caption, `Use at most ${UPLOAD_LIMITS.caption} characters`),
+      ),
+    ),
+    credit: v.optional(
+      v.pipe(
+        v.string('Enter text'),
+        v.trim(),
+        v.maxLength(UPLOAD_LIMITS.credit, `Use at most ${UPLOAD_LIMITS.credit} characters`),
+      ),
+    ),
+    participantIds: v.optional(
+      v.pipe(
+        v.array(EntryIdSchema, 'Choose entries'),
+        v.maxLength(UPLOAD_LIMITS.cars, `Tag at most ${UPLOAD_LIMITS.cars} cars`),
+      ),
+    ),
+  }),
+  v.check((body) => Object.keys(body).length > 0, 'Change at least one thing'),
+);
+
+/** Approve several waiting photos at once (P13.5). */
+export const ApprovePhotosSchema = v.strictObject({
+  photoIds: v.pipe(
+    v.array(PhotoIdSchema, 'Choose photos'),
+    v.minLength(1, 'Choose at least one photo'),
+    v.maxLength(500, 'Choose at most 500 photos'),
+  ),
+});
+
+/** "Block this uploader" (P13.5): the photo whose session and device are blocked. */
+export const BlockUploaderSchema = v.strictObject({ photoId: PhotoIdSchema });

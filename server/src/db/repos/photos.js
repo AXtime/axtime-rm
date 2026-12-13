@@ -180,12 +180,14 @@ export function photosRepo(db) {
     },
 
     /**
-     * An event's photos, newest first.
+     * An event's photos, newest first (by id: ids only grow).
      * @param {number} eventId
-     * @param {{ kind?: PhotoKind, statuses?: readonly PhotoStatus[] }} [filter]
+     * @param {{ kind?: PhotoKind, statuses?: readonly PhotoStatus[], participantId?: number,
+     *   beforeId?: number, limit?: number }} [filter] `participantId`: only photos tagged with
+     *   that entry; `beforeId` and `limit` page the list.
      * @returns {Photo[]}
      */
-    listByEvent(eventId, { kind, statuses } = {}) {
+    listByEvent(eventId, { kind, statuses, participantId, beforeId, limit } = {}) {
       const where = ['event_id = ?'];
       /** @type {import('node:sqlite').SQLInputValue[]} */
       const values = [eventId];
@@ -197,9 +199,47 @@ export function photosRepo(db) {
         where.push(`status IN (${statuses.map(() => '?').join(', ')})`);
         values.push(...statuses);
       }
+      if (participantId !== undefined) {
+        where.push('id IN (SELECT photo_id FROM photo_cars WHERE participant_id = ?)');
+        values.push(participantId);
+      }
+      if (beforeId !== undefined) {
+        where.push('id < ?');
+        values.push(beforeId);
+      }
+      const page = limit === undefined ? '' : ' LIMIT ?';
+      if (limit !== undefined) values.push(limit);
       return db
-        .prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC`)
+        .prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY id DESC${page}`)
         .all(...values)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * Blocks an upload session and device address from an event's photos.
+     * @param {{ eventId: number, uploadSession: string | null, uploadAddress: string | null, createdByUserId: number | null }} block
+     */
+    addBlock({ eventId, uploadSession, uploadAddress, createdByUserId }) {
+      db.prepare(
+        `INSERT INTO photo_blocks (event_id, upload_session, upload_address, created_by_user_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(eventId, uploadSession, uploadAddress, createdByUserId, db.clock());
+    },
+
+    /**
+     * An event's waiting photos from one upload session or device address.
+     * @param {number} eventId
+     * @param {{ uploadSession: string | null, uploadAddress: string | null }} who
+     * @returns {Photo[]}
+     */
+    listWaitingFrom(eventId, { uploadSession, uploadAddress }) {
+      return db
+        .prepare(
+          `${SELECT} WHERE event_id = ? AND kind = 'event' AND status IN ('uploading', 'waiting')
+             AND ((upload_session IS NOT NULL AND upload_session = ?)
+               OR (upload_address IS NOT NULL AND upload_address = ?))`,
+        )
+        .all(eventId, uploadSession, uploadAddress)
         .map((row) => /** @type {Photo} */ (toPhoto(row)));
     },
 

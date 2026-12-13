@@ -69,8 +69,9 @@ export const EVENTS = Object.freeze({
   CHRONO_STATE: 'chrono:state',
 
   /**
-   * Photos stream (`photos`, phase-13), public: `{ eventId, seq, items: EventPhoto[] }`, the
-   * approved event photos, newest first, with car tags (none of entries with "No photo tags").
+   * Photos stream (`photos`, phase-13), public: `{ eventId, seq, items: EventPhoto[], more }`,
+   * the newest approved event photos (a page; `more` says older ones can be fetched from
+   * `GET /events/:id/photos?before=`), with car tags (none of entries with "No photo tags").
    */
   PHOTOS_INIT: 'photos:init',
   /** `{ eventId, seq, photo }`: a photo was approved, or an approved one changed. */

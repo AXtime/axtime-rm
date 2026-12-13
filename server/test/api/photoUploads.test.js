@@ -506,6 +506,16 @@ test('photo streams: approved photos to everyone, every photo to approvers', asy
     [approved.id],
   );
   assert.equal(publicMessages[0].photo.uploadSession, undefined);
+
+  // Hidden: it leaves the gallery; approvers see the new state (P13.5).
+  const removed = collect(viewer, EVENTS.PHOTOS_REMOVE, 1);
+  const reviewHidden = collect(approver, EVENTS.PHOTO_REVIEW_UPSERT, 1);
+  assert.equal((await boss.patch(`/photos/${approved.id}`, { status: 'hidden' })).status, 200);
+  assert.deepEqual(
+    (await removed).map((m) => m.id),
+    [approved.id],
+  );
+  assert.equal((await reviewHidden).at(-1).photo.status, 'hidden');
 });
 
 test('a sign-in for something else is never replaced by an upload session', async (t) => {
@@ -544,4 +554,140 @@ test('upload sessions count against the anonymous rate limit, by address', async
     limited = (await visitor.get(`/events/${event.id}/photo-upload`)).status === 429;
   }
   assert.equal(limited, true);
+});
+
+// ---- P13.5: approval -------------------------------------------------------------------------
+
+test('approvers approve, hide and reject; edits are audited and checked', async (t) => {
+  const { url, db, club, event, entry, guest, upload, loginAs } = await setup(t);
+  const visitor = await guest();
+  const photo = await upload(visitor, { participantIds: [entry] });
+  const boss = await loginAs('boss');
+  const route = `/photos/${photo.id}`;
+
+  assert.equal((await apiClient(url).patch(route, { status: 'approved' })).status, 401);
+  assert.equal((await visitor.patch(route, { status: 'approved' })).status, 403);
+  assert.equal((await (await loginAs('queuer')).patch(route, { status: 'approved' })).status, 403);
+  const otherSeason = aSeason(db, club.id);
+  const elsewhere = anEvent(db, { clubId: club.id, seasonId: otherSeason.id }, { date: today() });
+  for (const bad of [
+    {},
+    { status: 'waiting' },
+    { caption: 'x'.repeat(UPLOAD_LIMITS.caption + 1) },
+    { participantIds: [aParticipant(db, elsewhere.id)] },
+    { extra: 1 },
+  ]) {
+    assert.equal((await boss.patch(route, bad)).status, 400, JSON.stringify(bad));
+  }
+
+  const approved = await boss.patch(route, { status: 'approved', caption: 'Turn 3', credit: 'S' });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.photo.status, 'approved');
+  assert.equal(approved.body.photo.caption, 'Turn 3');
+  let gallery = await apiClient(url).get(`/events/${event.id}/photos`);
+  assert.deepEqual(
+    gallery.body.items.map((/** @type {any} */ p) => p.id),
+    [photo.id],
+  );
+  assert.equal(gallery.body.more, false);
+
+  // Tags edited: removed here.
+  assert.deepEqual((await boss.patch(route, { participantIds: [] })).body.photo.cars, []);
+  assert.equal((await boss.patch(route, { status: 'hidden' })).body.photo.status, 'hidden');
+  gallery = await apiClient(url).get(`/events/${event.id}/photos`);
+  assert.deepEqual(gallery.body.items, []);
+  assert.equal((await fetch(`${url}/api/v1/photos/${photo.id}/thumb.jpg`)).status, 404);
+  assert.equal((await boss.patch(route, { status: 'approved' })).status, 200);
+  assert.equal((await boss.patch(route, { status: 'rejected' })).status, 200);
+  // Rejected is final.
+  assert.equal((await boss.patch(route, { status: 'approved' })).status, 409);
+  const audits = db
+    .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'photo.event.update'")
+    .get();
+  assert.equal(audits?.n, 5);
+  // A car photo isn't edited here.
+  const car = await boss.post(`/events/${event.id}/photos`, {
+    kind: 'vehicle',
+    participantId: entry,
+  });
+  assert.equal((await boss.patch(`/photos/${car.body.photo.id}`, { caption: 'x' })).status, 404);
+});
+
+test('approve several at once: only waiting photos of the event', async (t) => {
+  const { url, event, guest, upload, loginAs } = await setup(t);
+  const visitor = await guest();
+  const first = await upload(visitor);
+  const second = await upload(visitor);
+  const boss = await loginAs('boss');
+  const mine = await upload(boss);
+  const route = `/events/${event.id}/photos/approve`;
+  assert.equal((await apiClient(url).post(route, { photoIds: [first.id] })).status, 401);
+  assert.equal((await visitor.post(route, { photoIds: [first.id] })).status, 403);
+  assert.equal((await boss.post(route, { photoIds: [] })).status, 400);
+  assert.equal((await boss.post(route, { photoIds: ['1'] })).status, 400);
+  const res = await boss.post(route, { photoIds: [first.id, second.id, mine.id, 9999] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.approved, [first.id, second.id]);
+  const gallery = await apiClient(url).get(`/events/${event.id}/photos`);
+  assert.equal(gallery.body.items.length, 3);
+});
+
+test('block this uploader: waiting photos rejected, the session ended, the device refused', async (t) => {
+  const { url, event, guest, upload, loginAs, db } = await setup(t);
+  const visitor = await guest();
+  const first = await upload(visitor);
+  const second = await upload(visitor);
+  const boss = await loginAs('boss');
+  const team = await upload(boss);
+  const route = `/events/${event.id}/photo-blocks`;
+  assert.equal((await visitor.post(route, { photoId: first.id })).status, 403);
+  assert.equal((await (await loginAs('queuer')).post(route, { photoId: first.id })).status, 403);
+  assert.equal((await boss.post(route, {})).status, 400);
+  assert.equal((await boss.post(route, { photoId: 9999 })).status, 400);
+  assert.equal((await boss.post(route, { photoId: team.id })).status, 409);
+
+  const blocked = await boss.post(route, { photoId: first.id });
+  assert.equal(blocked.status, 201);
+  assert.deepEqual(blocked.body.rejected.sort(), [first.id, second.id].sort());
+  assert.equal(photosRepo(db).getById(first.id)?.status, 'rejected');
+  // The session is gone, and this device gets no new one.
+  assert.equal((await visitor.post(`/events/${event.id}/photos`, { kind: 'event' })).status, 401);
+  assert.equal((await apiClient(url).post(`/events/${event.id}/photo-sessions`, {})).status, 403);
+});
+
+test('the public gallery comes a page at a time, and by car', async (t) => {
+  const { url, db, club, event, entry } = await setup(t);
+  const photos = photosRepo(db);
+  /** @type {number[]} */
+  const ids = [];
+  for (let i = 0; i < 61; i += 1) {
+    const p = photos.create({
+      clubId: club.id,
+      eventId: event.id,
+      kind: 'event',
+      status: 'approved',
+    });
+    ids.push(p.id);
+  }
+  photos.setCars(ids[0], [entry]);
+  const api = apiClient(url);
+  const first = await api.get(`/events/${event.id}/photos`);
+  assert.equal(first.body.items.length, 60);
+  assert.equal(first.body.more, true);
+  assert.equal(first.body.items[0].id, ids[60]);
+  const last = first.body.items.at(-1).id;
+  const second = await api.get(`/events/${event.id}/photos?before=${last}`);
+  assert.deepEqual(
+    second.body.items.map((/** @type {any} */ p) => p.id),
+    [ids[0]],
+  );
+  assert.equal(second.body.more, false);
+  const byCar = await api.get(`/events/${event.id}/photos?car=${entry}`);
+  assert.deepEqual(
+    byCar.body.items.map((/** @type {any} */ p) => p.id),
+    [ids[0]],
+  );
+  assert.equal((await api.get(`/events/${event.id}/photos?before=x`)).status, 400);
+  participantsRepo(db).update(entry, { photoOptOut: true });
+  assert.deepEqual((await api.get(`/events/${event.id}/photos?car=${entry}`)).body.items, []);
 });
