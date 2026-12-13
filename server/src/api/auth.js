@@ -136,7 +136,7 @@ export function authRouter({ db, throttle, loginLimit = loginRateLimit(limitsOf(
 
   router.get('/auth/me', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(meFor(authOf(req)));
+    res.json(meFor(authOf(req), db.clock()));
   });
 
   router.post('/auth/password', requireAuth, async (req, res) => {
