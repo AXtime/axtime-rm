@@ -5,17 +5,19 @@
 // passwords, names or member data, only versions, paths and yes/no checks.
 
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '../config.js';
 import { listMigrations, storedSchemaVersion } from '../db/migrate.js';
 import { readCopyMeta } from '../db/replicaCopy.js';
+import { photosRepo } from '../db/repos/photos.js';
 import { replicaLogRepo } from '../db/repos/replicaLog.js';
 import { machineSettingsRepo } from '../db/repos/settings.js';
 import { usersRepo } from '../db/repos/users.js';
 import { DB_FILE_NAME, openDatabase } from '../db/sqlite.js';
+import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS } from '../domain/photos/settings.js';
 import { listPorts } from '../hardware/ports.js';
 import { INSTALL_ID_FILE } from '../install.js';
 import { lanUrls } from '../lan.js';
@@ -131,6 +133,7 @@ export async function runDoctor({ env, cwd }, deps = {}) {
             admins > 0 ? 'done' : 'not done yet: open AXti.me in a browser',
           );
           if (replicaLogRepo(db).exists()) usbCheck(db, config.dataDir, add);
+          if (before >= PHOTOS_SCHEMA) photosCheck(db, config.dataDir, add);
         }
       } finally {
         db.close();
@@ -198,6 +201,46 @@ export async function runDoctor({ env, cwd }, deps = {}) {
   }
 
   return { checks, failed: checks.some((c) => c.status === 'fail') };
+}
+
+/** The migration that added photos (phase 13). */
+const PHOTOS_SCHEMA = 18;
+
+/** @param {number} bytes */
+const gigabytes = (bytes) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
+
+/**
+ * Photos (phase 13): how much they hold, and whether the disk has room for more event photos.
+ * @param {import('../db/sqlite.js').Db} db Read-only.
+ * @param {string} dataDir
+ * @param {(status: Status, label: string, detail: string) => void} add
+ * @param {(dir: string) => number} [freeBytes]
+ */
+export function photosCheck(
+  db,
+  dataDir,
+  add,
+  freeBytes = (dir) => {
+    const s = statfsSync(dir);
+    return s.bavail * s.bsize;
+  },
+) {
+  const totals = photosRepo(db).storageTotals();
+  const free = freeBytes(dataDir);
+  const used = totals.display + totals.thumb + totals.original;
+  const held =
+    totals.photos === 0
+      ? 'none yet'
+      : `${totals.photos} (${gigabytes(used)}, originals ${gigabytes(totals.original)})`;
+  if (free < MIN_FREE_BYTES_FOR_EVENT_PHOTOS) {
+    add(
+      'warn',
+      'Photos',
+      `${held}; only ${gigabytes(free)} free, so new event photos are refused: free up space or copy them off`,
+    );
+  } else {
+    add('ok', 'Photos', `${held}; ${gigabytes(free)} free`);
+  }
 }
 
 /**

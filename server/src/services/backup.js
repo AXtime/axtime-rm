@@ -448,7 +448,7 @@ export function createBackupService({
     if (restoring) return { ok: false, code: 'conflict', problem: 'A restore is already running.' };
     const found = await findUsbBackup(location);
     if ('problem' in found) return { ok: false, code: 'validation', problem: found.problem };
-    return restoreFrom(
+    const result = await restoreFrom(
       async (incoming, staged) => {
         await copyFile(found.dbFile, incoming);
         // Async: a drive that stops answering must not hold up the server's thread.
@@ -480,6 +480,35 @@ export function createBackupService({
       },
       { ...who, what: 'The USB backup' },
     );
+    if (result.ok) {
+      // Photo files (Phase 13) can be gigabytes: copied after the swap, in the background, so the
+      // restore answers at once; until a file arrives, screens say it isn't on this computer.
+      photoCopy = copyUsbPhotos(path.join(found.folder, 'photos'));
+    }
+    return result;
+  }
+
+  /** The last copy of a USB stick's photos (for tests). @type {Promise<void>} */
+  let photoCopy = Promise.resolve();
+
+  /**
+   * Copies the photos a USB backup holds into the data folder. Files already here are kept (a
+   * photo's file never changes under its name), and half-written ones are left out.
+   * @param {string} from
+   */
+  async function copyUsbPhotos(from) {
+    try {
+      await cp(from, path.join(dataDir, 'photos'), {
+        recursive: true,
+        force: false,
+        errorOnExist: false,
+        filter: (src) => !src.endsWith('.partial'),
+      });
+      log.info('Copied the photos from the USB backup');
+    } catch (err) {
+      if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') return;
+      log.warn("Some photos couldn't be copied from the USB backup", { err });
+    }
   }
 
   /**
@@ -607,6 +636,8 @@ export function createBackupService({
     restoreUsb,
     dailyIfDue,
     holdRequest,
+    /** Resolves once the photos of the last USB restore are copied. */
+    usbPhotosCopied: () => photoCopy,
     /** True while a restore swaps the data: other requests wait. */
     get restoring() {
       return restoring;

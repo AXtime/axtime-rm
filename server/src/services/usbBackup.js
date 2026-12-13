@@ -149,6 +149,7 @@ export function createUsbBackupService({
       installId: install.id,
       installName: install.name,
       uploadsDir: path.join(dataDir, 'uploads'),
+      photosDir: path.join(dataDir, 'photos'),
       replaceForeign: replaceNext,
     });
     replaceNext = false;

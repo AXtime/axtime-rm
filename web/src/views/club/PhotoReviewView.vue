@@ -5,7 +5,7 @@
   reject it, fix its caption, credit and cars, or block the visitor who sent it.
 -->
 <script setup>
-import { Ban, Check, EyeOff, ImagePlus, Images, Trash2, X } from '@lucide/vue';
+import { Ban, Check, Download, EyeOff, ImagePlus, Images, Trash2, X } from '@lucide/vue';
 import { computed, reactive, ref, watch } from 'vue';
 import * as participantsApi from '../../api/participants.js';
 import * as photosApi from '../../api/photos.js';
@@ -179,6 +179,12 @@ watch(
           <RouterLink v-if="club" class="btn" :to="`/c/${club.shortName}/events/${event.id}/photos/upload`">
             <ImagePlus :size="18" aria-hidden="true" /> Send photos
           </RouterLink>
+          <a class="btn" :href="photosApi.photoZipUrl(event.id, 'original')" download data-testid="download-photos">
+            <Download :size="18" aria-hidden="true" /> Download all
+          </a>
+          <a class="btn" :href="photosApi.photoZipUrl(event.id, 'display')" download title="The smaller copies people see on screen">
+            <Download :size="18" aria-hidden="true" /> Download smaller
+          </a>
         </template>
       </PageHeader>
 

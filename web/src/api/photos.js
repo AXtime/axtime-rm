@@ -58,6 +58,13 @@ export const deletePhoto = (id) => del(`/photos/${id}`);
 export const photoUrl = (id, copy) => `/api/v1/photos/${id}/${copy}.jpg`;
 
 /**
+ * The event's photos as one zip (P13.6): approved photos, and car photos for event staff.
+ * @param {number} eventId
+ * @param {'original' | 'display'} copy Full size, or the smaller copies people see.
+ */
+export const photoZipUrl = (eventId, copy) => `/api/v1/events/${eventId}/photos.zip?copy=${copy}`;
+
+/**
  * A car an event photo is tagged with (P13.4): car number and class, never a name.
  * @typedef {{ participantId: number, carNumber: string, className: string }} PhotoCar
  */

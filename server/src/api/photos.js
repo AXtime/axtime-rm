@@ -13,6 +13,11 @@ import { participantsRepo } from '../db/repos/participants.js';
 import { photosRepo } from '../db/repos/photos.js';
 import { sessionsRepo } from '../db/repos/sessions.js';
 import { MEMBER_LIMITS } from '../domain/members/merge.js';
+import {
+  DOWNLOAD_COPIES,
+  photoDownloadEntries,
+  photoDownloadName,
+} from '../domain/photos/download.js';
 import { cleanJpeg, JPEG_PROBLEMS } from '../domain/photos/jpeg.js';
 import { PHOTO_LIMITS, photoSettingsOf } from '../domain/photos/settings.js';
 import {
@@ -25,6 +30,7 @@ import {
 import { EVENTS, STREAMS } from '../realtime/events.js';
 import { copyCarPhotoFiles } from '../services/photos.js';
 import { eventPhotoViews, photoView, REVIEW_STATUSES } from '../services/photoViews.js';
+import { writePhotoZip } from '../services/photoZip.js';
 import { HttpError } from './errors.js';
 import {
   ApprovePhotosSchema,
@@ -709,6 +715,58 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
     }
     res.json({ items: views.reviewList(event.id, statuses) });
   });
+
+  // ---- Download (P13.6) -------------------------------------------------------------------
+
+  // The event's photos as one zip: approved event photos for approvers, and the car photos too
+  // for event staff (`events.manage`, who also see car originals). Originals by default.
+  router.get(
+    '/events/:id/photos.zip',
+    requirePermission(['events.manage', 'photos.moderate'], {
+      resolve: (req) => {
+        const event = eventById(Number(req.params.id));
+        return { clubId: event.clubId, eventId: event.id };
+      },
+    }),
+    async (req, res) => {
+      const event = eventById(Number(req.params.id));
+      const wanted = req.query.copy ?? 'original';
+      const copy = DOWNLOAD_COPIES.find((c) => c === wanted);
+      if (!copy) {
+        throw new HttpError('validation', 'Choose original or display', {
+          fields: { copy: 'Choose original or display' },
+        });
+      }
+      const withCars = can(authOf(req), 'events.manage', {
+        clubId: event.clubId,
+        eventId: event.id,
+      });
+      const entries = withCars ? participants.listByEvent(event.id) : [];
+      const carPhotos = new Map(
+        photos.listByEvent(event.id, { kind: 'vehicle' }).map((photo) => [photo.id, photo]),
+      );
+      const list = photoDownloadEntries({
+        eventPhotos: photos.listByEvent(event.id, { kind: 'event', statuses: ['approved'] }),
+        entries,
+        carPhotos,
+        copy,
+        withCars,
+      });
+      res.set('Cache-Control', 'no-store');
+      res.attachment(photoDownloadName(event));
+      res.type('application/zip');
+      try {
+        await writePhotoZip(
+          list.map((item) => ({ ...item, file: files.resolve(item.file) })),
+          res,
+        );
+      } catch (err) {
+        // Headers are gone: all that's left is to cut the download short.
+        if (!res.writableEnded) res.destroy();
+        if (!/cancelled/.test(String(err))) throw err;
+      }
+    },
+  );
 
   // ---- Approval (P13.5) -------------------------------------------------------------------
 

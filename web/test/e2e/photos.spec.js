@@ -175,6 +175,12 @@ test('someone at the event sends a photo from the upload page; it waits for appr
   await expect(page.getByTestId('toasts')).toContainText('Photo approved');
   await expect(page.getByText('Nothing waiting')).toBeVisible();
 
+  // The photo download (P13.6) is a zip named for the event.
+  const downloading = page.waitForEvent('download');
+  await page.getByTestId('download-photos').click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/-photos\.zip$/);
+
   await page.goto(`/c/${shortName}/events/${event.id}/photos`);
   const tiles = page.getByTestId('gallery').locator('li');
   await expect(tiles).toHaveCount(1);

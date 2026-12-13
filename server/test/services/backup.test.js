@@ -490,6 +490,36 @@ test('a USB backup is found from the drive or its database file too; the stick i
   assert.ok(readCopyMeta(dbFile), 'and still a copy');
 });
 
+test("a USB restore copies the stick's photos in, keeping files already here (P13.6)", async (t) => {
+  const { dataDir, service } = setup(t);
+  const { folder } = aUsbBackup(t);
+  const id = '0f8e6c2a-1b2c-4d5e-8f90-123456789abc';
+  mkdirSync(path.join(folder, 'photos', '1'), { recursive: true });
+  mkdirSync(path.join(folder, 'photos', 'members'), { recursive: true });
+  writeFileSync(path.join(folder, 'photos', '1', `${id}-d.jpg`), 'stick display');
+  writeFileSync(path.join(folder, 'photos', '1', `${id}-o.jpg`), 'stick original');
+  writeFileSync(path.join(folder, 'photos', '1', `${id}-t.jpg.partial`), 'half');
+  writeFileSync(path.join(folder, 'photos', 'members', `${id}-d.jpg`), 'member car');
+  const photos = path.join(dataDir, 'photos');
+  mkdirSync(path.join(photos, '1'), { recursive: true });
+  writeFileSync(path.join(photos, '1', `${id}-d.jpg`), 'here display');
+
+  const done = await service.restoreUsb(folder, { actor: 'admin', source: 'USB' });
+  assert.ok(done.ok);
+  await service.usbPhotosCopied();
+  assert.equal(readFileSync(path.join(photos, '1', `${id}-d.jpg`), 'utf8'), 'here display');
+  assert.equal(readFileSync(path.join(photos, '1', `${id}-o.jpg`), 'utf8'), 'stick original');
+  assert.equal(readFileSync(path.join(photos, 'members', `${id}-d.jpg`), 'utf8'), 'member car');
+  assert.ok(!existsSync(path.join(photos, '1', `${id}-t.jpg.partial`)));
+});
+
+test('a USB restore without photos on the stick still works', async (t) => {
+  const { service } = setup(t);
+  const { folder } = aUsbBackup(t);
+  assert.ok((await service.restoreUsb(folder, { actor: null, source: 'USB' })).ok);
+  await service.usbPhotosCopied();
+});
+
 test('a USB backup left half written by a pulled stick is rolled back, the stick untouched', async (t) => {
   const { db, service, clubs } = setup(t);
   const { dbFile } = aUsbBackup(t);

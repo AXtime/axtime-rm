@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { unzipSync } from 'fflate';
 import { io as connect } from 'socket.io-client';
 import { hashPassword } from '../../src/auth/password.js';
 import { tokenToId } from '../../src/auth/sessions.js';
@@ -704,4 +705,57 @@ test('the public gallery comes a page at a time, and by car', async (t) => {
   assert.equal((await api.get(`/events/${event.id}/photos?before=x`)).status, 400);
   participantsRepo(db).update(entry, { photoOptOut: true });
   assert.deepEqual((await api.get(`/events/${event.id}/photos?car=${entry}`)).body.items, []);
+});
+
+test('the photo download: a zip of approved photos, car photos for event staff (P13.6)', async (t) => {
+  const { url, event, entry, db, guest, upload, putCopy, pinFor, pinLogin, loginAs } =
+    await setup(t);
+  const boss = await loginAs('boss');
+  const visitor = await guest();
+  await upload(visitor); // waiting: not in the zip
+  const mine = await upload(boss, { credit: 'Zoë Q.' });
+  assert.equal(mine.status, 'approved');
+  assert.equal((await putCopy(boss, mine.id, 'original')).status, 200);
+  const car = await boss.post(`/events/${event.id}/photos`, {
+    kind: 'vehicle',
+    participantId: entry,
+  });
+  assert.equal(car.status, 201, JSON.stringify(car.body));
+  assert.equal((await putCopy(boss, car.body.photo.id, 'display')).status, 200);
+  assert.equal((await putCopy(boss, car.body.photo.id, 'thumb')).status, 200);
+
+  /** @param {{ cookie: string | null }} api @param {string} [query] */
+  const download = async (api, query = '') => {
+    const res = await fetch(`${url}/api/v1/events/${event.id}/photos.zip${query}`, {
+      headers: api.cookie ? { cookie: api.cookie } : {},
+    });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { res, files: res.status === 200 ? unzipSync(bytes) : null };
+  };
+  const all = await download(boss);
+  assert.equal(all.res.status, 200);
+  assert.equal(all.res.headers.get('content-type'), 'application/zip');
+  assert.match(
+    String(all.res.headers.get('content-disposition')),
+    /attachment; filename="?\d{4}-\d\d-\d\d-.+-photos\.zip/,
+  );
+  const original = photosRepo(db).getById(mine.id);
+  assert.deepEqual(Object.keys(all.files ?? {}).sort(), [
+    `car-photos/42-${participantsRepo(db).getById(entry)?.className}-${car.body.photo.id}.jpg`,
+    `event-photos/photo-${mine.id}-Zoe-Q.jpg`,
+  ]);
+  assert.deepEqual(
+    Buffer.from(all.files?.[`event-photos/photo-${mine.id}-Zoe-Q.jpg`] ?? []),
+    Buffer.from(tinyJpeg()),
+  );
+  assert.ok(original?.originalFile);
+
+  // An approver without events.manage gets the event photos only; others nothing.
+  const photographer = await pinLogin('photographer', await pinFor('boss', 'photographer'));
+  const theirs = await download(photographer, '?copy=display');
+  assert.deepEqual(Object.keys(theirs.files ?? {}), [`event-photos/photo-${mine.id}-Zoe-Q.jpg`]);
+  assert.equal((await download(visitor)).res.status, 403);
+  assert.equal((await download({ cookie: null })).res.status, 401);
+  assert.equal((await download(await loginAs('queuer'))).res.status, 403);
+  assert.equal((await download(boss, '?copy=huge')).res.status, 400);
 });
