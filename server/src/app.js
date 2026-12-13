@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,6 @@ import { createConnectInfo } from './services/connectInfo.js';
 import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createLiveLink } from './services/liveLink.js';
-import { createPhotoFiles } from './services/photos.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
 import { createTimingService } from './services/timing.js';
@@ -124,7 +123,7 @@ const CONTENT_SECURITY_POLICY = [
  * @param {import('./auth/rateLimit.js').Limits} [deps.limits] Rate limits; the defaults when
  *   not given (`auth/rateLimit.js`).
  * @param {import('./services/photos.js').PhotoFiles} [deps.photoFiles] Where photos are kept
- *   (phase-13); `index.js` passes the data folder's, tests get a temp folder.
+ *   (phase-13); `index.js` passes the data folder's. Without it the photo routes aren't mounted.
  * @param {(api: import('express').Router) => void} [deps.mountApi] Hook for later chunks and tests
  *   to add routes under `/api/v1`.
  * @returns {import('express').Express}
@@ -139,7 +138,7 @@ export function createApp({
   getMdnsUrl = () => null,
   webDist = DEFAULT_WEB_DIST,
   uploadsDir = path.join(tmpdir(), 'axtime-uploads'),
-  photoFiles = createPhotoFiles({ dataDir: mkdtempSync(path.join(tmpdir(), 'axtime-photos-')) }),
+  photoFiles,
   hub = createHub({ clock }),
   timing = db ? createTimingService({ db, hub, clock }) : undefined,
   hardware,
@@ -237,7 +236,7 @@ export function createApp({
     api.use(multiDayRouter({ db, timing }));
     api.use(exportsRouter({ db, clock }));
     api.use(participantsRouter({ db, hub, timing }));
-    api.use(photosRouter({ db, hub, files: photoFiles }));
+    if (photoFiles) api.use(photosRouter({ db, hub, files: photoFiles }));
     api.use(classRunGroupsRouter({ db, hub, timing }));
     api.use(
       workersRouter({

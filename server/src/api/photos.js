@@ -197,7 +197,11 @@ export function photosRouter({ db, hub, files }) {
         if (copy === 'original' && before.originalFile !== null) {
           throw new HttpError('conflict', 'This photo already has its full-size copy');
         }
-        const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const raw = req.body;
+        const body =
+          typeof raw === 'string' || Array.isArray(raw) || !Buffer.isBuffer(raw)
+            ? Buffer.alloc(0)
+            : raw;
         const checked = cleanJpeg(body, PHOTO_LIMITS[copy]);
         if (checked.ok === false) {
           const message =
