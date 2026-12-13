@@ -27,7 +27,7 @@ The phone (browser or the iOS app) makes every copy; RM's server never decodes p
 | Thumbnail | 480 px | JPEG, quality 0.75 | 30–50 KB | Grids and volunteer screens |
 
 - **Browser:** `<input type="file" accept="image/*">` (with `capture="environment"` for car photos), `createImageBitmap` (applies rotation), a canvas, `toBlob('image/jpeg', q)`. Re-encoding the display copy and thumbnail drops all metadata.
-- **Original:** a JPEG original keeps every pixel; the browser removes its metadata blocks (APP1 Exif and XMP, APP13, and any APPn other than APP0 JFIF, APP2 ICC and APP14 Adobe, plus COM) by walking the JPEG's segments, without decoding. A HEIC or PNG original is converted to a full-size JPEG at quality 0.92 through the canvas. The time it was taken (`DateTimeOriginal`, else the file's `lastModified`) is read before stripping and sent as `takenAt`.
+- **Original:** an upright JPEG original (Exif orientation 1 or none) keeps every pixel; its metadata blocks (APP1 Exif and XMP, APP13, and any APPn other than APP0 JFIF, APP2 ICC and APP14 Adobe, plus COM) are removed by walking the JPEG's segments, without decoding (the server does this for every copy). A JPEG with any other orientation is redrawn upright, full size, through the canvas, since removing Exif would lose the rotation. A HEIC or PNG original is converted to a full-size JPEG at quality 0.92 through the canvas. The time it was taken (`DateTimeOriginal`, else the file's `lastModified`) is read before stripping and sent as `takenAt`.
 - **Why JPEG:** Safari can't encode WebP from a canvas; every browser and Pi tool reads JPEG.
 - **iOS app:** ImageIO makes the same three copies with metadata (GPS included) left out; see the app's chunk A6.
 - **Upload order:** display and thumbnail first, so the photo shows and can be approved at once; the original follows in the background and may lag on weak Wi-Fi.
@@ -58,7 +58,7 @@ A small pure module, `server/src/domain/photos/jpeg.js`, walks a JPEG's segments
 
 ### Privacy
 - No hidden data leaves the phone, and RM strips again (above). Car photos and the upload page never ask for location.
-- **Car-number tags, no faces, no names.** An event photo can be tagged with car numbers (by the uploader or an approver); a driver's name only appears through their car number on that event's results.
+- **Car tags, no faces, no names.** An event photo can be tagged with cars (by the uploader or an approver). A tag is an entry (`photo_cars.participant_id`): the picker shows car number and class, since the same number can be in two classes. A driver's name only appears through their car on that event's results.
 - **Opt-out per entry:** `participants.photo_opt_out` ("No photo tags"), set at registration or check-in. Tags with that car are hidden in public, and the car photo is never shown in public or sent to live.
 - **Takedown:** any approver hides a photo; hiding takes it off live at the next send.
 - **Notice:** the upload page shows "Photos you upload may be shown on the club's results pages" and `docs/photos.md` carries a sample notice for a club's waiver (not legal advice).
@@ -132,12 +132,12 @@ Uploads follow the course map's pattern: the raw file as the body, `X-AXTime-Upl
 |---|---|---|
 | `GET /events/:id/photo-upload` | public | `{ enabled, needsPin, needsApproval, limits }` for the upload page |
 | `POST /events/:id/photo-sessions` | public (`{ pin }` when `photos.uploads` is `pin`) | Starts an anonymous upload session |
-| `POST /events/:id/photos` | `photos.upload`; for `kind: 'vehicle'` a car-photo permission | `{ kind, participantId?, carNumbers?, caption?, credit?, takenAt? }` → `201 { photo }` (`uploading`) |
+| `POST /events/:id/photos` | `photos.upload`; for `kind: 'vehicle'` a car-photo permission | `{ kind, participantId?, participantIds?, caption?, credit?, takenAt? }` → `201 { photo }` (`uploading`) |
 | `PUT /photos/:id/display`, `/thumb`, `/original` | the session that created it | Raw JPEG. Display + thumbnail in → `waiting` or `approved`; a car photo becomes the entry's `vehiclePhotoId` (the old one is deleted) |
-| `GET /events/:id/photos` | public: approved; `photos.moderate`: all, `?status=` | Gallery and approval queue; public answers carry no user ids, sessions or addresses |
-| `GET /photos/:id/display.jpg`, `/thumb.jpg` | public when approved (car photo: unless opted out); else volunteers of the event | The file |
+| `GET /events/:id/photos` | public: approved; `photos.moderate`: all, `?status=`; `?mine=1`: the caller's own upload session, every state | Gallery, approval queue and the upload page's "my uploads"; public answers carry no user ids, sessions or addresses |
+| `GET /photos/:id/display.jpg`, `/thumb.jpg` | public when approved (car photo: unless opted out); else volunteers of the event | The file, cached for good: photo ids are never reused (AUTOINCREMENT) and each copy is sent once |
 | `GET /photos/:id/original.jpg` | `photos.moderate` | The original, while on this computer |
-| `PATCH /photos/:id` | `photos.moderate` | `{ status?, caption?, carNumbers? }` |
+| `PATCH /photos/:id` | `photos.moderate` | `{ status?, caption?, participantIds? }` |
 | `POST /events/:id/photo-blocks` | `photos.moderate` | `{ photoId }` |
 | `DELETE /photos/:id` | `photos.moderate`; car photos also a car-photo permission | Row now, files after commit |
 | `PATCH /participants/:id` | existing | adds `photoOptOut` |
@@ -147,13 +147,13 @@ Every write route gets a valid request, an invalid body (400) and a no-permissio
 
 ### Realtime
 - A car photo is an entry field (`vehiclePhotoId`, `photoOptOut`), so it rides the existing `reg` and `queue` participant messages.
-- Event photos get a new `photos` stream (`photos:init`, `photos:new`, `photos:update`, `photos:remove`), names in `realtime/events.js`. Moderators get every state; public clients only approved photos. A separate stream keeps photo traffic from causing `seq` gaps on `reg`.
+- Event photos get two streams, each with its own `seq` (the hub counts per event and stream, and a client resyncs on a gap): `photos` for everyone, approved photos only (`photos:init`, `photos:upsert`, `photos:remove`, sent also when an approved photo is hidden, rejected or deleted), and `photo-review` for `photos.moderate` (every state). Names in `realtime/events.js`. Separate streams keep photo traffic from causing `seq` gaps on `reg`, and a waiting upload never shows as a gap to public viewers.
 
 ### To live.axti.me (P13.7, rm-live L18–L21)
 Two channels; the protocol text goes in `sync-protocol.md` here and in AXtime/rm-live together.
 
 1. **Gallery (public):** when a photo is approved (or needs no approval) and the matching `photos.live*` setting is on, RM queues it. Files first, by fingerprint (`POST /api/v1/photos/missing`, then `PUT /api/v1/photos/<sha256>` for display and thumbnail), then a `photo` change in the normal ingest. Hidden, rejected or deleted → `deleted: true`. Car photos only with `photos.liveVehicle` on and no opt-out.
-2. **Photo backup (private, encrypted on live, never served):** every original, plus private photos' display copies (`PUT /api/v1/photo-backups/<sha256>`, up to 30 MB). Only an install holding that one club sends them, as with cloud backups.
+2. **Photo backup (private, encrypted on live, never served):** every original, plus private photos' display copies and thumbnails (RM can't make a thumbnail without decoding, so a restore needs both) (`PUT /api/v1/photo-backups/<sha256>`, up to 30 MB). Only an install holding that one club sends them, as with cloud backups.
 
 **Priority:** results batches always go first. Photo files go one at a time and only while the results outbox is empty (`photos.sendToLive: idle`, the default), so approved photos reach live during the event without slowing results; `after-event` waits for the event's day to end. RM sends photo kinds only when `hello` lists `photos` in `capabilities`.
 

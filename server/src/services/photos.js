@@ -64,7 +64,8 @@ export function createPhotoFiles({
       const target = resolve(file);
       mkdirSync(path.dirname(target), { recursive: true });
       const partial = `${target}.partial`;
-      writeFileSync(partial, bytes);
+      // Exclusive: the name is new, so an existing file here is never written through.
+      writeFileSync(partial, bytes, { flag: 'wx' });
       renameSync(partial, target);
       return {
         file,

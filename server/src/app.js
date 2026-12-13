@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -139,7 +139,7 @@ export function createApp({
   getMdnsUrl = () => null,
   webDist = DEFAULT_WEB_DIST,
   uploadsDir = path.join(tmpdir(), 'axtime-uploads'),
-  photoFiles = createPhotoFiles({ dataDir: path.join(tmpdir(), 'axtime-photos') }),
+  photoFiles = createPhotoFiles({ dataDir: mkdtempSync(path.join(tmpdir(), 'axtime-photos-')) }),
   hub = createHub({ clock }),
   timing = db ? createTimingService({ db, hub, clock }) : undefined,
   hardware,

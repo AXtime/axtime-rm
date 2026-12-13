@@ -3,7 +3,8 @@
 -- folder's photos/ folder, outside .axtbak backups (conversion/phase-13-photos.md); these rows
 -- say which files belong to what. Times are epoch ms.
 CREATE TABLE photos (
-  id                  INTEGER PRIMARY KEY,
+  -- AUTOINCREMENT: an id is never given out twice, because photo URLs are cached by id for good.
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
   club_id             INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
   event_id            INTEGER REFERENCES events(id) ON DELETE CASCADE,  -- null: a member's saved car photo
   kind                TEXT NOT NULL CHECK (kind IN ('vehicle', 'event')),
