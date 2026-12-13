@@ -111,3 +111,12 @@ test('a photo larger than the limit is refused', () => {
   const result = cleanJpeg(tinyJpeg(), { maxDimension: 10 });
   assert.deepEqual(result, { ok: false, problem: 'too-large' });
 });
+
+test('cleanJpeg refuses anything that is not bytes', () => {
+  for (const input of ['\xff\xd8\xff\xd9', ['ff', 'd8'], null]) {
+    assert.deepEqual(cleanJpeg(/** @type {any} */ (input), { maxDimension: 100 }), {
+      ok: false,
+      problem: 'not-jpeg',
+    });
+  }
+});

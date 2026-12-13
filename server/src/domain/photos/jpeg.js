@@ -77,6 +77,8 @@ function endOfScan(bytes, from) {
  * @returns {JpegResult}
  */
 export function cleanJpeg(input, { maxDimension }) {
+  // A request body can be anything (a parsed string or array); only bytes are a photo.
+  if (!(input instanceof Uint8Array)) return { ok: false, problem: 'not-jpeg' };
   const bytes = input;
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== SOI) {
     return { ok: false, problem: 'not-jpeg' };
