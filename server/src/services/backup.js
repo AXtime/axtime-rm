@@ -448,7 +448,7 @@ export function createBackupService({
     if (restoring) return { ok: false, code: 'conflict', problem: 'A restore is already running.' };
     const found = await findUsbBackup(location);
     if ('problem' in found) return { ok: false, code: 'validation', problem: found.problem };
-    const result = await restoreFrom(
+    return restoreFrom(
       async (incoming, staged) => {
         await copyFile(found.dbFile, incoming);
         // Async: a drive that stops answering must not hold up the server's thread.
@@ -471,6 +471,11 @@ export function createBackupService({
           if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'ENOENT') throw err;
         }
         mkdirSync(staged, { recursive: true });
+        // Photo files (phase 13) go straight into `photos/`, before the swap and before the USB
+        // writer starts again: a writer pointed at this drive mirrors `photos/` onto it, and would
+        // remove the photos not copied yet. Files never change under their names, so ones
+        // already here are kept, and a failed restore only leaves extra files.
+        await copyUsbPhotos(path.join(found.folder, 'photos'));
         const manifest = await readUsbManifest(found.folder);
         return {
           app: `USB backup from ${manifest?.computer ?? 'another computer'}`,
@@ -480,16 +485,7 @@ export function createBackupService({
       },
       { ...who, what: 'The USB backup' },
     );
-    if (result.ok) {
-      // Photo files (Phase 13) can be gigabytes: copied after the swap, in the background, so the
-      // restore answers at once; until a file arrives, screens say it isn't on this computer.
-      photoCopy = copyUsbPhotos(path.join(found.folder, 'photos'));
-    }
-    return result;
   }
-
-  /** The last copy of a USB stick's photos (for tests). @type {Promise<void>} */
-  let photoCopy = Promise.resolve();
 
   /**
    * Copies the photos a USB backup holds into the data folder. Files already here are kept (a
@@ -636,8 +632,6 @@ export function createBackupService({
     restoreUsb,
     dailyIfDue,
     holdRequest,
-    /** Resolves once the photos of the last USB restore are copied. */
-    usbPhotosCopied: () => photoCopy,
     /** True while a restore swaps the data: other requests wait. */
     get restoring() {
       return restoring;

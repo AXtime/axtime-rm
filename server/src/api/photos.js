@@ -752,18 +752,22 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
         copy,
         withCars,
       });
+      // Resolved first, so a bad stored name is an ordinary error answer, not a cut download.
+      const onDisk = list.map((item) => ({ ...item, file: files.resolve(item.file) }));
       res.set('Cache-Control', 'no-store');
       res.attachment(photoDownloadName(event));
       res.type('application/zip');
       try {
-        await writePhotoZip(
-          list.map((item) => ({ ...item, file: files.resolve(item.file) })),
-          res,
-        );
+        await writePhotoZip(onDisk, res);
       } catch (err) {
-        // Headers are gone: all that's left is to cut the download short.
-        if (!res.writableEnded) res.destroy();
-        if (!/cancelled/.test(String(err))) throw err;
+        if (/cancelled/.test(String(err))) return;
+        // Once bytes are sent, all that's left is to cut the download short.
+        if (res.headersSent) {
+          res.destroy();
+          return;
+        }
+        res.removeHeader('Content-Disposition');
+        throw err;
       }
     },
   );

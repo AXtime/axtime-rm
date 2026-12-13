@@ -73,8 +73,6 @@ export async function restoreFile({ env, cwd, file }) {
       ? await service.restoreUsb(source, who)
       : await service.restore(readFileSync(source), who);
     if ('problem' in done) return { ok: false, message: done.problem };
-    // The photos come off the drive after the data (phase 13); the command waits for them.
-    if (usb) await service.usbPhotosCopied();
     const clubs = done.manifest.clubs.map((c) => c.name).join(', ') || 'no clubs';
     const what = usb
       ? `the ${done.manifest.app}, last written ${done.manifest.createdAt}`

@@ -506,7 +506,6 @@ test("a USB restore copies the stick's photos in, keeping files already here (P1
 
   const done = await service.restoreUsb(folder, { actor: 'admin', source: 'USB' });
   assert.ok(done.ok);
-  await service.usbPhotosCopied();
   assert.equal(readFileSync(path.join(photos, '1', `${id}-d.jpg`), 'utf8'), 'here display');
   assert.equal(readFileSync(path.join(photos, '1', `${id}-o.jpg`), 'utf8'), 'stick original');
   assert.equal(readFileSync(path.join(photos, 'members', `${id}-d.jpg`), 'utf8'), 'member car');
@@ -517,7 +516,6 @@ test('a USB restore without photos on the stick still works', async (t) => {
   const { service } = setup(t);
   const { folder } = aUsbBackup(t);
   assert.ok((await service.restoreUsb(folder, { actor: null, source: 'USB' })).ok);
-  await service.usbPhotosCopied();
 });
 
 test('a USB backup left half written by a pulled stick is rolled back, the stick untouched', async (t) => {
