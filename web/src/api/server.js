@@ -17,6 +17,8 @@ import { del, get, post } from './client.js';
  * @property {{ enabled: boolean, releasesUrl: string }} updates
  * @property {{ id: number, name: string, date: string, isLive: boolean }[]} eventsNow Events
  *   today, and the live one.
+ * @property {{ photos: number, bytes: number, originalBytes: number, freeBytes: number, roomForEventPhotos: boolean }} photos
+ *   Photo files on this computer and free space on the data folder's disk (phase-13).
  */
 
 /**

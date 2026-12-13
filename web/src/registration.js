@@ -137,6 +137,7 @@ export function entryCarText(p) {
  * @property {boolean} isRookie
  * @property {string} workerRole
  * @property {string} notes
+ * @property {boolean} photoOptOut Keep the car photo off public pages (P13.2).
  * @property {boolean} createMember
  */
 
@@ -161,6 +162,7 @@ export function toEntryForm({ member = null, entry = null } = {}) {
       isRookie: entry.isRookie,
       workerRole: entry.workerRole,
       notes: entry.notes,
+      photoOptOut: entry.photoOptOut ?? false,
       createMember: false,
     };
   }
@@ -179,6 +181,7 @@ export function toEntryForm({ member = null, entry = null } = {}) {
     isRookie: false,
     workerRole: '',
     notes: '',
+    photoOptOut: false,
     // New drivers usually come back, so keep them as members unless the registrar says not to.
     createMember: !member,
   };
@@ -225,6 +228,8 @@ export function fromEntryForm(form, { isNew, memberId = null }) {
   };
   if (form.runGroupId !== '') body.runGroupId = Number(form.runGroupId);
   else if (!isNew) body.runGroupId = null;
+  // A new entry has no photo yet; the choice is made when the photo is taken.
+  if (!isNew) body.photoOptOut = form.photoOptOut;
   if (isNew) {
     if (memberId !== null) body.memberId = memberId;
     else body.createMember = form.createMember;
@@ -242,6 +247,7 @@ const CHECKIN_KEYS = [
   'carColor',
   'runGroupId',
   'workerRole',
+  'photoOptOut',
 ];
 
 /**

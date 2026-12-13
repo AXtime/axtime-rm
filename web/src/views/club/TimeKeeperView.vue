@@ -24,6 +24,7 @@ import { matchesFor, moveInQueue, moveToIndex, QUEUE_MESSAGES } from '../../carQ
 import AppDialog from '../../components/AppDialog.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import OutOfGroupTag from '../../components/OutOfGroupTag.vue';
+import PhotoThumb from '../../components/PhotoThumb.vue';
 import RunningClock from '../../components/RunningClock.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
@@ -1004,6 +1005,7 @@ function saveKeys() {
               ><GripVertical :size="16" aria-hidden="true" /></span>
               <span class="stripe" :style="{ background: groupOf(driverGroupId(item))?.color ?? 'transparent' }" aria-hidden="true" />
               <strong class="num">{{ item.driver.carNumber }}</strong>
+              <PhotoThumb :photo-id="entryById.get(item.participantId)?.vehiclePhotoId ?? null" />
               <span class="who">
                 <span class="name">{{ item.driver.firstName }} {{ item.driver.lastName }} <OutOfGroupTag v-if="outOfGroup(item) && groupOf(driverGroupId(item))" :group="groupOf(driverGroupId(item))" :running="runningGroup" /></span>
                 <span class="meta">

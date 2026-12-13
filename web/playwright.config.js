@@ -41,13 +41,13 @@ export default defineConfig({
     },
     {
       name: 'desktop',
-      testIgnore: /(setup|clubs|demo|rm-import|usb-backup)\.spec\.js$/,
+      testIgnore: /(setup|clubs|demo|rm-import|usb-backup|photos)\.spec\.js$/,
       dependencies: ['setup'],
       use: { ...devices['Desktop Chrome'], launchOptions: { executablePath } },
     },
     {
       name: 'phone',
-      testIgnore: /(setup|clubs|demo|rm-import|usb-backup)\.spec\.js$/,
+      testIgnore: /(setup|clubs|demo|rm-import|usb-backup|photos)\.spec\.js$/,
       dependencies: ['setup'],
       use: { ...devices['Pixel 7'], launchOptions: { executablePath } },
     },
@@ -81,6 +81,14 @@ export default defineConfig({
       testMatch: /usb-backup\.spec\.js$/,
       dependencies: ['demo'],
       use: { ...devices['Desktop Chrome'], launchOptions: { executablePath } },
+    },
+    // Car photos (P13.2) add a club with photos on, after everything that expects one club. On
+    // a phone, where volunteers take them.
+    {
+      name: 'photos',
+      testMatch: /photos\.spec\.js$/,
+      dependencies: ['usb'],
+      use: { ...devices['Pixel 7'], launchOptions: { executablePath } },
     },
   ],
   webServer: {

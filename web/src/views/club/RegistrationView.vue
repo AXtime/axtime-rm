@@ -12,6 +12,7 @@ import * as eventsApi from '../../api/events.js';
 import * as participantsApi from '../../api/participants.js';
 import * as seasonsApi from '../../api/seasons.js';
 import AppDialog from '../../components/AppDialog.vue';
+import CarPhoto from '../../components/CarPhoto.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import EntryQr from '../../components/EntryQr.vue';
@@ -670,6 +671,20 @@ async function removeOnce(entry, force) {
             :error="fields.previousDayParticipantId"
             hint="Their best from each day adds up in the combined results."
           />
+          <div v-if="editing && (club?.photosEnabled || editing.vehiclePhotoId !== null)" class="photo-row">
+            <CarPhoto
+              :event-id="event.id"
+              :participant-id="editing.id"
+              :car-number="editing.carNumber"
+              :photo-id="(items.find((p) => p.id === editing?.id) ?? editing).vehiclePhotoId"
+              :can-take="Boolean(club?.photosEnabled)"
+              large
+            />
+            <label class="check">
+              <input v-model="draft.photoOptOut" type="checkbox" />
+              Driver asks to keep the car photo off public pages
+            </label>
+          </div>
           <div v-if="editing" class="entry-code" data-testid="entry-code">
             <EntryQr class="entry-code-qr" :code="editing.entryCode" show-text />
             <p class="muted">
@@ -692,6 +707,12 @@ async function removeOnce(entry, force) {
 </template>
 
 <style scoped>
+.photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
 .entry-code {
   display: flex;
   gap: var(--space-3);

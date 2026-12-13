@@ -31,6 +31,8 @@ import { del, get, patch, post } from './client.js';
  * @property {string} entryCode The code on the entry's label, for scanners (issue #157).
  * @property {number | null} previousDayParticipantId The same driver's entry on the day before,
  *   on a later day of a multi-day event (phase-14).
+ * @property {number | null} vehiclePhotoId The car photo (P13.2), or null.
+ * @property {boolean} photoOptOut The driver asked to keep their car photo off public pages.
  */
 
 /**

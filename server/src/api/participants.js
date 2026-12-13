@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { can } from '../auth/permissions.js';
 import { auditRepo } from '../db/repos/audit.js';
+import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { membersRepo } from '../db/repos/members.js';
 import { participantsRepo } from '../db/repos/participants.js';
@@ -21,6 +22,7 @@ import { regSnapshotOf } from '../realtime/snapshots.js';
 import { carryOverService } from '../services/carryOver.js';
 import { SETTLED } from '../services/timing.js';
 import { HttpError } from './errors.js';
+import { carPhotoShown } from './photos.js';
 import { ImportModeSchema, MemberSearchQuerySchema } from './schemas/members.js';
 import {
   CarNumberCheckQuerySchema,
@@ -42,9 +44,11 @@ const FULL_VIEW = /** @type {const} */ (['registration.manage', 'checkin.drivers
  * What anyone may see of an entry: enough for a public entry list, nothing private. The car is on
  * every results sheet, and the Car Queuer shows it on its cards (P4B.4); `isPlaceholder` lets it
  * leave "UNKNOWN DRIVER" entries out of its search.
+ * The car photo (P13.2) only when `showPhoto` says the viewer may see it (`carPhotoShown`).
  * @param {import('../db/repos/participants.js').Participant} p
+ * @param {boolean} [showPhoto]
  */
-export const publicEntry = (p) => ({
+export const publicEntry = (p, showPhoto = false) => ({
   id: p.id,
   firstName: p.firstName,
   lastName: p.lastName,
@@ -56,6 +60,7 @@ export const publicEntry = (p) => ({
   carColor: p.carColor,
   isPlaceholder: p.isPlaceholder,
   entryCode: p.entryCode,
+  vehiclePhotoId: showPhoto ? p.vehiclePhotoId : null,
 });
 
 const VALIDATION = 'Please check the highlighted fields';
@@ -80,6 +85,7 @@ const REQUIRED_MISSING = 'Choose the first name, last name, car number and class
 export function participantsRouter({ db, hub, timing }) {
   const router = Router();
   const events = eventsRepo(db);
+  const clubs = clubsRepo(db);
   const members = membersRepo(db);
   const participants = participantsRepo(db);
   const runGroups = runGroupsRepo(db);
@@ -299,7 +305,8 @@ export function participantsRouter({ db, hub, timing }) {
     const auth = authOf(req);
     const items = participants.listByEvent(event.id);
     const full = FULL_VIEW.some((perm) => can(auth, perm, scope));
-    res.json({ full, items: full ? items : items.map(publicEntry) });
+    const shown = carPhotoShown({ auth, scope, club: clubs.getById(event.clubId) });
+    res.json({ full, items: full ? items : items.map((p) => publicEntry(p, shown(p))) });
   });
 
   // Find the entry behind a scanned label code (issue #157), for the Car Queuer and check-in in
@@ -329,13 +336,14 @@ export function participantsRouter({ db, hub, timing }) {
     if (!entry || entry.eventId !== event.id || entry.entryCode !== code.code) {
       throw new HttpError('not_found', 'This driver isn’t registered for this event');
     }
-    const full = FULL_VIEW.some((perm) =>
-      can(authOf(req), perm, { clubId: event.clubId, eventId: event.id }),
-    );
+    const scope = { clubId: event.clubId, eventId: event.id };
+    const auth = authOf(req);
+    const full = FULL_VIEW.some((perm) => can(auth, perm, scope));
+    const shown = carPhotoShown({ auth, scope, club: clubs.getById(event.clubId) });
     res.json({
       code: entry.entryCode,
       full,
-      entry: full ? entry : publicEntry(entry),
+      entry: full ? entry : publicEntry(entry, shown(entry)),
       queuedRunId: runs.queuedId(entry.id),
     });
   });
@@ -619,7 +627,7 @@ export function participantsRouter({ db, hub, timing }) {
         uniquePerClass: event.uniqueNumberPerClass,
         excludeId: query.excludeId,
       })
-      .map(publicEntry);
+      .map((p) => publicEntry(p));
     // A member's dedicated number is only a warning: the registrar may give it out for the day.
     const dedicated = members.numberInUse(event.clubId, query.number, {
       className: query.className,

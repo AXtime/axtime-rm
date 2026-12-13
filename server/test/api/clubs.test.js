@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
+import { clubsRepo } from '../../src/db/repos/clubs.js';
 import { aClub, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
@@ -27,14 +28,15 @@ async function setup(t) {
   return { url, db, club, other, loginAs };
 }
 
-test('GET /clubs is public and returns only id, name and short name, sorted by name', async (t) => {
-  const { url, club, other } = await setup(t);
+test('GET /clubs is public and returns only id, name, short name and photos on, sorted by name', async (t) => {
+  const { url, db, club, other } = await setup(t);
+  clubsRepo(db).update(club.id, { settings: { photos: { enabled: true } } });
   const res = await apiClient(url).get('/clubs');
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, {
     items: [
-      { id: other.id, name: 'Away Solo', shortName: 'away' },
-      { id: club.id, name: 'Home Solo', shortName: 'home' },
+      { id: other.id, name: 'Away Solo', shortName: 'away', photosEnabled: false },
+      { id: club.id, name: 'Home Solo', shortName: 'home', photosEnabled: true },
     ],
   });
 });
@@ -131,4 +133,42 @@ test('club settings need club.manage; the owner can reach any club', async (t) =
   assert.equal((await owner.patch(`/clubs/${other.id}`, { name: 'Away Club' })).status, 200);
   assert.equal((await owner.get('/clubs/999')).status, 404);
   assert.equal((await owner.patch('/clubs/999', { name: 'Ghost' })).status, 404);
+});
+
+test('photo settings (phase-13): defaults, partial changes, validation and permission', async (t) => {
+  const { club, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+
+  const before = await admin.get(`/clubs/${club.id}`);
+  assert.equal(before.status, 200);
+  assert.deepEqual(before.body.club.photos, {
+    enabled: false,
+    uploads: 'anyone',
+    requireApproval: true,
+    autoApproveVolunteers: true,
+    liveEvent: true,
+    liveVehicle: false,
+    sendToLive: 'idle',
+    keepOriginals: 'until-live',
+  });
+
+  const on = await admin.patch(`/clubs/${club.id}`, { photos: { enabled: true, uploads: 'pin' } });
+  assert.equal(on.status, 200);
+  assert.equal(on.body.club.photos.enabled, true);
+  assert.equal(on.body.club.photos.uploads, 'pin');
+
+  const more = await admin.patch(`/clubs/${club.id}`, { photos: { requireApproval: false } });
+  assert.equal(more.status, 200);
+  assert.equal(more.body.club.photos.uploads, 'pin', 'an earlier change is kept');
+  assert.equal(more.body.club.photos.requireApproval, false);
+  assert.equal(more.body.club.workerStations.length > 0, true, 'other settings are untouched');
+
+  for (const photos of [{ uploads: 'everyone' }, { enabled: 'yes' }, { colour: 'red' }]) {
+    const bad = await admin.patch(`/clubs/${club.id}`, { photos });
+    assert.equal(bad.status, 400, JSON.stringify(photos));
+  }
+
+  const timing = await loginAs('timing');
+  const denied = await timing.patch(`/clubs/${club.id}`, { photos: { enabled: false } });
+  assert.equal(denied.status, 403);
 });

@@ -187,9 +187,14 @@ The heart of the app. This phase is usable **without timing hardware**.
 **Scope:** one change log (SQLite sessions through `node:sqlite`) feeding a live copy of the database on a USB stick in the timing computer, and a warm standby laptop or Pi on the LAN that can take over by hand. Easy restores: from a stick in the setup wizard, or Take over on the standby, with tablets following. Online backup beyond Phase 10 comes later.
 **Done when:** nothing in timing waits for either copy; restoring a stick after a power cut loses at most the last few milliseconds of changes, a standby in sync at most the last second, and the timer-gap notice lists the cars to check.
 
+### Phase 13 — Photos
+**Detailed plan:** [phase-13-photos.md](phase-13-photos.md)
+**Scope:** car photos taken at registration, check-in or tech become part of the entry; event photos uploaded by anyone at the event (or only with a Photo PIN), approved by admins or a Photographer role; the phone makes the original, display and thumbnail copies with GPS and other hidden data removed; photos kept in their own folder outside backups, copied to the USB stick, and sent to live.axti.me (gallery and encrypted photo backup) when results are idle.
+**Done when:** a car photo shows on Tech and the Car Queuer offline within a second, approved event photos show on RM and reach live during the event without delaying results, and backups stay the same size with photos present.
+
 ### Phase 14 — Multi-day events
 **Detailed plan:** [phase-14-multi-day-events.md](phase-14-multi-day-events.md)
-**Scope:** link events as days of one competition; the result is each driver's best from each day added up (combined time, combined PAX, combined class), shown live on day 2 in RM and on live.axti.me, with points from the combined result or from each day. Each day still runs as a normal event. Built on a `combineSegments` scoring function that sessions (P4A.6) or courses could reuse later. (Phase 13 is pencilled in for photos.)
+**Scope:** link events as days of one competition; the result is each driver's best from each day added up (combined time, combined PAX, combined class), shown live on day 2 in RM and on live.axti.me, with points from the combined result or from each day. Each day still runs as a normal event. Built on a `combineSegments` scoring function that sessions (P4A.6) or courses could reuse later.
 **Done when:** a two-day event shows the combined board live on day 2, a day-1 correction moves it, and unlinked events score exactly as before.
 
 ---

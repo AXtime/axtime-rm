@@ -34,6 +34,7 @@ import {
 } from '../../carQueuer.js';
 import EmptyState from '../../components/EmptyState.vue';
 import OutOfGroupTag from '../../components/OutOfGroupTag.vue';
+import PhotoThumb from '../../components/PhotoThumb.vue';
 import RunningClock from '../../components/RunningClock.vue';
 import { resolveEntryCode, SCAN_REFUSALS, scannedCode } from '../../entryCodes.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
@@ -133,6 +134,10 @@ const groupOf = (id) => (id == null ? undefined : groupById.value.get(id));
  */
 const outOfGroupOf = (id) =>
   isOutOfGroup(id, event.value?.currentRunGroupId) ? groupOf(id) : undefined;
+/** Car photos by entry, for the queue rows (P13.2). */
+const photoByEntry = computed(
+  () => new Map(entries.value.map((e) => [e.id, e.vehiclePhotoId ?? null])),
+);
 /** @param {QueuerEntry} e */
 const carOf = (e) => [e.carColor, e.carMake, e.carModel].filter(Boolean).join(' ');
 
@@ -561,6 +566,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
               <button class="match" type="button" :disabled="busy" @click="add(m)">
                 <span class="stripe" :style="{ background: groupOf(m.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                 <strong class="num">{{ m.carNumber }}</strong>
+                <PhotoThumb :photo-id="m.vehiclePhotoId ?? null" />
                 <span class="who">
                   {{ m.firstName }} {{ m.lastName }}
                   <span class="muted small">{{ m.className }}<template v-if="carOf(m)"> · {{ carOf(m) }}</template><template v-if="groupOf(m.runGroupId)"> · {{ groupOf(m.runGroupId)?.label || groupOf(m.runGroupId)?.name }}</template></span>
@@ -620,6 +626,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                 ><GripVertical :size="18" aria-hidden="true" /></span>
                 <span class="stripe" :style="{ background: groupOf(item.driver.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                 <strong class="num">{{ item.driver.carNumber }}</strong>
+                <PhotoThumb :photo-id="photoByEntry.get(item.participantId) ?? null" />
                 <span class="who">
                   <span>{{ item.driver.firstName }} {{ item.driver.lastName }} <OutOfGroupTag v-if="outOfGroupOf(item.driver.runGroupId)" :group="outOfGroupOf(item.driver.runGroupId)" :running="runningGroup" /></span>
                   <span class="muted small">

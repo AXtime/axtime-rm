@@ -7,6 +7,7 @@ import { CircleCheck, NotebookPen } from '@lucide/vue';
 import { computed, reactive, ref } from 'vue';
 import * as participantsApi from '../../api/participants.js';
 import AppDialog from '../../components/AppDialog.vue';
+import CarPhoto from '../../components/CarPhoto.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import FilterChips from '../../components/FilterChips.vue';
@@ -19,7 +20,7 @@ import { useToastsStore } from '../../stores/toasts.js';
 /** @typedef {import('../../api/participants.js').Participant} Participant */
 
 const toasts = useToastsStore();
-const { event, items, loading, error, applyResult } = useEventEntries();
+const { club, event, items, loading, error, applyResult } = useEventEntries();
 
 const filter = reactive({ text: '', show: 'all' });
 const techedCount = computed(() => items.value.filter((p) => p.teched).length);
@@ -122,6 +123,14 @@ async function saveNote(passed) {
             </span>
             <span v-if="entry.teched" class="passed"><CircleCheck :size="18" aria-hidden="true" /> Passed</span>
           </label>
+          <CarPhoto
+            v-if="club?.photosEnabled || entry.vehiclePhotoId !== null"
+            :event-id="event.id"
+            :participant-id="entry.id"
+            :car-number="entry.carNumber"
+            :photo-id="entry.vehiclePhotoId"
+            :can-take="Boolean(club?.photosEnabled)"
+          />
           <button class="icon-btn" type="button" :aria-label="`Note for car ${entry.carNumber}`" @click="openNote(entry)">
             <NotebookPen :size="20" aria-hidden="true" />
           </button>

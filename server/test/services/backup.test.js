@@ -582,3 +582,23 @@ test('a USB restore asked again just before the swap is refused when no longer a
   assert.deepEqual(hooks, []);
   assert.ok(!service.restoring);
 });
+
+test('photos (phase-13) stay out of backups, and a restore leaves the photos folder alone', async (t) => {
+  const { dataDir, service, clubs, advance } = setup(t);
+  clubs.create({ name: 'Bay Solo', shortName: 'bay' });
+  const photo = path.join(dataDir, 'photos', '1', 'a-d.jpg');
+  mkdirSync(path.dirname(photo), { recursive: true });
+  writeFileSync(photo, 'jpeg bytes');
+  const saved = service.create('manual');
+  const read = readBackup(fileIn(dataDir, saved.name));
+  assert.ok(read.ok);
+  assert.deepEqual(Object.keys(read.manifest.files), ['axtime.db']);
+
+  advance(60_000);
+  const later = path.join(dataDir, 'photos', '1', 'b-d.jpg');
+  writeFileSync(later, 'taken after the backup');
+  const done = await service.restore(fileIn(dataDir, saved.name), { actor: null, source: 'x' });
+  assert.ok(done.ok);
+  assert.equal(readFileSync(photo, 'utf8'), 'jpeg bytes');
+  assert.equal(readFileSync(later, 'utf8'), 'taken after the backup');
+});

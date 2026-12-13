@@ -12,6 +12,7 @@ import * as participantsApi from '../../api/participants.js';
 import * as seasonsApi from '../../api/seasons.js';
 import * as workersApi from '../../api/workers.js';
 import AppDialog from '../../components/AppDialog.vue';
+import CarPhoto from '../../components/CarPhoto.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import FilterChips from '../../components/FilterChips.vue';
@@ -276,6 +277,13 @@ async function save({ checkIn, printLabel = false }) {
       <p v-else-if="shown.length === 0" class="muted">No drivers match.</p>
       <ul v-else class="drivers" data-testid="checkin-list">
         <li v-for="entry in shown" :key="entry.id" class="driver" :class="{ done: entry.checkedIn }" :data-car="entry.carNumber">
+          <CarPhoto
+            v-if="entry.vehiclePhotoId !== null"
+            :event-id="event.id"
+            :participant-id="entry.id"
+            :car-number="entry.carNumber"
+            :photo-id="entry.vehiclePhotoId"
+          />
           <button class="who" type="button" :aria-label="`Open check-in sheet for car ${entry.carNumber}`" @click="openSheet(entry)">
             <span class="number">{{ entry.carNumber }}</span>
             <span class="details">
@@ -318,6 +326,20 @@ async function save({ checkIn, printLabel = false }) {
       <AppDialog v-model:open="sheetOpen" :title="editing ? `${editing.firstName} ${editing.lastName}` : 'Check in'">
         <form class="form wide" novalidate @submit.prevent="save({ checkIn: true })">
           <p v-if="formError" class="alert" role="alert">{{ formError }}</p>
+          <div v-if="sheetOpen && editing && (club?.photosEnabled || editing.vehiclePhotoId !== null)" class="photo-row">
+            <CarPhoto
+              :event-id="event.id"
+              :participant-id="editing.id"
+              :car-number="editing.carNumber"
+              :photo-id="(items.find((p) => p.id === editing?.id) ?? editing).vehiclePhotoId"
+              :can-take="Boolean(club?.photosEnabled)"
+              large
+            />
+            <label class="check">
+              <input v-model="draft.photoOptOut" type="checkbox" />
+              Driver asks to keep the car photo off public pages
+            </label>
+          </div>
           <EntryForm
             v-if="sheetOpen && editing"
             :form="draft"
@@ -356,6 +378,12 @@ async function save({ checkIn, printLabel = false }) {
 </template>
 
 <style scoped>
+.photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
 .work {
   display: grid;
   gap: var(--space-2);

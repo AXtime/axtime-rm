@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Car photos (phase 13, P13.2):** with photos turned on, Registration, Driver check-in and Tech can take a photo of a driver's car with the phone's camera. The phone makes a display copy, a thumbnail and the full-size original; RM checks each and removes hidden data such as GPS. The photo shows on the entry, on the Check-in list, the Car Queuer and the Time Keeper queue, and tapping it opens it larger. A driver can ask to keep their car photo off public pages (a tick on the entry dialog); volunteers still see it.
+- **Photos, first part (phase 13, P13.1):** a **Photos** card on Club settings (off until turned on: who can upload event photos, approval, what goes to live.axti.me, keeping originals) and photo disk use on Server settings, with a warning when less than 2 GB is free. Behind it: where photo records and files are kept (migration 018, a `photos/` folder beside `uploads/`), a JPEG check that removes Exif, GPS and other hidden data without decoding the photo, and hourly clearing of rejected photos after a week. Photos are not part of `.axtbak` backups, so backups stay small. Taking and uploading photos come in the next parts.
+
 ## [3.0.0-alpha.3] - 2026-12-13
 Third alpha of RM 3. Still for testing only: keep RM 2 for race day. New since alpha.2: multi-day events with combined results, entry QR codes for scanners, a Server settings page with Check for updates, the race-day Leaderboard opening season standings, clearer Time Keeper run options, Timing hardware and Raw times screens, rate limits against race-day flooding, role sign-ins that end after 12 hours, RM 2 imports that keep past seasons' results, a two-day weekend in the demo club, and the docs site at docs.axti.me.
 

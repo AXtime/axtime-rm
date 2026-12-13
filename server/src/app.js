@@ -23,6 +23,7 @@ import { membersRouter } from './api/members.js';
 import { msrRouter } from './api/msr.js';
 import { multiDayRouter } from './api/multiDay.js';
 import { participantsRouter } from './api/participants.js';
+import { photosRouter } from './api/photos.js';
 import { rmImportRouter } from './api/rmImport.js';
 import { seasonsRouter } from './api/seasons.js';
 import { serverRouter } from './api/server.js';
@@ -121,6 +122,8 @@ const CONTENT_SECURITY_POLICY = [
  *   Server settings and the update check; `index.js` passes them.
  * @param {import('./auth/rateLimit.js').Limits} [deps.limits] Rate limits; the defaults when
  *   not given (`auth/rateLimit.js`).
+ * @param {import('./services/photos.js').PhotoFiles} [deps.photoFiles] Where photos are kept
+ *   (phase-13); `index.js` passes the data folder's. Without it the photo routes aren't mounted.
  * @param {(api: import('express').Router) => void} [deps.mountApi] Hook for later chunks and tests
  *   to add routes under `/api/v1`.
  * @returns {import('express').Express}
@@ -135,6 +138,7 @@ export function createApp({
   getMdnsUrl = () => null,
   webDist = DEFAULT_WEB_DIST,
   uploadsDir = path.join(tmpdir(), 'axtime-uploads'),
+  photoFiles,
   hub = createHub({ clock }),
   timing = db ? createTimingService({ db, hub, clock }) : undefined,
   hardware,
@@ -228,10 +232,11 @@ export function createApp({
     api.use(seasonsRouter({ db, timing }));
     api.use(standingsRouter({ db }));
     api.use(membersRouter({ db }));
-    api.use(eventsRouter({ db, uploadsDir, timing }));
+    api.use(eventsRouter({ db, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing }));
     api.use(exportsRouter({ db, clock }));
     api.use(participantsRouter({ db, hub, timing }));
+    if (photoFiles) api.use(photosRouter({ db, hub, files: photoFiles }));
     api.use(classRunGroupsRouter({ db, hub, timing }));
     api.use(
       workersRouter({
@@ -246,7 +251,7 @@ export function createApp({
     if (timing) api.use(timingRouter({ db, timing }));
     if (hardware) api.use(hardwareRouter({ db, hardware, capturesDir, installId: install.id }));
     if (backups) api.use(backupsRouter({ db, backups }));
-    if (server) api.use(serverRouter({ db, version, build: BUILD, clock, ...server }));
+    if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
     if (sync && syncSender) {
       api.use(
