@@ -2,6 +2,8 @@
 
 // Worker check-ins on the web (phase-03 P3.7): keeping the live list and grouping it by station.
 
+import { UPLOAD_PATH, uploadPageUrl } from './photoUploads.js';
+
 /** @typedef {import('./api/workers.js').WorkerCheckin} WorkerCheckin */
 
 /**
@@ -53,6 +55,8 @@ export function stationBoard(stations, list, session) {
  * @returns {string}
  */
 export function pinLoginUrl({ origin, lanUrls, clubShort, eventId, role, pin }) {
+  // The Photo PIN signs in on the photo upload page (phase-13 P13.4).
+  if (role === 'photo_uploader') return uploadPageUrl({ origin, lanUrls, clubShort, eventId, pin });
   const local = /\/\/(localhost|127\.|\[::1\])/.test(origin);
   const base = local && lanUrls.length > 0 ? lanUrls[0] : origin;
   const params = new URLSearchParams({ role, pin });
@@ -77,6 +81,8 @@ export const ROLE_HOME = Object.freeze({
   registrar: 'registration',
   tech_inspector: 'tech',
   worker_checkin: 'workers',
+  photographer: UPLOAD_PATH,
+  photo_uploader: UPLOAD_PATH,
 });
 
 /**

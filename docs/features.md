@@ -39,7 +39,8 @@ RM splits the old "one timer does everything" job into roles. Each role logs in 
 | **Registrar** | Registers drivers and checks them in | Registration, Driver Check-in, Worker Check-in |
 | **Tech Inspector** | Marks cars as passed tech | Tech Inspector |
 | **Worker Check-in** | Records who is working which station in each session | Worker Check-in |
-| Anyone (no login) | Drivers, spectators, announcer | Event home, Live Results, All Runs, Announcer, Leaderboards, On Course, Chrono display, course map |
+| **Photographer** (when the club takes photos) | Sends event photos, which are shown at once, and checks other people's photos | Send photos |
+| Anyone (no login) | Drivers, spectators, announcer | Event home, Live Results, All Runs, Announcer, Leaderboards, On Course, Chrono display, course map, Send photos (when the club takes photos) |
 
 Event-day volunteers log in from the event's home page with **Role Login**, choosing their role and the event's password for that role. Club admins log in with a username and password.
 
@@ -221,6 +222,7 @@ All of these are open to anyone on the Wi-Fi, no login needed. They update live.
 - **Course map** (image, or a PDF download). *RM 3:* opens in a viewer page; an image zooms in steps (and pinches on phones), a PDF shows inline with a link to open it on its own.
 - Links to every screen the visitor is allowed to use: roles (after login), administration (for admins) and all results screens. *RM 3:* a summary card on top (date, place, Live, now running with the session and run group switch for the Time Keeper, and registered, checked in, teched and paid with a bar each), then the screens as tiles in three groups (**Event roles**, **Results**, **Administration**); on a laptop the worker login, All runs, course map, demo timer and phone code sit in a column beside them. **Event setup** puts the settings in one card with run groups and the course map beside it on a laptop.
 - **Role Login** for event-day volunteers.
+- *RM 3:* **Send photos** (when the club takes photos, phase 13): anyone at the event picks photos (several at once) or takes one, may tag the cars in it by car number, add a caption and a name for the credit, ticks that the photos may be shown, and sees each photo's progress and then its state (**Waiting for approval**, **Shown**, **Hidden**, **Not used**). The phone makes the copies and RM removes hidden data such as GPS. On the event's day only, at most 50 photos an hour per phone. With the club's **Photo PIN** setting, the page asks for the event's Photo PIN first (the PIN card's QR code fills it in). Photos from people without a role wait for an approver unless the club turns approval off; volunteers' photos are shown at once unless the club asks to check them too; the Photographer's always are. RM stops taking event photos when its disk has less than 2 GB free.
 - *RM 3:* **Open this event on a phone**: a QR code with the laptop's network address (opened on the laptop itself, it swaps `localhost` for the Wi-Fi address), plus `http://axtime.local:5181` for phones that support it.
 
 ### Live Results
@@ -464,6 +466,7 @@ RM 3 is a rebuild of RM on current technology. It aims to keep every feature abo
 
 - **Timing fixes.** Times are stored as exact milliseconds, so the same run always gives the same result. RM 2.3 could show a total a thousandth off, or a wrong total after a cone change in basic mode, until the event was recalculated.
 - **Going live is a switch.** You choose which event the timer feeds, instead of RM guessing from today's date (which failed with two clubs on one day).
+- **Photos (phase 13).** Event photos from anyone at the event, approved by club and event admins or the Photographer (an event-day role with its own PIN); an optional Photo PIN for uploads; a printable **photo sign** with a QR code on the Worker PINs page.
 - **Role PINs.** Event-day roles log in with a PIN per role (stored securely, with an expiry, and printable as QR cards) instead of a stored password. Scanning a card logs the phone in. A new PIN logs out whoever used the old one. A PIN sign-in lasts 12 hours (Time Keeper 24) or until the PIN expires, whichever is sooner; the screen warns 30 minutes ahead (Time Keeper 60) with a **Sign in again** button.
 - **Worker stations per club.** The station list is set once in club settings instead of for each event, and the driver check-in sheet can put a driver on a station (shown as assigned until they report at worker check-in).
 - **Passwords are stored as one-way hashes.** After moving from RM 2.3, users set a new password.

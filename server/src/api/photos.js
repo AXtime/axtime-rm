@@ -2,6 +2,8 @@
 import express, { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { can } from '../auth/permissions.js';
+import { limitsOf, loginRateLimit } from '../auth/rateLimit.js';
+import { sessionCookie, sessionStore } from '../auth/sessions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
@@ -12,10 +14,12 @@ import { photosRepo } from '../db/repos/photos.js';
 import { MEMBER_LIMITS } from '../domain/members/merge.js';
 import { cleanJpeg, JPEG_PROBLEMS } from '../domain/photos/jpeg.js';
 import { PHOTO_LIMITS, photoSettingsOf } from '../domain/photos/settings.js';
+import { HOUR_MS, statusWhenDone, UPLOAD_LIMITS, uploadWindow } from '../domain/photos/uploads.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
+import { eventPhotoViews, photoView, REVIEW_STATUSES } from '../services/photoViews.js';
 import { copyCarPhotoFiles } from '../services/photos.js';
 import { HttpError } from './errors.js';
-import { CreatePhotoSchema } from './schemas/photos.js';
+import { CreatePhotoSchema, PhotoSessionSchema } from './schemas/photos.js';
 import { parseBody } from './validate.js';
 
 /** Who may take, replace and remove a car photo: the registration, check-in and tech desks. */
@@ -65,37 +69,29 @@ const COPY_FIELDS = Object.freeze({
   original: { file: 'originalFile', bytes: 'originalBytes', sha: 'originalSha256' },
 });
 
-/**
- * A photo as the API shows it: no session, address or user ids.
- * @param {import('../db/repos/photos.js').Photo} photo
- */
-export const photoView = (photo) => ({
-  id: photo.id,
-  eventId: photo.eventId,
-  kind: photo.kind,
-  status: photo.status,
-  width: photo.width,
-  height: photo.height,
-  hasOriginal: photo.originalFile !== null,
-  caption: photo.caption,
-  credit: photo.credit,
-  takenAt: photo.takenAt,
-  createdAt: photo.createdAt,
-});
+/** Local midnight of a calendar day, for the event day's upload window. */
+const localMidnight = (/** @type {number} */ y, /** @type {number} */ m, /** @type {number} */ d) =>
+  new Date(y, m, d).getTime();
 
 /**
- * Photos (phase-13). P13.2: car photos taken at registration, check-in and tech. A photo is
- * three files sent one at a time (conversion/phase-13-photos.md, "API"): the record first, then
- * the display copy and thumbnail, which finish it, and the original whenever it arrives.
+ * Photos (phase-13). P13.2: car photos taken at registration, check-in and tech. P13.4: event
+ * photos sent from the upload page by volunteers, the Photographer and anyone at the event. A
+ * photo is three files sent one at a time (conversion/phase-13-photos.md, "API"): the record
+ * first, then the display copy and thumbnail, which finish it, and the original whenever it
+ * arrives.
  *
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {import('../realtime/hub.js').Hub} deps.hub
  * @param {import('../services/photos.js').PhotoFiles} deps.files
+ * @param {import('express').RequestHandler} [deps.loginLimit] Tries per address
+ *   (`auth/rateLimit.js`), shared by every login route; also counts new upload sessions.
  * @returns {import('express').Router}
  */
-export function photosRouter({ db, hub, files }) {
+export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limitsOf()) }) {
   const router = Router();
+  const sessions = sessionStore(db);
+  const views = eventPhotoViews(db);
   const audit = auditRepo(db);
   const clubs = clubsRepo(db);
   const events = eventsRepo(db);
@@ -142,19 +138,103 @@ export function photosRouter({ db, hub, files }) {
     }
   }
 
-  /** @param {import('express').Request} req @param {import('../db/repos/photos.js').Photo} photo */
+  /**
+   * Whether this request is the upload session that started an event photo.
+   * @param {import('express').Request} req
+   * @param {import('../db/repos/photos.js').Photo} photo
+   */
+  function isUploader(req, photo) {
+    const auth = authOf(req);
+    return Boolean(auth && photo.uploadSession !== null && photo.uploadSession === auth.session.id);
+  }
+
+  /**
+   * Who may remove a photo: car photos the desks (and a member's saved one the member desk too);
+   * event photos the approvers, and their uploader while nobody has approved them yet.
+   * @param {import('express').Request} req
+   * @param {import('../db/repos/photos.js').Photo} photo
+   */
   function assertCanChange(req, photo) {
     const auth = authOf(req);
-    // A member's saved car photo (no event) is also the member desk's to remove.
-    const wanted =
-      photo.kind !== 'vehicle'
-        ? []
-        : photo.eventId === null
-          ? [...SAVED_PHOTO_PERMISSIONS]
-          : CAR_PHOTO_PERMISSIONS;
+    if (photo.kind === 'event') {
+      const own = isUploader(req, photo) && ['uploading', 'waiting'].includes(photo.status);
+      if (own || can(auth, 'photos.moderate', scopeOf(photo))) return;
+      throw new HttpError('forbidden', 'You do not have permission to do that');
+    }
+    const wanted = photo.eventId === null ? [...SAVED_PHOTO_PERMISSIONS] : CAR_PHOTO_PERMISSIONS;
     if (!wanted.some((perm) => can(auth, perm, scopeOf(photo)))) {
       throw new HttpError('forbidden', 'You do not have permission to do that');
     }
+  }
+
+  /**
+   * Who sends a photo's files: the desks for car photos, the session that started an event photo.
+   * @param {import('express').Request} req
+   * @param {import('../db/repos/photos.js').Photo} photo
+   */
+  function assertCanSend(req, photo) {
+    if (photo.kind !== 'event') {
+      assertCanChange(req, photo);
+      return;
+    }
+    if (!isUploader(req, photo)) {
+      throw new HttpError('forbidden', 'You do not have permission to do that');
+    }
+  }
+
+  /**
+   * After an event photo changes: the approvers' list, and the gallery when the public sees it
+   * (or saw it before).
+   * @param {import('../db/repos/photos.js').Photo} photo
+   * @param {{ wasPublic?: boolean, removed?: boolean }} [options]
+   */
+  function publishEventPhoto(photo, { wasPublic = false, removed = false } = {}) {
+    const eventId = /** @type {number} */ (photo.eventId);
+    if (removed) {
+      hub.publish(eventId, STREAMS.PHOTO_REVIEW, EVENTS.PHOTO_REVIEW_REMOVE, { id: photo.id });
+      if (wasPublic) hub.publish(eventId, STREAMS.PHOTOS, EVENTS.PHOTOS_REMOVE, { id: photo.id });
+      return;
+    }
+    if (photo.status !== 'uploading') {
+      const [item] = views.withCars([photo], { forPublic: false });
+      hub.publish(eventId, STREAMS.PHOTO_REVIEW, EVENTS.PHOTO_REVIEW_UPSERT, { photo: item });
+    }
+    const shown = views.publicOne(photo);
+    if (shown) hub.publish(eventId, STREAMS.PHOTOS, EVENTS.PHOTOS_UPSERT, { photo: shown });
+    else if (wasPublic)
+      hub.publish(eventId, STREAMS.PHOTOS, EVENTS.PHOTOS_REMOVE, { id: photo.id });
+  }
+
+  /**
+   * What the upload page needs to know about this visitor and event.
+   * @param {import('express').Request} req
+   * @param {{ id: number, clubId: number, date: string }} event
+   */
+  function uploadInfo(req, event) {
+    const club = clubs.getById(event.clubId);
+    const settings = club ? photoSettingsOf(club) : null;
+    const auth = authOf(req);
+    const scope = { clubId: event.clubId, eventId: event.id };
+    const signedIn = can(auth, 'photos.upload', scope);
+    const guest = !signedIn || auth?.role === 'photo_uploader';
+    const moderator = can(auth, 'photos.moderate', scope);
+    const { opensAt, closesAt } = uploadWindow(event.date, localMidnight);
+    const now = db.clock();
+    return {
+      settings,
+      signedIn,
+      guest,
+      moderator,
+      // A session from before the club asked for the Photo PIN no longer counts.
+      pinMissing:
+        settings?.uploads === 'pin' &&
+        auth?.role === 'photo_uploader' &&
+        auth.session.workerPinId == null,
+      open: now >= opensAt && now < closesAt,
+      opensAt,
+      closesAt,
+      needsApproval: !settings || statusWhenDone({ settings, moderator, guest }) === 'waiting',
+    };
   }
 
   /**
@@ -169,9 +249,113 @@ export function photosRouter({ db, hub, files }) {
     return hub.publish(eventId, STREAMS.REG, EVENTS.REG_UPSERT, { participant });
   }
 
+  // ---- Event photo uploads (P13.4) ----------------------------------------------------------
+
+  // Public: what the upload page shows before anyone picks a photo.
+  router.get('/events/:id/photo-upload', (req, res) => {
+    const event = eventById(Number(req.params.id));
+    const info = uploadInfo(req, event);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      enabled: Boolean(info.settings?.enabled),
+      needsPin: info.settings?.uploads === 'pin',
+      // Whether this visitor can send photos now: a volunteer's role, or an upload session.
+      signedIn: info.signedIn && !info.pinMissing,
+      needsApproval: info.needsApproval,
+      open: info.open,
+      opensAt: info.opensAt,
+      closesAt: info.closesAt,
+      limits: {
+        perHour: UPLOAD_LIMITS.perHour,
+        cars: UPLOAD_LIMITS.cars,
+        caption: UPLOAD_LIMITS.caption,
+        credit: UPLOAD_LIMITS.credit,
+      },
+    });
+  });
+
+  // Anyone at the event (when the club's setting allows it) gets an upload session: a cookie that
+  // can only send photos to this event and list its own, ending with the event's day. With the
+  // Photo PIN setting, the page signs in with the PIN instead (`worker-login`, role
+  // `photo_uploader`). Someone already signed in with photos.upload keeps their sign-in.
+  router.post('/events/:id/photo-sessions', loginLimit, (req, res) => {
+    parseBody(PhotoSessionSchema, req.body);
+    const event = eventById(Number(req.params.id));
+    const info = uploadInfo(req, event);
+    if (!info.settings?.enabled) {
+      throw new HttpError('conflict', 'Photos are turned off for this club');
+    }
+    if (info.signedIn && !info.pinMissing) {
+      res.json({ ok: true, created: false });
+      return;
+    }
+    if (info.settings.uploads === 'pin') {
+      throw new HttpError('conflict', 'Enter the event’s Photo PIN to send photos');
+    }
+    if (!info.open) {
+      throw new HttpError('conflict', 'Photos can be sent on the event’s day only');
+    }
+    if (photos.isBlocked(event.id, { uploadSession: null, uploadAddress: req.ip ?? null })) {
+      throw new HttpError('forbidden', 'Photos from this device aren’t accepted at this event');
+    }
+    const { token, session } = sessions.create({
+      userId: null,
+      role: 'photo_uploader',
+      clubId: event.clubId,
+      eventId: event.id,
+      expiresAt: info.closesAt,
+      userAgent: req.get('user-agent') ?? null,
+    });
+    res.setHeader('Set-Cookie', sessionCookie(token, session.expiresAt - db.clock()));
+    res.status(201).json({ ok: true, created: true });
+  });
+
+  /**
+   * Checks an event photo may start now, inside the create transaction: photos on, the Photo PIN
+   * when asked for, not blocked, the hourly limit, the waiting cap.
+   * @param {import('express').Request} req
+   * @param {import('../db/repos/events.js').Event} event
+   */
+  function assertEventPhotoAllowed(req, event) {
+    const info = uploadInfo(req, event);
+    if (!info.settings?.enabled) {
+      throw new HttpError('conflict', 'Photos are turned off for this club');
+    }
+    if (info.pinMissing) throw new HttpError('forbidden', 'Enter the event’s Photo PIN first');
+    if (info.moderator) return;
+    const auth = /** @type {import('../auth/middleware.js').Auth} */ (authOf(req));
+    const who = { uploadSession: auth.session.id, uploadAddress: req.ip ?? null };
+    if (photos.isBlocked(event.id, who)) {
+      throw new HttpError('forbidden', 'Photos from this device aren’t accepted at this event');
+    }
+    const since = db.clock() - HOUR_MS;
+    const bySession = photos.countStartedSince({
+      eventId: event.id,
+      since,
+      uploadSession: who.uploadSession,
+    });
+    const byAddress =
+      who.uploadAddress === null
+        ? 0
+        : photos.countStartedSince({ eventId: event.id, since, uploadAddress: who.uploadAddress });
+    if (Math.max(bySession, byAddress) >= UPLOAD_LIMITS.perHour) {
+      throw new HttpError(
+        'conflict',
+        `That’s ${UPLOAD_LIMITS.perHour} photos in an hour. Try again a little later.`,
+        { status: 429 },
+      );
+    }
+    if (info.needsApproval && photos.waitingBytes(event.id) >= UPLOAD_LIMITS.waitingBytesPerEvent) {
+      throw new HttpError(
+        'conflict',
+        'Too many photos are waiting for approval. Try again once they are checked.',
+      );
+    }
+  }
+
   router.post(
     '/events/:id/photos',
-    requirePermission([...CAR_PHOTO_PERMISSIONS], {
+    requirePermission([...CAR_PHOTO_PERMISSIONS, 'photos.upload'], {
       resolve: (req) => {
         const event = eventById(Number(req.params.id));
         return { clubId: event.clubId, eventId: event.id };
@@ -180,8 +364,47 @@ export function photosRouter({ db, hub, files }) {
     (req, res) => {
       const body = parseBody(CreatePhotoSchema, req.body);
       const auth = authOf(req);
+      if (body.kind === 'vehicle') {
+        const event = eventById(Number(req.params.id));
+        const scope = { clubId: event.clubId, eventId: event.id };
+        if (!CAR_PHOTO_PERMISSIONS.some((perm) => can(auth, perm, scope))) {
+          throw new HttpError('forbidden', 'You do not have permission to do that');
+        }
+      } else if (!files.roomForEventPhotos()) {
+        // Car photos still work: they are small and few, and the desks need them.
+        throw new HttpError(
+          'conflict',
+          'This computer is low on disk space, so it isn’t taking event photos now',
+          { status: 507 },
+        );
+      }
       const photo = db.transaction(() => {
         const event = eventById(Number(req.params.id));
+        if (body.kind === 'event') {
+          assertEventPhotoAllowed(req, event);
+          const ids = [...new Set(body.participantIds ?? [])];
+          for (const id of ids) {
+            const entry = participants.getById(id);
+            if (!entry || entry.eventId !== event.id) {
+              throw new HttpError('validation', 'Please check the highlighted fields', {
+                fields: { participantIds: 'Choose cars of this event' },
+              });
+            }
+          }
+          const made = photos.create({
+            clubId: event.clubId,
+            eventId: event.id,
+            kind: 'event',
+            caption: body.caption ?? '',
+            credit: body.credit ?? '',
+            uploadedByUserId: auth?.user?.id ?? null,
+            uploadSession: auth?.session.id ?? null,
+            uploadAddress: req.ip ?? null,
+            takenAt: body.takenAt ?? null,
+          });
+          photos.setCars(made.id, ids);
+          return made;
+        }
         assertPhotosOn(event.clubId);
         const entry = participants.getById(body.participantId);
         if (!entry || entry.eventId !== event.id) {
@@ -207,14 +430,19 @@ export function photosRouter({ db, hub, files }) {
   for (const copy of COPIES) {
     router.put(
       `/photos/:id/${copy}`,
-      requirePermission([...CAR_PHOTO_PERMISSIONS], {
+      requirePermission([...CAR_PHOTO_PERMISSIONS, 'photos.upload'], {
         resolve: (req) => scopeOf(eventPhotoOf(req)),
       }),
+      // Before the body is read: a stranger's upload shouldn't be stored even for a moment.
+      (req, _res, next) => {
+        assertCanSend(req, eventPhotoOf(req));
+        next();
+      },
       express.raw({ type: () => true, limit: PHOTO_LIMITS[copy].maxBytes }),
       (req, res) => {
         // Checked again with the body in: the photo could have been removed while it uploaded.
         const before = eventPhotoOf(req);
-        assertCanChange(req, before);
+        assertCanSend(req, before);
         if (before.status === 'rejected') throw new HttpError('conflict', 'This photo was removed');
         if (copy !== 'original' && before.status !== 'uploading') {
           throw new HttpError('conflict', 'This photo is already complete');
@@ -240,6 +468,7 @@ export function photosRouter({ db, hub, files }) {
         let unused = [];
         /** @type {number | null} */
         let entryId = null;
+        let finishedEvent = false;
         let photo;
         try {
           photo = db.transaction(() => {
@@ -269,6 +498,31 @@ export function photosRouter({ db, hub, files }) {
               photos.update(current.id, changes)
             );
             if (next.status !== 'uploading' || !next.displayFile || !next.thumbFile) return next;
+            if (next.kind === 'event') {
+              // Both small copies are in: the photo waits for approval or is shown at once.
+              const event = eventById(/** @type {number} */ (next.eventId));
+              const info = uploadInfo(req, event);
+              const status = info.needsApproval ? 'waiting' : 'approved';
+              const auth = authOf(req);
+              const done = /** @type {import('../db/repos/photos.js').Photo} */ (
+                photos.update(next.id, {
+                  status,
+                  ...(status === 'approved' && {
+                    reviewedByUserId: auth?.user?.id ?? null,
+                    reviewedAt: db.clock(),
+                  }),
+                })
+              );
+              audit.record({
+                actor: actorOf(req),
+                clubId: done.clubId,
+                eventId: done.eventId,
+                action: 'photo.event.upload',
+                detail: { photoId: done.id, status },
+              });
+              finishedEvent = true;
+              return done;
+            }
             // Both small copies are in: a car photo is finished and becomes the entry's.
             entryId = next.participantId;
             const entry = entryId === null ? null : participants.getById(entryId);
@@ -301,6 +555,7 @@ export function photosRouter({ db, hub, files }) {
           throw err;
         }
         files.remove(unused);
+        if (finishedEvent) publishEventPhoto(photo);
         const seq = publishEntry(/** @type {number} */ (photo.eventId), entryId);
         res.json({ photo: photoView(photo), seq });
       },
@@ -313,7 +568,8 @@ export function photosRouter({ db, hub, files }) {
    * @param {import('../db/repos/photos.js').Photo} photo
    */
   function publicToAll(photo) {
-    if (photo.status !== 'approved' || photo.kind !== 'vehicle') return false;
+    if (photo.kind === 'event') return views.publicOne(photo) !== null;
+    if (photo.status !== 'approved') return false;
     const club = clubs.getById(photo.clubId);
     if (!club || !photoSettingsOf(club).enabled) return false;
     const entry = photo.participantId === null ? null : participants.getById(photo.participantId);
@@ -328,13 +584,18 @@ export function photosRouter({ db, hub, files }) {
       );
       const auth = authOf(req);
       const visibleToAll = copy !== 'original' && publicToAll(photo);
-      const allowed =
+      /** @type {readonly import('../auth/permissions.js').Permission[]} */
+      const viewers =
         copy === 'original'
-          ? can(auth, 'events.manage', scopeOf(photo))
-          : visibleToAll ||
-            (photo.eventId === null ? SAVED_PHOTO_PERMISSIONS : VOLUNTEER_VIEW).some((perm) =>
-              can(auth, perm, scopeOf(photo)),
-            );
+          ? ['events.manage', 'photos.moderate']
+          : photo.kind === 'event'
+            ? ['photos.moderate']
+            : photo.eventId === null
+              ? SAVED_PHOTO_PERMISSIONS
+              : VOLUNTEER_VIEW;
+      const allowed =
+        (copy !== 'original' && (visibleToAll || isUploader(req, photo))) ||
+        viewers.some((perm) => can(auth, perm, scopeOf(photo)));
       // Not found rather than forbidden, so a guessed id says nothing about a private photo.
       if (!allowed || !file) throw new HttpError('not_found', 'Photo not found');
       // A copy never changes under its id (a new photo gets a new id, and the original is sent
@@ -354,6 +615,36 @@ export function photosRouter({ db, hub, files }) {
       });
     });
   }
+
+  // Event photos: the gallery (approved, for anyone), the approvers' list (`photos.moderate`,
+  // every state, `?status=` narrows it) and the upload page's own uploads (`?mine=1`).
+  router.get('/events/:id/photos', (req, res) => {
+    const event = eventById(Number(req.params.id));
+    const auth = authOf(req);
+    const scope = { clubId: event.clubId, eventId: event.id };
+    res.set('Cache-Control', 'no-store');
+    if (req.query.mine === '1') {
+      res.json({ items: auth ? views.mine(event.id, auth.session.id) : [] });
+      return;
+    }
+    if (!can(auth, 'photos.moderate', scope)) {
+      res.json({ items: views.publicList(event.id) });
+      return;
+    }
+    const wanted = req.query.status;
+    /** @type {readonly import('../db/repos/photos.js').PhotoStatus[]} */
+    let statuses = REVIEW_STATUSES;
+    if (wanted !== undefined) {
+      const list = typeof wanted === 'string' ? wanted.split(',') : [];
+      statuses = REVIEW_STATUSES.filter((st) => list.includes(st));
+      if (statuses.length === 0) {
+        throw new HttpError('validation', 'Choose waiting, approved, hidden or rejected', {
+          fields: { status: 'Choose waiting, approved, hidden or rejected' },
+        });
+      }
+    }
+    res.json({ items: views.reviewList(event.id, statuses) });
+  });
 
   // "Use for this car next time" (P13.3): the photo is copied onto the member's car (added to
   // their cars when it isn't there yet), and their next entry with that car starts with it.
@@ -441,11 +732,15 @@ export function photosRouter({ db, hub, files }) {
 
   router.delete(
     '/photos/:id',
-    requirePermission([...SAVED_PHOTO_PERMISSIONS], { resolve: (req) => scopeOf(photoOf(req)) }),
+    requirePermission([...SAVED_PHOTO_PERMISSIONS, 'photos.upload', 'photos.moderate'], {
+      resolve: (req) => scopeOf(photoOf(req)),
+    }),
     (req, res) => {
+      let wasPublic = false;
       const { gone, entryId } = db.transaction(() => {
         const photo = photoOf(req);
         assertCanChange(req, photo);
+        wasPublic = photo.kind === 'event' && views.publicOne(photo) !== null;
         // A saved car photo: its car forgets it. Past entries keep their own copies.
         if (photo.eventId === null) memberCars.clearPhoto(photo.id);
         const linked =
@@ -463,6 +758,7 @@ export function photosRouter({ db, hub, files }) {
         return { gone: photo, entryId: entry?.id ?? null };
       });
       files.remove([gone.displayFile, gone.thumbFile, gone.originalFile]);
+      if (gone.kind === 'event') publishEventPhoto(gone, { wasPublic, removed: true });
       const seq = gone.eventId === null ? null : publishEntry(gone.eventId, entryId);
       res.json({ ok: true, seq });
     },

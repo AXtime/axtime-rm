@@ -3,12 +3,13 @@
      phones without an account. PINs are stored hashed and shown only right after they are made,
      so the cards (PIN and QR code) are printed then. Replaces rm's per-event role passwords. -->
 <script setup>
-import { KeyRound, Printer, Trash2 } from '@lucide/vue';
+import { Camera, KeyRound, Printer, Trash2 } from '@lucide/vue';
 import { renderSVG } from 'uqr';
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ApiError } from '../../api/client.js';
 import * as eventsApi from '../../api/events.js';
+import * as photosApi from '../../api/photos.js';
 import * as workersApi from '../../api/workers.js';
 import EmptyState from '../../components/EmptyState.vue';
 import FormField from '../../components/FormField.vue';
@@ -17,7 +18,11 @@ import { formatEventDate } from '../../eventForm.js';
 import { useClubsStore } from '../../stores/clubs.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
+import { uploadPageUrl } from '../../photoUploads.js';
 import { pinLoginUrl } from '../../workers.js';
+
+/** PIN roles that only make sense while the club takes photos (phase-13). */
+const PHOTO_ROLES = ['photographer', 'photo_uploader'];
 
 const route = useRoute();
 const clubs = useClubsStore();
@@ -38,6 +43,11 @@ const lanUrls = ref([]);
 /** The cards just made: the only time the PINs are known. */
 /** @type {import('vue').Ref<Required<import('../../api/workers.js').WorkerPin>[]>} */
 const cards = ref([]);
+/** The event's photo upload settings, for the upload sign (P13.4); null while photos are off. */
+/** @type {import('vue').Ref<import('../../api/photos.js').PhotoUploadInfo | null>} */
+const photoInfo = ref(null);
+/** Printing only the upload sign, not the PIN cards. */
+const signOnly = ref(false);
 let loadCount = 0;
 
 async function load() {
@@ -50,10 +60,14 @@ async function load() {
     await clubs.load();
     const { event: found } = await eventsApi.getEvent(Number(route.params.id));
     if (mine !== loadCount || found.clubId !== club.value?.id) return;
-    const list = await workersApi.listPins(found.id);
+    const [list, upload] = await Promise.all([
+      workersApi.listPins(found.id),
+      club.value?.photosEnabled ? photosApi.photoUploadInfo(found.id) : Promise.resolve(null),
+    ]);
     if (mine !== loadCount) return;
     event.value = found;
-    roles.value = list.roles;
+    photoInfo.value = upload?.enabled ? upload : null;
+    roles.value = list.roles.filter((r) => photoInfo.value || !PHOTO_ROLES.includes(r.role));
     pins.value = list.items;
     lanUrls.value = list.lanUrls;
     for (const r of list.roles) chosen[r.role] ??= false;
@@ -161,6 +175,22 @@ function cardUrl(card) {
 const qrSvg = (text) => renderSVG(text, { pixelSize: 4, whiteColor: '#fff', blackColor: '#000' });
 
 const print = () => window.print();
+
+/** Where the upload sign's QR code goes: the upload page, open to anyone at the event. */
+const signUrl = computed(() =>
+  uploadPageUrl({
+    origin: window.location.origin,
+    lanUrls: lanUrls.value,
+    clubShort: String(route.params.clubShort),
+    eventId: Number(route.params.id),
+  }),
+);
+
+function printSign() {
+  signOnly.value = true;
+  window.addEventListener('afterprint', () => (signOnly.value = false), { once: true });
+  window.print();
+}
 </script>
 
 <template>
@@ -222,13 +252,14 @@ const print = () => window.print();
                 <Printer :size="18" aria-hidden="true" /> Print cards
               </button>
             </div>
-            <ul class="cards" data-testid="pin-cards">
+            <ul class="cards" :class="{ 'no-print': signOnly }" data-testid="pin-cards">
             <li v-for="card in cards" :key="card.role" class="pin-card" :data-role="card.role">
               <p class="event">{{ event.name }} · {{ formatEventDate(event.date) }}</p>
               <h2>{{ card.roleName }}</h2>
               <p class="pin">PIN <strong data-testid="pin">{{ card.pin }}</strong></p>
               <div class="qr" aria-hidden="true" v-html="qrSvg(cardUrl(card))" />
-              <p class="small">Scan to log in, or open <span class="url">{{ cardUrl(card).split('#')[0] }}</span> and enter the PIN.</p>
+              <p v-if="card.role === 'photo_uploader'" class="small">Scan to send photos of the event, or open <span class="url">{{ cardUrl(card).split('#')[0] }}</span> and enter the PIN.</p>
+              <p v-else class="small">Scan to log in, or open <span class="url">{{ cardUrl(card).split('#')[0] }}</span> and enter the PIN.</p>
               <p class="small">Works until {{ formatTime(card.expiresAt) }}.</p>
             </li>
             </ul>
@@ -238,6 +269,22 @@ const print = () => window.print();
             <p><strong>The cards show here</strong></p>
             <p class="muted">Tick the roles that need a PIN and make them. Each card has the PIN and a QR code that logs the phone in.</p>
           </div>
+          <!-- Phase 13: with uploads open to anyone, a sign for the event with the upload page's QR
+               code. With the Photo PIN setting, the Photo PIN's card is the sign. -->
+          <section v-if="photoInfo && !photoInfo.needsPin" class="photo-sign-wrap" :class="{ 'no-print': cards.length > 0 && !signOnly }" data-testid="photo-sign">
+            <div class="no-print form-actions">
+              <button class="btn" type="button" @click="printSign">
+                <Printer :size="18" aria-hidden="true" /> Print the photo sign
+              </button>
+            </div>
+            <div class="pin-card photo-sign">
+              <p class="event">{{ event.name }} · {{ formatEventDate(event.date) }}</p>
+              <h2><Camera :size="22" aria-hidden="true" /> Send us your photos</h2>
+              <div class="qr" aria-hidden="true" v-html="qrSvg(signUrl)" />
+              <p class="small">Scan to send photos of today’s event, or open <span class="url">{{ signUrl }}</span>.</p>
+              <p v-if="photoInfo.needsApproval" class="small">An organizer checks each photo before it is shown.</p>
+            </div>
+          </section>
         </div>
       </div>
     </template>
@@ -322,6 +369,16 @@ const print = () => window.print();
 }
 .pin-card h2 {
   margin: 0;
+}
+.photo-sign-wrap {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+.photo-sign h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .pin strong {
   font-size: var(--font-size-5);

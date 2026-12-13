@@ -97,3 +97,70 @@ test('tech takes a car photo; it shows on the car and in the entry list', async 
   expect(publicList.items[0].vehiclePhotoId).not.toBeNull();
   expect(outsideRequests).toEqual([]);
 });
+
+test('someone at the event sends a photo from the upload page; it waits for approval', async ({
+  page,
+  outsideRequests,
+}) => {
+  await logInAsAdmin(page);
+  const api = page.request;
+  const shortName = 'photo-upload-club';
+  const club = (
+    await (await api.post('/api/v1/clubs', { data: { name: 'Photo uploads', shortName } })).json()
+  ).club;
+  await api.patch(`/api/v1/clubs/${club.id}`, { data: { photos: { enabled: true } } });
+  const year = new Date().getFullYear();
+  const season = (
+    await (await api.post(`/api/v1/clubs/${club.id}/seasons`, { data: { year } })).json()
+  ).season;
+  await api.put(`/api/v1/seasons/${season.id}/classes`, {
+    data: {
+      classes: [{ name: 'SS', paxClass: '', paxIndexE4: 8570, category: '', description: '' }],
+    },
+  });
+  // Visitors without a role send photos on the event's day only.
+  const now = new Date();
+  const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const event = (
+    await (
+      await api.post(`/api/v1/clubs/${club.id}/events`, {
+        data: { seasonId: season.id, name: 'Photo day', date: today },
+      })
+    ).json()
+  ).event;
+  await api.post(`/api/v1/events/${event.id}/participants`, {
+    data: { firstName: 'Robin', lastName: 'Lens', carNumber: '42', className: 'SS' },
+  });
+  // From here on, a visitor's phone.
+  await page.context().clearCookies();
+
+  await page.goto(`/c/${shortName}/events/${event.id}`);
+  await page.getByRole('link', { name: 'Send photos' }).click();
+  await expect(page.getByRole('heading', { name: 'Send photos' })).toBeVisible();
+  await page.getByLabel('Cars in the photo').fill('42');
+  await page.getByRole('button', { name: '42 · SS' }).click();
+  await expect(page.getByTestId('photo-cars')).toContainText('42 · SS');
+
+  await page.getByRole('button', { name: 'Choose photos' }).click();
+  await expect(page.getByText('Tick the box first')).toBeVisible();
+  await page.getByTestId('photo-consent').check();
+  await page.getByTestId('photo-upload-input').setInputFiles({
+    name: 'turn-3.jpg',
+    mimeType: 'image/jpeg',
+    buffer: tinyJpeg(),
+  });
+  await expect(page.getByTestId('photo-queue')).toContainText('Sent');
+  const mine = page.getByTestId('my-photos');
+  await expect(mine).toContainText('Waiting for approval');
+  await expect(mine.locator('img')).toHaveJSProperty('complete', true);
+
+  // Nobody else sees it until an approver does.
+  const gallery = await (
+    await page.request.fetch(`/api/v1/events/${event.id}/photos`, {
+      headers: { cookie: '' },
+    })
+  ).json();
+  expect(gallery.items).toEqual([]);
+  expect(outsideRequests).toEqual([]);
+});

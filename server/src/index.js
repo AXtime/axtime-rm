@@ -60,6 +60,7 @@ import { BUILD, VERSION } from './version.js';
  * @property {ReturnType<typeof createBackupService>} backups
  * @property {ReturnType<typeof createSyncSender>} syncSender Live sync (phase 10).
  * @property {ReturnType<typeof createLiveLink>} liveLink Linking clubs to live.axti.me (P10.7a).
+ * @property {import('./services/photos.js').PhotoFiles} photoFiles Photo files (phase-13).
  * @property {() => Promise<void>} stop Graceful shutdown.
  */
 
@@ -436,6 +437,7 @@ export async function startServer({
     backups,
     syncSender,
     liveLink,
+    photoFiles,
     stop,
   };
 }

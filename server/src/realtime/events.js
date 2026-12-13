@@ -67,6 +67,26 @@ export const EVENTS = Object.freeze({
 
   /** Chrono stream (`chrono`): `{ eventId, seq, onCourse: { at, stamp }[], serverTime }`. */
   CHRONO_STATE: 'chrono:state',
+
+  /**
+   * Photos stream (`photos`, phase-13), public: `{ eventId, seq, items: EventPhoto[] }`, the
+   * approved event photos, newest first, with car tags (none of entries with "No photo tags").
+   */
+  PHOTOS_INIT: 'photos:init',
+  /** `{ eventId, seq, photo }`: a photo was approved, or an approved one changed. */
+  PHOTOS_UPSERT: 'photos:upsert',
+  /** `{ eventId, seq, id }`: a photo left the gallery (hidden, rejected or deleted). */
+  PHOTOS_REMOVE: 'photos:remove',
+
+  /**
+   * Photo review stream (`photo-review`, phase-13), for approvers (`photos.moderate`):
+   * `{ eventId, seq, items }`, every finished event photo in any state, with car tags.
+   */
+  PHOTO_REVIEW_INIT: 'photo-review:init',
+  /** `{ eventId, seq, photo }`: a photo was finished or changed. */
+  PHOTO_REVIEW_UPSERT: 'photo-review:upsert',
+  /** `{ eventId, seq, id }`: a photo was deleted. */
+  PHOTO_REVIEW_REMOVE: 'photo-review:remove',
 });
 
 /** Stream names clients can join (conventions §6). More arrive with their phases. */
@@ -76,4 +96,6 @@ export const STREAMS = Object.freeze({
   RUNS: 'runs',
   RESULTS: 'results',
   CHRONO: 'chrono',
+  PHOTOS: 'photos',
+  PHOTO_REVIEW: 'photo-review',
 });

@@ -4,23 +4,26 @@ import { test } from 'node:test';
 import { can, isRole, PERMISSIONS, permissionsForRole, ROLES } from '../../src/auth/permissions.js';
 
 // The table from conversion/phase-01-auth-clubs.md, written out independently of PERMISSIONS so a
-// typo in either shows up here. Columns: CA EA TK REG CQ CC TI WC.
+// typo in either shows up here. Columns: CA EA TK REG CQ CC TI WC, then phase-13's
+// Photographer (PH) and photo uploader (PU).
 const MATRIX = {
-  'club.manage': '1 0 0 0 0 0 0 0',
-  'members.manage': '1 1 0 1 0 0 0 0',
-  'events.manage': '1 1 0 0 0 0 0 0',
-  'registration.manage': '1 1 1 1 0 0 0 0',
-  'checkin.drivers': '1 1 1 1 0 0 0 1',
-  'checkin.workers': '1 1 1 1 0 0 0 1',
-  'tech.inspect': '1 1 1 0 0 0 1 0',
-  'queue.manage': '1 1 1 0 1 0 0 0',
-  'timing.manage': '1 1 1 0 0 0 0 0',
-  'cones.enter': '1 1 1 0 0 1 0 0',
-  'results.publish': '1 1 1 0 0 0 0 0',
-  'audit.view': '1 1 0 0 0 0 0 0',
-  'clubs.create': '0 0 0 0 0 0 0 0',
-  'backups.manage': '0 0 0 0 0 0 0 0',
-  'server.manage': '1 0 0 0 0 0 0 0',
+  'club.manage': '1 0 0 0 0 0 0 0 0 0',
+  'members.manage': '1 1 0 1 0 0 0 0 0 0',
+  'events.manage': '1 1 0 0 0 0 0 0 0 0',
+  'registration.manage': '1 1 1 1 0 0 0 0 0 0',
+  'checkin.drivers': '1 1 1 1 0 0 0 1 0 0',
+  'checkin.workers': '1 1 1 1 0 0 0 1 0 0',
+  'tech.inspect': '1 1 1 0 0 0 1 0 0 0',
+  'queue.manage': '1 1 1 0 1 0 0 0 0 0',
+  'timing.manage': '1 1 1 0 0 0 0 0 0 0',
+  'cones.enter': '1 1 1 0 0 1 0 0 0 0',
+  'results.publish': '1 1 1 0 0 0 0 0 0 0',
+  'audit.view': '1 1 0 0 0 0 0 0 0 0',
+  'clubs.create': '0 0 0 0 0 0 0 0 0 0',
+  'backups.manage': '0 0 0 0 0 0 0 0 0 0',
+  'server.manage': '1 0 0 0 0 0 0 0 0 0',
+  'photos.upload': '1 1 1 1 1 1 1 1 1 1',
+  'photos.moderate': '1 1 0 0 0 0 0 0 1 0',
 };
 const COLUMNS = [
   'club_admin',
@@ -31,6 +34,8 @@ const COLUMNS = [
   'cone_counter',
   'tech_inspector',
   'worker_checkin',
+  'photographer',
+  'photo_uploader',
 ];
 
 test('every role × permission matches the phase-01 table', () => {
@@ -76,7 +81,7 @@ test('no principal or an unknown role has no permissions', () => {
 });
 
 test('permissionsForRole and isRole', () => {
-  assert.deepEqual(permissionsForRole('cone_counter'), ['cones.enter']);
+  assert.deepEqual(permissionsForRole('cone_counter'), ['cones.enter', 'photos.upload']);
   assert.equal(permissionsForRole('owner').length, Object.keys(PERMISSIONS).length);
   assert.equal(isRole('time_keeper'), true);
   assert.equal(isRole('Time Keeper'), false);

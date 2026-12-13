@@ -37,6 +37,10 @@ const ABOUT = [
     role: 'worker_checkin',
     text: 'Checks drivers and workers in for their sessions and work assignments.',
   },
+  {
+    role: 'photographer',
+    text: 'When the club takes photos: sends event photos, which are shown at once, and can see and remove anyone’s photos. Signs in with the event’s Photographer PIN.',
+  },
 ];
 
 const LABELS = {
@@ -52,6 +56,8 @@ const LABELS = {
   'cones.enter': 'Cone counts',
   'results.publish': 'Publish results and exports',
   'audit.view': 'Audit log',
+  'photos.upload': 'Send event photos',
+  'photos.moderate': 'Check and remove event photos',
 };
 
 /** @type {Record<string, string>} */

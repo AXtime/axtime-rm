@@ -234,6 +234,110 @@ export function photosRepo(db) {
         .map((row) => /** @type {Photo} */ (toPhoto(row)));
     },
 
+    /**
+     * An upload session's own event photos, newest first (the upload page's "my uploads").
+     * @param {number} eventId
+     * @param {string} uploadSession
+     * @returns {Photo[]}
+     */
+    listBySession(eventId, uploadSession) {
+      return db
+        .prepare(
+          `${SELECT} WHERE event_id = ? AND kind = 'event' AND upload_session = ?
+           ORDER BY created_at DESC, id DESC`,
+        )
+        .all(eventId, uploadSession)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * Event photos started since a time by one upload session or one device address, for the
+     * hourly limit.
+     * @param {{ eventId: number, since: number, uploadSession?: string, uploadAddress?: string }} args
+     * @returns {number}
+     */
+    countStartedSince({ eventId, since, uploadSession, uploadAddress }) {
+      const by = uploadSession !== undefined ? 'upload_session' : 'upload_address';
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM photos
+           WHERE event_id = ? AND kind = 'event' AND created_at >= ? AND ${by} = ?`,
+        )
+        .get(eventId, since, uploadSession ?? uploadAddress ?? '');
+      return Number(row?.n ?? 0);
+    },
+
+    /**
+     * Bytes of an event's photos that are waiting for approval or still uploading.
+     * @param {number} eventId
+     * @returns {number}
+     */
+    waitingBytes(eventId) {
+      const row = db
+        .prepare(
+          `SELECT COALESCE(SUM(COALESCE(display_bytes, 0) + COALESCE(thumb_bytes, 0)
+             + COALESCE(original_bytes, 0)), 0) AS n
+           FROM photos WHERE event_id = ? AND kind = 'event' AND status IN ('uploading', 'waiting')`,
+        )
+        .get(eventId);
+      return Number(row?.n ?? 0);
+    },
+
+    /**
+     * Tags a photo with entries, replacing its tags.
+     * @param {number} photoId
+     * @param {readonly number[]} participantIds
+     */
+    setCars(photoId, participantIds) {
+      db.prepare('DELETE FROM photo_cars WHERE photo_id = ?').run(photoId);
+      const insert = db.prepare(
+        'INSERT OR IGNORE INTO photo_cars (photo_id, participant_id) VALUES (?, ?)',
+      );
+      for (const id of participantIds) insert.run(photoId, id);
+    },
+
+    /**
+     * The entries each photo is tagged with.
+     * @param {readonly number[]} photoIds
+     * @returns {Map<number, number[]>}
+     */
+    carsOf(photoIds) {
+      /** @type {Map<number, number[]>} */
+      const out = new Map(photoIds.map((id) => [id, []]));
+      if (photoIds.length === 0) return out;
+      // In slices, under SQLite's limit on bound values.
+      for (let i = 0; i < photoIds.length; i += 500) {
+        const slice = photoIds.slice(i, i + 500);
+        const rows = db
+          .prepare(
+            `SELECT photo_id, participant_id FROM photo_cars
+             WHERE photo_id IN (${slice.map(() => '?').join(', ')})
+             ORDER BY photo_id, participant_id`,
+          )
+          .all(...slice);
+        for (const row of rows) out.get(Number(row.photo_id))?.push(Number(row.participant_id));
+      }
+      return out;
+    },
+
+    /**
+     * Whether an upload session or device address is blocked from an event's photos.
+     * @param {number} eventId
+     * @param {{ uploadSession: string | null, uploadAddress: string | null }} who
+     * @returns {boolean}
+     */
+    isBlocked(eventId, { uploadSession, uploadAddress }) {
+      const row = db
+        .prepare(
+          `SELECT 1 FROM photo_blocks WHERE event_id = ?
+             AND ((upload_session IS NOT NULL AND upload_session = ?)
+               OR (upload_address IS NOT NULL AND upload_address = ?))
+           LIMIT 1`,
+        )
+        .get(eventId, uploadSession, uploadAddress);
+      return row !== undefined;
+    },
+
     /** @param {number} id @returns {boolean} Whether a row was removed. */
     remove(id) {
       return Number(db.prepare('DELETE FROM photos WHERE id = ?').run(id).changes) > 0;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { del, post, request } from './client.js';
+import { del, get, post, request } from './client.js';
 
 /**
  * A photo as the API shows it (phase-13).
@@ -56,3 +56,49 @@ export const deletePhoto = (id) => del(`/photos/${id}`);
  * @param {PhotoCopy} copy
  */
 export const photoUrl = (id, copy) => `/api/v1/photos/${id}/${copy}.jpg`;
+
+/**
+ * A car an event photo is tagged with (P13.4): car number and class, never a name.
+ * @typedef {{ participantId: number, carNumber: string, className: string }} PhotoCar
+ */
+
+/** @typedef {Photo & { cars: PhotoCar[] }} EventPhoto */
+
+/**
+ * What the upload page needs before anyone picks a photo (P13.4).
+ * @typedef {object} PhotoUploadInfo
+ * @property {boolean} enabled Photos are on for this club.
+ * @property {boolean} needsPin Only people with the event's Photo PIN may send photos.
+ * @property {boolean} signedIn This visitor can send photos now.
+ * @property {boolean} needsApproval This visitor's photos wait for an approver.
+ * @property {boolean} open It is the event's day (visitors without a role send only then).
+ * @property {number} opensAt
+ * @property {number} closesAt
+ * @property {{ perHour: number, cars: number, caption: number, credit: number }} limits
+ */
+
+/** @param {number} eventId @returns {Promise<PhotoUploadInfo>} */
+export const photoUploadInfo = (eventId) => get(`/events/${eventId}/photo-upload`);
+
+/**
+ * Start an upload session for a visitor without a role (P13.4).
+ * @param {number} eventId
+ * @returns {Promise<{ ok: true, created: boolean }>}
+ */
+export const startPhotoSession = (eventId) => post(`/events/${eventId}/photo-sessions`, {});
+
+/**
+ * Start an event photo; the copies follow with `putPhotoCopy`.
+ * @param {number} eventId
+ * @param {{ participantIds?: number[], caption?: string, credit?: string, takenAt?: number }} fields
+ * @returns {Promise<{ photo: Photo }>}
+ */
+export const startEventPhoto = (eventId, fields) =>
+  post(`/events/${eventId}/photos`, { kind: 'event', ...fields });
+
+/**
+ * This visitor's own uploads to an event, in every state.
+ * @param {number} eventId
+ * @returns {Promise<{ items: EventPhoto[] }>}
+ */
+export const myPhotos = (eventId) => get(`/events/${eventId}/photos?mine=1`);

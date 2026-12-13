@@ -227,7 +227,7 @@ export function giveSavedCarPhoto({ db, files, participantId }) {
     color: entry.carColor,
   });
   const source = saved?.photoId == null ? null : photos.getById(saved.photoId);
-  if (!source || source.status !== 'approved') return null;
+  if (source?.status !== 'approved') return null;
   const copied = copyCarPhotoFiles({ files, photo: source, owner: entry.eventId });
   try {
     return db.transaction(() => {

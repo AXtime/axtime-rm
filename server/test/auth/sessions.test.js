@@ -212,3 +212,20 @@ test('deleting a user deletes their sessions', (t) => {
   db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
   assert.equal(store.load(token), null);
 });
+
+test('a photo upload session (no user, no PIN) has a fixed end, at most 12 hours', (t) => {
+  const { store, club, clock, db } = setup(t);
+  const { token, session } = store.create({
+    userId: null,
+    role: 'photo_uploader',
+    clubId: club.id,
+    eventId: null,
+    expiresAt: clock.now + 48 * 60 * 60 * 1000,
+  });
+  assert.equal(session.expiresAt, clock.now + WORKER_SESSION_TTL_MS);
+  clock.now += 2 * TOUCH_INTERVAL_MS;
+  assert.equal(store.load(token)?.expiresAt, session.expiresAt);
+  clock.now = session.expiresAt;
+  assert.equal(store.load(token), null);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get()?.n, 0);
+});

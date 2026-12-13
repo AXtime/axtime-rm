@@ -5,6 +5,7 @@
      them on a laptop. -->
 <script setup>
 import {
+  ImagePlus,
   CalendarPlus,
   Car,
   ClipboardCheck,
@@ -376,6 +377,9 @@ async function saveNextDay() {
             </li>
             <li v-if="event.hasCourseMap">
               <RouterLink :to="`${base}/course-map`"><MapIcon :size="16" aria-hidden="true" /> Course map</RouterLink>
+            </li>
+            <li v-if="club?.photosEnabled">
+              <RouterLink :to="`${base}/photos/upload`"><ImagePlus :size="16" aria-hidden="true" /> Send photos</RouterLink>
             </li>
           </ul>
           <LiveSyncCard

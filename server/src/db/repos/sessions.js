@@ -128,7 +128,7 @@ export function sessionsRepo(db) {
       return Number(
         db
           .prepare(
-            `DELETE FROM sessions WHERE expires_at <= ? OR (worker_pin_id IS NOT NULL AND
+            `DELETE FROM sessions WHERE expires_at <= ? OR (user_id IS NULL AND
                created_at + CASE role WHEN 'time_keeper' THEN ? ELSE ? END <= ?)`,
           )
           .run(now, timeKeeperTtlMs, workerTtlMs, now).changes,

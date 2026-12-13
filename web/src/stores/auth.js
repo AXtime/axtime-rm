@@ -75,6 +75,12 @@ export const useAuthStore = defineStore('auth', () => {
     reconnectSocket();
   }
 
+  /** Read the session again after the server started one, such as a photo upload session. */
+  async function refresh() {
+    me.value = await authApi.fetchMe();
+    reconnectSocket();
+  }
+
   async function logout() {
     await authApi.logout();
     me.value = { user: null };
@@ -116,6 +122,7 @@ export const useAuthStore = defineStore('auth', () => {
     sessionEnded,
     login,
     workerLogin,
+    refresh,
     logout,
     setup,
     changePassword,

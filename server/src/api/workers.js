@@ -194,14 +194,15 @@ export function workersRouter({
     res.status(204).end();
   });
 
-  // Public: the PIN login page lists the roles that have a working PIN (no PINs, no hashes).
+  // Public: the PIN login page lists the roles that have a working PIN (no PINs, no hashes). The
+  // Photo PIN is asked for on the photo upload page instead.
   router.get('/events/:id/worker-roles', (req, res) => {
     const event = eventById(Number(req.params.id));
     const now = db.clock();
     res.json({
       items: pins
         .list(event.id)
-        .filter((p) => p.expiresAt > now)
+        .filter((p) => p.expiresAt > now && p.role !== 'photo_uploader')
         .map(({ role }) => ({ role, roleName: ROLES[/** @type {keyof typeof ROLES} */ (role)] })),
     });
   });

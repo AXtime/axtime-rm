@@ -59,6 +59,10 @@ export const PIN_ROLES = Object.freeze([
   'cone_counter',
   'tech_inspector',
   'worker_checkin',
+  // Phase 13: the Photographer (uploads and approves photos) and the event's Photo PIN, which the
+  // upload page asks for when the club lets only people with it send photos.
+  'photographer',
+  'photo_uploader',
 ]);
 
 /**
