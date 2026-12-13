@@ -351,6 +351,20 @@ test('refresh puts the demo back as new, and touches no other club', async (t) =
   assert.equal(participantsRepo(db).listByEvent(realEvent.id).length, 1);
 });
 
+test('a refresh that can’t add the demo back says the demo club was removed', async (t) => {
+  const { demo, db, timing } = setup(t);
+  await demo.add({ today: TODAY });
+  const failing = createDemoService({
+    db,
+    timing: { ...timing, apply: () => ({ ok: false, code: 'conflict', message: 'boom' }) },
+    hashParams: TEST_HASH_PARAMS,
+    members: 10,
+    pause: async () => {},
+  });
+  await assert.rejects(failing.refresh({ today: TODAY }), /demo club was removed.*boom/);
+  assert.equal(failing.status(), null);
+});
+
 test('a failed add takes away the half-made demo club', async (t) => {
   const { db, timing } = setup(t);
   const demo = createDemoService({
