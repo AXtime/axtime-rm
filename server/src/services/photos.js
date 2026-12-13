@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Photo files on this computer (phase-13 P13.1). They live in the data folder's photos/ folder,
+// beside uploads/ and never inside it: .axtbak backups copy uploads/ whole, and a season of
+// photos with originals is tens of GB (conversion/phase-13-photos.md, "Storage on the RM
+// computer"). Photos get their own copies instead (USB stick, event zip, live.axti.me).
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { photosRepo } from '../db/repos/photos.js';
+import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS } from '../domain/photos/settings.js';
+
+export const PHOTOS_DIR = 'photos';
+
+/** Which copy a file is, as the letter in its name. */
+const COPY_LETTER = Object.freeze({ display: 'd', thumb: 't', original: 'o' });
+
+/** A stored path: an event's folder (or members/), a generated name and the copy letter. */
+const STORED = /^(?:\d+|members)\/[0-9a-f-]{36}-[dto]\.jpg$/;
+
+/** How long a rejected photo's files stay before they are deleted (Chris's plan: 7 days). */
+export const REJECTED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** An upload that never got its files is cleared after a day. */
+export const UNFINISHED_KEEP_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * @param {object} deps
+ * @param {string} deps.dataDir
+ * @param {(dir: string) => number} [deps.freeBytes] Free space on the disk holding `dir`.
+ */
+export function createPhotoFiles({
+  dataDir,
+  freeBytes = (dir) => {
+    const s = statfsSync(dir);
+    return s.bavail * s.bsize;
+  },
+}) {
+  const root = path.join(dataDir, PHOTOS_DIR);
+
+  /**
+   * The absolute path of a stored file. Refuses anything that isn't a name this module made, so
+   * a damaged or hand-edited row can never point outside the photos folder.
+   * @param {string} relative
+   */
+  function resolve(relative) {
+    if (!STORED.test(relative)) throw new Error(`Not a photo file name: ${relative}`);
+    return path.join(root, ...relative.split('/'));
+  }
+
+  return {
+    root,
+    resolve,
+
+    /**
+     * Saves one copy under a new generated name. Written to a temporary file and renamed, so a
+     * crash never leaves half a photo under a real name.
+     * @param {number | 'members'} owner The event id, or 'members' for a member's saved car photo.
+     * @param {'display' | 'thumb' | 'original'} copy
+     * @param {Uint8Array} bytes Already checked and cleaned (domain/photos/jpeg.js).
+     * @returns {{ file: string, bytes: number, sha256: string }}
+     */
+    write(owner, copy, bytes) {
+      const file = `${owner}/${randomUUID()}-${COPY_LETTER[copy]}.jpg`;
+      const target = resolve(file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      const partial = `${target}.partial`;
+      writeFileSync(partial, bytes);
+      renameSync(partial, target);
+      return {
+        file,
+        bytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
+    },
+
+    /**
+     * Deletes stored files; a file that is already gone is fine.
+     * @param {Iterable<string | null | undefined>} files
+     */
+    remove(files) {
+      for (const file of files) {
+        if (file) rmSync(resolve(file), { force: true });
+      }
+    },
+
+    /** Free bytes on the disk that holds the photos (the data folder's disk until it exists). */
+    freeBytes() {
+      mkdirSync(root, { recursive: true });
+      return freeBytes(root);
+    },
+
+    /** Whether there is room for more event photos; car photos are always taken. */
+    roomForEventPhotos() {
+      return this.freeBytes() >= MIN_FREE_BYTES_FOR_EVENT_PHOTOS;
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof createPhotoFiles>} PhotoFiles */
+
+/**
+ * Clears rejected photos after a week and uploads that never finished after a day: the rows in
+ * one transaction, then the files.
+ * @param {object} deps
+ * @param {import('../db/sqlite.js').Db} deps.db
+ * @param {PhotoFiles} deps.files
+ * @returns {number} How many photos were cleared.
+ */
+export function clearStalePhotos({ db, files }) {
+  const photos = photosRepo(db);
+  const now = db.clock();
+  const gone = db.transaction(() => {
+    const stale = [
+      ...photos.listStaleWithStatus('rejected', now - REJECTED_KEEP_MS),
+      ...photos.listStaleWithStatus('uploading', now - UNFINISHED_KEEP_MS),
+    ];
+    for (const photo of stale) photos.remove(photo.id);
+    return stale;
+  });
+  files.remove(gone.flatMap((p) => [p.displayFile, p.thumbFile, p.originalFile]));
+  return gone.length;
+}
+
+/**
+ * What the Server settings page shows about photos.
+ * @param {object} deps
+ * @param {import('../db/sqlite.js').Db} deps.db
+ * @param {PhotoFiles} deps.files
+ */
+export function photoStorage({ db, files }) {
+  const totals = photosRepo(db).storageTotals();
+  const freeBytes = files.freeBytes();
+  return {
+    photos: totals.photos,
+    bytes: totals.display + totals.thumb + totals.original,
+    originalBytes: totals.original,
+    freeBytes,
+    roomForEventPhotos: freeBytes >= MIN_FREE_BYTES_FOR_EVENT_PHOTOS,
+  };
+}

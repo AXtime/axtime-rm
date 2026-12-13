@@ -14,9 +14,23 @@ export const listClubs = () => get('/clubs');
  * @property {boolean} uniqueNumberPerClass
  * @property {number} defaultConePenaltyMs
  * @property {string[]} [workerStations] The stations in use (settings page only).
+ * @property {PhotoSettings} [photos] Photo settings with defaults filled in (settings page only).
  */
 
-/** @typedef {{ name?: string, shortName?: string, defaultConePenaltyMs?: number, uniqueNumberPerClass?: boolean, workerStations?: string[] }} ClubChanges */
+/**
+ * Photo settings (phase-13).
+ * @typedef {object} PhotoSettings
+ * @property {boolean} enabled
+ * @property {'anyone' | 'pin'} uploads
+ * @property {boolean} requireApproval
+ * @property {boolean} autoApproveVolunteers
+ * @property {boolean} liveEvent
+ * @property {boolean} liveVehicle
+ * @property {'idle' | 'after-event' | 'never'} sendToLive
+ * @property {'until-live' | 'always'} keepOriginals
+ */
+
+/** @typedef {{ name?: string, shortName?: string, defaultConePenaltyMs?: number, uniqueNumberPerClass?: boolean, workerStations?: string[], photos?: Partial<PhotoSettings> }} ClubChanges */
 
 /** @param {number} id @returns {Promise<{ club: Club }>} */
 export const getClub = (id) => get(`/clubs/${id}`);

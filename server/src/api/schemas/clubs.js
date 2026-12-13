@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as v from 'valibot';
+import { PHOTO_SETTING_CHOICES } from '../../domain/photos/settings.js';
 import { MAX_STATIONS } from '../../domain/workers/stations.js';
 import { ClubShortNameSchema } from './auth.js';
 
@@ -30,6 +31,25 @@ const StationsSchema = v.pipe(
   v.maxLength(MAX_STATIONS, `Use at most ${MAX_STATIONS} stations`),
 );
 
+// Photo settings (phase-13 P13.1): any of them, the rest keep their value.
+const PhotoSettingsSchema = v.strictObject(
+  {
+    enabled: v.optional(Flag),
+    uploads: v.optional(v.picklist(PHOTO_SETTING_CHOICES.uploads, 'Choose who can upload')),
+    requireApproval: v.optional(Flag),
+    autoApproveVolunteers: v.optional(Flag),
+    liveEvent: v.optional(Flag),
+    liveVehicle: v.optional(Flag),
+    sendToLive: v.optional(
+      v.picklist(PHOTO_SETTING_CHOICES.sendToLive, 'Choose when photos go to live'),
+    ),
+    keepOriginals: v.optional(
+      v.picklist(PHOTO_SETTING_CHOICES.keepOriginals, 'Choose how long originals stay'),
+    ),
+  },
+  'Unknown photo setting',
+);
+
 export const CreateClubSchema = v.object({
   name: ClubNameSchema,
   shortName: ClubShortNameSchema,
@@ -44,6 +64,7 @@ export const UpdateClubSchema = v.pipe(
     defaultConePenaltyMs: v.optional(ConePenaltySchema),
     uniqueNumberPerClass: v.optional(Flag),
     workerStations: v.optional(StationsSchema),
+    photos: v.optional(PhotoSettingsSchema),
   }),
   v.check((body) => Object.values(body).some((value) => value !== undefined), 'Nothing to change'),
 );

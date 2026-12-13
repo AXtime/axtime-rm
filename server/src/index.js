@@ -36,6 +36,7 @@ import { createConnectInfo } from './services/connectInfo.js';
 import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createLiveLink } from './services/liveLink.js';
+import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
@@ -117,6 +118,7 @@ export async function startServer({
 
   // Expired sessions are only removed on use; sweep the rest hourly, with the old change log.
   const sessions = sessionStore(openDb);
+  const photoFiles = createPhotoFiles({ dataDir: config.dataDir });
   /** @type {ReturnType<typeof createUsbBackupService> | null} */
   let usbBackup = null;
   const purge = setInterval(
@@ -129,6 +131,13 @@ export async function startServer({
           keepFromSeq: usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
         }) ?? 0;
       if (pruned > 0) log.debug(`Removed ${pruned} old change log entries`);
+      // Rejected photos go after a week, uploads that never finished after a day (phase 13).
+      try {
+        const cleared = clearStalePhotos({ db: openDb, files: photoFiles });
+        if (cleared > 0) log.debug(`Removed ${cleared} rejected or unfinished photos`);
+      } catch (err) {
+        log.warn(`Could not clear old photos: ${err instanceof Error ? err.message : err}`);
+      }
     },
     60 * 60 * 1000,
   );
@@ -324,6 +333,7 @@ export async function startServer({
       install: machine,
       updates,
       updatesEnabled: config.updatesEnabled,
+      photoFiles,
     },
   });
   const server = http.createServer(app);

@@ -65,6 +65,11 @@ test('the data folder, version, how it runs, and today’s events', async (t) =>
     res.body.eventsNow.map((/** @type {any} */ e) => e.name),
     ['Today'],
   );
+  // Photos (phase-13): none yet, and the free space of the data folder's disk.
+  assert.equal(res.body.photos.photos, 0);
+  assert.equal(res.body.photos.bytes, 0);
+  assert.equal(typeof res.body.photos.freeBytes, 'number');
+  assert.equal(typeof res.body.photos.roomForEventPhotos, 'boolean');
 });
 
 test('check for updates: validated, works, and fails gently offline', async (t) => {

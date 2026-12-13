@@ -10,6 +10,7 @@ import EmptyState from '../../components/EmptyState.vue';
 import LiveConnectCard from '../../components/LiveConnectCard.vue';
 import MsrCard from '../../components/MsrCard.vue';
 import PageHeader from '../../components/PageHeader.vue';
+import PhotoSettingsCard from '../../components/PhotoSettingsCard.vue';
 import { useClubsStore } from '../../stores/clubs.js';
 import { useToastsStore } from '../../stores/toasts.js';
 
@@ -47,6 +48,7 @@ async function load() {
     if (count !== loadCount) return;
     form.value = toClubForm(club);
     stations.value = (club.workerStations ?? []).join('\n');
+    photos.value = club.photos ?? null;
     loadedId.value = club.id;
   } catch (err) {
     if (count === loadCount) error.value = err instanceof Error ? err.message : String(err);
@@ -56,6 +58,10 @@ async function load() {
 }
 
 watch(() => route.params.clubShort, load, { immediate: true });
+
+/** Photo settings (phase-13), shown once the club's settings have loaded. */
+/** @type {import('vue').Ref<import('../../api/clubs.js').PhotoSettings | null>} */
+const photos = ref(null);
 
 // Worker stations (P3.7): one per line. An empty list goes back to the standard list.
 const stations = ref('');
@@ -132,6 +138,7 @@ async function save() {
           <button class="btn btn-primary" type="submit" :disabled="stationsBusy">Save stations</button>
         </div>
       </form>
+      <PhotoSettingsCard v-if="photos" :club-id="summary.id" :settings="photos" />
       <LiveConnectCard :club-id="summary.id" />
       <MsrCard :club-id="summary.id" />
     </div>

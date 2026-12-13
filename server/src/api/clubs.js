@@ -3,16 +3,22 @@ import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
+import { changePhotoSettings, photoSettingsOf } from '../domain/photos/settings.js';
 import { normalizeStations, stationsOf } from '../domain/workers/stations.js';
 import { HttpError } from './errors.js';
 import { CreateClubSchema, UpdateClubSchema } from './schemas/clubs.js';
 import { parseBody } from './validate.js';
 
 /**
- * A club for its settings page, with the worker stations in use (its own list or the standard one).
+ * A club for its settings page, with the worker stations in use (its own list or the standard one)
+ * and its photo settings with defaults filled in.
  * @param {import('../db/repos/clubs.js').Club} club
  */
-const withStations = (club) => ({ ...club, workerStations: stationsOf(club) });
+const withStations = (club) => ({
+  ...club,
+  workerStations: stationsOf(club),
+  photos: photoSettingsOf(club),
+});
 
 const SHORT_NAME_TAKEN = 'Another club already uses this short name';
 
@@ -78,14 +84,17 @@ export function clubsRouter({ db }) {
     const changes = parseBody(UpdateClubSchema, req.body);
     const club = db.transaction(() => {
       const id = Number(req.params.clubId);
-      if (!clubs.getById(id)) throw new HttpError('not_found', 'Club not found');
+      const current = clubs.getById(id);
+      if (!current) throw new HttpError('not_found', 'Club not found');
       if (changes.shortName !== undefined) assertShortNameFree(changes.shortName, id);
-      const { workerStations, ...fields } = changes;
+      const { workerStations, photos, ...fields } = changes;
       const updated = clubs.update(id, {
         ...fields,
         settings: {
           workerStations:
             workerStations === undefined ? undefined : normalizeStations(workerStations),
+          photos:
+            photos === undefined ? undefined : changePhotoSettings(current.settings.photos, photos),
         },
       });
       audit.record({ actor: actorOf(req), clubId: id, action: 'club.update', detail: changes });

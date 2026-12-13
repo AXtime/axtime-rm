@@ -21,6 +21,7 @@ import {
   isPrerelease,
   megabytes,
   percent,
+  photoUseText,
   runsText,
 } from '../serverSettings.js';
 import { SOURCE_URL } from '../source.js';
@@ -144,7 +145,12 @@ async function removeDownload() {
           <dd>{{ runsText(info.install) }}</dd>
           <dt>Node.js</dt>
           <dd class="mono">{{ info.node }}</dd>
+          <dt>Photos</dt>
+          <dd data-testid="photo-use">{{ photoUseText(info.photos) }}</dd>
         </dl>
+        <p v-if="!info.photos.roomForEventPhotos" class="alert" role="status">
+          Less than 2 GB is free on this disk, so event photos can't be uploaded. Car photos still work.
+        </p>
         <p class="muted small">
           The data folder holds the database, backups, logs and settings. Upgrading the program
           never touches it.

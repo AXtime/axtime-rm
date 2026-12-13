@@ -6,6 +6,7 @@ import {
   isPrerelease,
   megabytes,
   percent,
+  photoUseText,
   runsText,
 } from '../../../web/src/serverSettings.js';
 
@@ -31,4 +32,19 @@ test('download sizes and progress', () => {
 test('a pre-release copy offers pre-releases', () => {
   assert.equal(isPrerelease('3.0.0-alpha.2'), true);
   assert.equal(isPrerelease('3.0.0'), false);
+});
+
+test('photo disk use reads as photos, size and free space (phase-13)', () => {
+  assert.equal(
+    photoUseText({ photos: 0, bytes: 0, freeBytes: 30e9 }),
+    'No photos; 30.0 GB free on this disk',
+  );
+  assert.equal(
+    photoUseText({ photos: 1, bytes: 600_000, freeBytes: 1.5e9 }),
+    '1 photo, 1 MB; 1.5 GB free on this disk',
+  );
+  assert.equal(
+    photoUseText({ photos: 450, bytes: 2.1e9, freeBytes: 500e6 }),
+    '450 photos, 2.1 GB; 500 MB free on this disk',
+  );
 });

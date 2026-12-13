@@ -117,7 +117,7 @@ const CONTENT_SECURITY_POLICY = [
  *   the integration is checked against MSR's current API.
  * @param {import('./integrations/msr/index.js').MsrIntegration} [deps.msr] The MotorsportReg
  *   integration; made here when not given, with a key that lasts only while the app runs.
- * @param {{ dataDir: string, install: import('./services/updates.js').InstallInfo, updates: ReturnType<typeof import('./services/updates.js').createUpdates>, updatesEnabled: boolean }} [deps.server]
+ * @param {{ dataDir: string, install: import('./services/updates.js').InstallInfo, updates: ReturnType<typeof import('./services/updates.js').createUpdates>, updatesEnabled: boolean, photoFiles?: import('./services/photos.js').PhotoFiles }} [deps.server]
  *   Server settings and the update check; `index.js` passes them.
  * @param {import('./auth/rateLimit.js').Limits} [deps.limits] Rate limits; the defaults when
  *   not given (`auth/rateLimit.js`).

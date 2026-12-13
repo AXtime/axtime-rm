@@ -4,6 +4,7 @@ import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { RELEASES_URL } from '../project.js';
+import { createPhotoFiles, photoStorage } from '../services/photos.js';
 import { HttpError } from './errors.js';
 import { UpdateCheckSchema, UpdateDownloadSchema } from './schemas/server.js';
 import { NoBodySchema } from './schemas/timing.js';
@@ -32,6 +33,8 @@ export function localDate(ms) {
  * @param {import('../services/updates.js').InstallInfo} deps.install
  * @param {boolean} deps.updatesEnabled
  * @param {() => number} deps.clock
+ * @param {import('../services/photos.js').PhotoFiles} [deps.photoFiles] Photo files (phase-13);
+ *   tests pass one with a fake free-space reading.
  * @returns {import('express').Router}
  */
 export function serverRouter({
@@ -43,6 +46,7 @@ export function serverRouter({
   install,
   updatesEnabled,
   clock,
+  photoFiles = createPhotoFiles({ dataDir }),
 }) {
   const router = Router();
   const audit = auditRepo(db);
@@ -75,6 +79,7 @@ export function serverRouter({
       install,
       updates: { enabled: updatesEnabled, releasesUrl: RELEASES_URL },
       eventsNow: eventsNow(),
+      photos: photoStorage({ db, files: photoFiles }),
     });
   });
 

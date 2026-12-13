@@ -30,6 +30,28 @@ export function megabytes(bytes) {
 }
 
 /**
+ * Bytes as people read disk sizes: GB above 1 GB, else MB (phase-13, photo disk use).
+ * @param {number} bytes
+ */
+export function diskSize(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes <= 0) return '0 MB';
+  return megabytes(bytes);
+}
+
+/**
+ * The photo line on Server settings (phase-13).
+ * @param {{ photos: number, bytes: number, freeBytes: number }} photos
+ */
+export function photoUseText({ photos, bytes, freeBytes }) {
+  const held =
+    photos === 0
+      ? 'No photos'
+      : `${photos} ${photos === 1 ? 'photo' : 'photos'}, ${diskSize(bytes)}`;
+  return `${held}; ${diskSize(freeBytes)} free on this disk`;
+}
+
+/**
  * How far a download is, 0–100.
  * @param {{ received: number, total: number }} download
  */
