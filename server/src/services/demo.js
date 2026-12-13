@@ -4,7 +4,8 @@
 // training volunteers and screenshots. It has about 150 members, a login for every role, a
 // season of finished events with points and standings (one of them a two-day weekend with
 // combined results), and today's event half way through its first heat, with cars queued,
-// workers at their stations and a PIN for every event-day role. The demo timer (services/demoTimer.js) can then keep today's event running.
+// workers at their stations and a PIN for every event-day role. The demo timer
+// (services/demoTimer.js) can then keep today's event running.
 //
 // Adding it touches nothing outside the demo club, and removing it deletes only that club: the
 // install remembers which club is the demo (settings key `demo`), so a real club that happens
