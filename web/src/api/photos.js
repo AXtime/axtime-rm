@@ -62,7 +62,11 @@ export const photoUrl = (id, copy) => `/api/v1/photos/${id}/${copy}.jpg`;
  * @typedef {{ participantId: number, carNumber: string, className: string }} PhotoCar
  */
 
-/** @typedef {Photo & { cars: PhotoCar[] }} EventPhoto */
+/**
+ * An event photo with its car tags. `fromVisitor` (approvers' lists only): sent by someone at the
+ * event without a role, the only photos "Block this uploader" applies to.
+ * @typedef {Photo & { cars: PhotoCar[], fromVisitor?: boolean }} EventPhoto
+ */
 
 /**
  * What the upload page needs before anyone picks a photo (P13.4).

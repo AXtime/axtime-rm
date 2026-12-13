@@ -68,7 +68,9 @@ export function eventPhotoViews(db) {
         if (!entry || (forPublic && entry.photoOptOut)) continue;
         cars.push({ participantId: id, carNumber: entry.carNumber, className: entry.className });
       }
-      return { ...photoView(photo), cars };
+      const item = { ...photoView(photo), cars };
+      // Approvers see whether a visitor sent it ("Block this uploader" is only for those).
+      return forPublic ? item : { ...item, fromVisitor: photo.uploadedByRole === 'photo_uploader' };
     });
   }
 

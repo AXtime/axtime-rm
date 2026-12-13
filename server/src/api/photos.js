@@ -366,7 +366,8 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
     if (info.moderator) return;
     const auth = /** @type {import('../auth/middleware.js').Auth} */ (authOf(req));
     const who = { uploadSession: auth.session.id, uploadAddress: req.ip ?? null };
-    if (photos.isBlocked(event.id, who)) {
+    // A block is for visitors; a volunteer sharing a blocked address still sends photos.
+    if (info.guest && photos.isBlocked(event.id, who)) {
       throw new HttpError('forbidden', 'Photos from this device aren’t accepted at this event');
     }
     const since = db.clock() - HOUR_MS;
@@ -439,6 +440,7 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
             caption: body.caption ?? '',
             credit: body.credit ?? '',
             uploadedByUserId: auth?.user?.id ?? null,
+            uploadedByRole: auth?.role ?? null,
             uploadSession: auth?.session.id ?? null,
             uploadAddress: req.ip ?? null,
             takenAt: body.takenAt ?? null,
@@ -852,17 +854,15 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
             fields: { photoId: 'Choose a photo of this event' },
           });
         }
-        // Never one of the event's own team: their photos are theirs to remove instead.
-        if (photo.uploadedByUserId !== null) {
-          throw new HttpError('conflict', 'This photo is from a signed-in user, not a visitor');
+        // Only a visitor: the event's own team (signed in, or with a role's PIN, even one that
+        // has since ended) have their photos removed instead.
+        if (photo.uploadedByRole !== 'photo_uploader' || photo.uploadSession === null) {
+          throw new HttpError('conflict', 'This photo is from the event’s team, not a visitor');
         }
         const who = { uploadSession: photo.uploadSession, uploadAddress: photo.uploadAddress };
-        const session = photo.uploadSession === null ? null : sessionRows.get(photo.uploadSession);
-        if (session && session.role !== 'photo_uploader') {
-          throw new HttpError('conflict', 'This photo is from an event role, not a visitor');
-        }
+        const session = sessionRows.get(photo.uploadSession);
         photos.addBlock({ eventId: event.id, ...who, createdByUserId: auth?.user?.id ?? null });
-        const waiting = photos.listWaitingFrom(event.id, who);
+        const waiting = photos.listWaitingFromVisitor(event.id, photo.uploadSession);
         const done = waiting.map(
           (p) =>
             /** @type {import('../db/repos/photos.js').Photo} */ (
@@ -873,7 +873,7 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
               })
             ),
         );
-        if (session) sessionRows.remove(session.id);
+        if (session?.role === 'photo_uploader') sessionRows.remove(session.id);
         audit.record({
           actor: actorOf(req),
           clubId: event.clubId,

@@ -31,6 +31,7 @@
  * @property {string} caption
  * @property {string} credit
  * @property {number | null} uploadedByUserId
+ * @property {string | null} uploadedByRole The sender's role (`photo_uploader` for a visitor).
  * @property {string | null} uploadSession
  * @property {string | null} uploadAddress
  * @property {number | null} takenAt
@@ -63,6 +64,7 @@ const COLUMNS = /** @type {const} */ ([
   ['caption', 'caption'],
   ['credit', 'credit'],
   ['uploadedByUserId', 'uploaded_by_user_id'],
+  ['uploadedByRole', 'uploaded_by_role'],
   ['uploadSession', 'upload_session'],
   ['uploadAddress', 'upload_address'],
   ['takenAt', 'taken_at'],
@@ -123,7 +125,7 @@ export function photosRepo(db) {
   return {
     /**
      * @param {{ clubId: number, eventId: number | null, kind: PhotoKind, participantId?: number | null, status?: PhotoStatus,
-     *   caption?: string, credit?: string, uploadedByUserId?: number | null,
+     *   caption?: string, credit?: string, uploadedByUserId?: number | null, uploadedByRole?: string | null,
      *   uploadSession?: string | null, uploadAddress?: string | null, takenAt?: number | null }} fields
      * @returns {Photo}
      */
@@ -131,8 +133,9 @@ export function photosRepo(db) {
       const result = db
         .prepare(
           `INSERT INTO photos (club_id, event_id, kind, participant_id, status, caption, credit,
-             uploaded_by_user_id, upload_session, upload_address, taken_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             uploaded_by_user_id, uploaded_by_role, upload_session, upload_address, taken_at,
+             created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           fields.clubId,
@@ -143,6 +146,7 @@ export function photosRepo(db) {
           fields.caption ?? '',
           fields.credit ?? '',
           fields.uploadedByUserId ?? null,
+          fields.uploadedByRole ?? null,
           fields.uploadSession ?? null,
           fields.uploadAddress ?? null,
           fields.takenAt ?? null,
@@ -227,19 +231,19 @@ export function photosRepo(db) {
     },
 
     /**
-     * An event's waiting photos from one upload session or device address.
+     * A visitor's waiting photos at an event, by their upload session. Only visitors' photos
+     * (`photo_uploader`): others on the same address are left alone.
      * @param {number} eventId
-     * @param {{ uploadSession: string | null, uploadAddress: string | null }} who
+     * @param {string} uploadSession
      * @returns {Photo[]}
      */
-    listWaitingFrom(eventId, { uploadSession, uploadAddress }) {
+    listWaitingFromVisitor(eventId, uploadSession) {
       return db
         .prepare(
           `${SELECT} WHERE event_id = ? AND kind = 'event' AND status IN ('uploading', 'waiting')
-             AND ((upload_session IS NOT NULL AND upload_session = ?)
-               OR (upload_address IS NOT NULL AND upload_address = ?))`,
+             AND uploaded_by_role = 'photo_uploader' AND upload_session = ?`,
         )
-        .all(eventId, uploadSession, uploadAddress)
+        .all(eventId, uploadSession)
         .map((row) => /** @type {Photo} */ (toPhoto(row)));
     },
 

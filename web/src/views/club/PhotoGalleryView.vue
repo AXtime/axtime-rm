@@ -23,7 +23,36 @@ const { club, event, eventId, loading, error } = useEventPage();
 const live = usePhotoStream(
   computed(() => (club.value?.photosEnabled ? (event.value?.id ?? null) : null)),
   'public',
+  { onChange: keepInStep },
 );
+
+/**
+ * Older pages and a car's photos follow the live changes too: a photo hidden or edited while
+ * they show it is taken away or updated; after a fresh snapshot the older pages start again.
+ * @param {{ upsert?: import('../../api/photos.js').EventPhoto, removeId?: number, reset?: true }} change
+ */
+function keepInStep(change) {
+  if (change.reset) {
+    older.value = [];
+    olderCursor.value = null;
+    olderMore.value = true;
+    return;
+  }
+  const id = change.upsert?.id ?? change.removeId;
+  /** @param {import('../../api/photos.js').EventPhoto[]} list */
+  const apply = (list) =>
+    change.upsert
+      ? list.map((p) => (p.id === id ? /** @type {any} */ (change.upsert) : p))
+      : list.filter((p) => p.id !== id);
+  older.value = apply(older.value);
+  carPhotos.value = apply(carPhotos.value);
+  // A car's newly approved photo joins its list.
+  if (change.upsert && carId.value !== null && change.upsert.cars.some((c) => c.participantId === carId.value)) {
+    carPhotos.value = appendPhotos(carPhotos.value, [change.upsert]);
+  } else if (change.upsert && carId.value !== null) {
+    carPhotos.value = carPhotos.value.filter((p) => p.id !== id);
+  }
+}
 
 /** @type {import('vue').Ref<{ id: number, carNumber: string, className: string }[]>} */
 const entries = ref([]);
@@ -41,10 +70,15 @@ const car = computed(() => entries.value.find((e) => e.id === carId.value) ?? nu
 /** @type {import('vue').Ref<import('../../api/photos.js').EventPhoto[]>} */
 const carPhotos = ref([]);
 const carMore = ref(false);
+/** Where the next page of a car's photos starts (the oldest id the server sent). */
+/** @type {import('vue').Ref<number | null>} */
+const carCursor = ref(null);
 /** Older pages of the whole gallery, below the live newest page. */
 /** @type {import('vue').Ref<import('../../api/photos.js').EventPhoto[]>} */
 const older = ref([]);
 const olderMore = ref(true);
+/** @type {import('vue').Ref<number | null>} */
+const olderCursor = ref(null);
 const busy = ref(false);
 const loadError = ref('');
 
@@ -53,18 +87,26 @@ const shown = computed(() => {
   return appendPhotos(live.items.value, older.value);
 });
 const hasMore = computed(() =>
-  carId.value !== null ? carMore.value : live.more.value && olderMore.value,
+  carId.value !== null
+    ? carMore.value
+    : olderCursor.value === null
+      ? live.more.value
+      : olderMore.value,
 );
 /** @type {import('vue').Ref<number | null>} */
 const viewing = ref(null);
 
 async function loadCar() {
-  if (carId.value === null || !eventId.value) return;
+  const wanted = carId.value;
+  if (wanted === null || !eventId.value) return;
   busy.value = true;
   try {
-    const page = await photosApi.galleryPage(eventId.value, { car: carId.value });
+    const page = await photosApi.galleryPage(eventId.value, { car: wanted });
+    // Another car was picked while this one loaded.
+    if (carId.value !== wanted) return;
     carPhotos.value = page.items;
     carMore.value = page.more;
+    carCursor.value = page.items.at(-1)?.id ?? null;
     loadError.value = '';
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : String(err);
@@ -74,20 +116,26 @@ async function loadCar() {
 }
 
 async function loadMore() {
-  const last = shown.value.at(-1);
-  if (!last || !eventId.value || busy.value) return;
+  // From the oldest photo the server sent, not the last one shown: a photo approved late keeps
+  // its (low) id and would skip the pages between.
+  const wanted = carId.value;
+  const before = wanted !== null ? carCursor.value : (olderCursor.value ?? live.cursor.value);
+  if (before === null || !eventId.value || busy.value) return;
   busy.value = true;
   try {
     const page = await photosApi.galleryPage(eventId.value, {
-      before: last.id,
-      car: carId.value ?? undefined,
+      before,
+      car: wanted ?? undefined,
     });
-    if (carId.value !== null) {
+    if (carId.value !== wanted) return;
+    if (wanted !== null) {
       carPhotos.value = appendPhotos(carPhotos.value, page.items);
       carMore.value = page.more;
+      carCursor.value = page.items.at(-1)?.id ?? carCursor.value;
     } else {
       older.value = appendPhotos(older.value, page.items);
       olderMore.value = page.more;
+      olderCursor.value = page.items.at(-1)?.id ?? olderCursor.value;
     }
     loadError.value = '';
   } catch (err) {

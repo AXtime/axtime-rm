@@ -15,7 +15,13 @@ import PageHeader from '../../components/PageHeader.vue';
 import PhotoViewer from '../../components/PhotoViewer.vue';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { usePhotoStream } from '../../composables/usePhotoStream.js';
-import { carsMatching, countByStatus, REVIEW_FILTERS, upsertPhoto } from '../../photoUploads.js';
+import {
+  carsMatching,
+  countByStatus,
+  neighbour,
+  REVIEW_FILTERS,
+  upsertPhoto,
+} from '../../photoUploads.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
 
@@ -93,8 +99,11 @@ watch(viewing, () => {
  */
 async function change(id, changes, done) {
   busy.value = true;
+  // A photo that changes state leaves this list: the large view moves on to the next one.
+  const next = changes.status ? (neighbour(shown.value, id, 1) ?? neighbour(shown.value, id, -1)) : null;
   try {
     const { photo } = await photosApi.updatePhoto(id, changes);
+    if (changes.status && viewing.value === id) viewing.value = next?.id ?? null;
     // Shown at once; the stream brings the same.
     review.items.value = upsertPhoto(review.items.value, photo);
     toasts.success(done);
@@ -204,7 +213,8 @@ watch(
 
       <PhotoViewer v-model:photo-id="viewing" :photos="shown">
         <template #default="{ photo }">
-          <div class="form-actions actions">
+          <p v-if="photo.status === 'rejected'" class="muted actions">Rejected photos are deleted after a week.</p>
+          <div v-else class="form-actions actions">
             <button v-if="photo.status !== 'approved'" class="btn btn-primary" type="button" :disabled="busy" @click="change(photo.id, { status: 'approved' }, 'Photo approved')">
               <Check :size="18" aria-hidden="true" /> Approve
             </button>
@@ -214,11 +224,11 @@ watch(
             <button class="btn btn-danger" type="button" :disabled="busy" @click="change(photo.id, { status: 'rejected' }, 'Photo rejected')">
               <Trash2 :size="18" aria-hidden="true" /> Reject
             </button>
-            <button class="btn" type="button" @click="block">
+            <button v-if="photo.fromVisitor" class="btn" type="button" @click="block">
               <Ban :size="18" aria-hidden="true" /> Block this uploader
             </button>
           </div>
-          <form class="details" novalidate @submit.prevent="saveDetails">
+          <form v-if="photo.status !== 'rejected'" class="details" novalidate @submit.prevent="saveDetails">
             <label for="photo-caption">Caption</label>
             <input id="photo-caption" v-model="edit.caption" maxlength="200" />
             <label for="photo-credit">Credit</label>

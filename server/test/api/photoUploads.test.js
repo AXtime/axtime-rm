@@ -637,6 +637,7 @@ test('block this uploader: waiting photos rejected, the session ended, the devic
   const visitor = await guest();
   const first = await upload(visitor);
   const second = await upload(visitor);
+  const other = await upload(await guest());
   const boss = await loginAs('boss');
   const team = await upload(boss);
   const route = `/events/${event.id}/photo-blocks`;
@@ -653,6 +654,19 @@ test('block this uploader: waiting photos rejected, the session ended, the devic
   // The session is gone, and this device gets no new one.
   assert.equal((await visitor.post(`/events/${event.id}/photos`, { kind: 'event' })).status, 401);
   assert.equal((await apiClient(url).post(`/events/${event.id}/photo-sessions`, {})).status, 403);
+  // Another visitor's waiting photo from the same address stays; a volunteer there still sends.
+  assert.equal(photosRepo(db).getById(other.id)?.status, 'waiting');
+  assert.equal((await upload(await loginAs('queuer'))).status, 'approved');
+});
+
+test('block refuses a volunteer’s photo even after their PIN sign-in ended', async (t) => {
+  const { db, event, upload, pinFor, pinLogin, loginAs } = await setup(t);
+  const photographer = await pinLogin('registrar', await pinFor('boss', 'registrar'));
+  const photo = await upload(photographer);
+  db.prepare('DELETE FROM sessions WHERE user_id IS NULL').run();
+  const boss = await loginAs('boss');
+  const res = await boss.post(`/events/${event.id}/photo-blocks`, { photoId: photo.id });
+  assert.equal(res.status, 409);
 });
 
 test('the public gallery comes a page at a time, and by car', async (t) => {
