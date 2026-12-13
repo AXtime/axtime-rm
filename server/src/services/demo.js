@@ -2,8 +2,8 @@
 
 // The demo club: a made-up club that sits beside the install's real clubs, for trying the app,
 // training volunteers and screenshots. It has about 150 members, a login for every role, a
-// season of finished events with points and standings, and today's event half way through its
-// first heat, with cars queued, workers at their stations and a PIN for every event-day role.
+// season of finished events with points and standings (one of them a two-day weekend with
+// combined results), and today's event half way through its first heat, with cars queued, workers at their stations and a PIN for every event-day role.
 // The demo timer (services/demoTimer.js) can then keep today's event running.
 //
 // Adding it touches nothing outside the demo club, and removing it deletes only that club: the
@@ -18,6 +18,7 @@ import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { membersRepo } from '../db/repos/members.js';
+import { multiDayRepo } from '../db/repos/multiDay.js';
 import { participantsRepo } from '../db/repos/participants.js';
 import { pointsTablesRepo } from '../db/repos/pointsTables.js';
 import { DEFAULT_RUN_GROUPS, runGroupsRepo } from '../db/repos/runGroups.js';
@@ -40,6 +41,7 @@ import {
   seededRandom,
 } from '../domain/demo.js';
 import { DEFAULT_STATIONS } from '../domain/workers/stations.js';
+import { carryOverService } from './carryOver.js';
 
 /** Install setting that names the demo club: `{ clubId }`. */
 export const DEMO_SETTINGS_KEY = 'demo';
@@ -271,7 +273,14 @@ export function createDemoService({
       memberCount,
       (name) => classByName.get(name)?.paxIndexE4 ?? 10000,
     );
-    const plan = demoEvents(rng, people, { today, count: DEMO_SEASON.totalEvents });
+    // The weekend's second day draws from its own stream, so the rest of the demo (today's
+    // event above all) comes out the same as before the weekend was added.
+    const weekendRng = seededRandom(DEMO_SEED + 1);
+    const plan = demoEvents(rng, people, {
+      today,
+      count: DEMO_SEASON.totalEvents,
+      weekendRng,
+    });
 
     const { club, season, memberIds } = db.transaction(() => {
       const club = clubs.create(DEMO_CLUB);
@@ -328,7 +337,8 @@ export function createDemoService({
     runs += todayRun.runs;
     settings.set(DEMO_SETTINGS_KEY, { clubId: club.id, todayEventId: todayRun.eventId });
     seasonPointsRepo(db).refreshMemberTotals(club.id);
-    return { members: memberIds.length, events: plan.length, runs };
+    const events = plan.length + plan.filter((p) => p.nextDay).length;
+    return { members: memberIds.length, events, runs };
 
     /**
      * @param {number} clubId
@@ -422,9 +432,10 @@ export function createDemoService({
      * @param {{ id: number, member: number }} driver
      * @param {number} session
      * @param {number} runIndex
+     * @param {() => number} [random]
      */
-    function runOnce(eventId, driver, session, runIndex) {
-      const run = demoRun(rng, people[driver.member], runIndex);
+    function runOnce(eventId, driver, session, runIndex, random = rng) {
+      const run = demoRun(random, people[driver.member], runIndex);
       const who = { actor: ACTOR, source: /** @type {const} */ ('replay') };
       ok(timing.apply(eventId, 'queueAdd', { participantId: driver.id, session }, who));
       const done = ok(timing.apply(eventId, 'finishNext', { rawMs: run.rawMs }, who));
@@ -441,31 +452,76 @@ export function createDemoService({
     }
 
     /**
-     * A finished event: everyone ran all their runs, heat by heat.
+     * A finished event, and for a weekend its second day too.
      * @param {number} clubId
      * @param {number} seasonId
      * @param {import('../domain/demo.js').DemoEvent} planned
      * @returns {Promise<number>} Runs added.
      */
     async function addPastEvent(clubId, seasonId, planned) {
+      const day1 = await addFinishedDay(clubId, seasonId, planned);
+      if (!planned.nextDay) return day1.runs;
+      const { multiDayName, ...nextDay } = planned.nextDay;
+      const day2 = await addFinishedDay(
+        clubId,
+        seasonId,
+        { ...planned, ...nextDay },
+        { previousEventId: day1.eventId, multiDayName, rng: weekendRng },
+      );
+      return day1.runs + day2.runs;
+    }
+
+    /**
+     * A finished day: everyone ran all their runs, heat by heat. With `link`, the day is first
+     * linked as the next day of a multi-day event, as Add next day does, and each entry to the
+     * same driver's entry on the day before, so timing keeps the combined results as it goes.
+     * @param {number} clubId
+     * @param {number} seasonId
+     * @param {import('../domain/demo.js').DemoEvent} planned
+     * @param {{ previousEventId: number, multiDayName: string, rng: () => number }} [link]
+     *   `rng` draws the day's runs.
+     * @returns {Promise<{ eventId: number, runs: number }>}
+     */
+    async function addFinishedDay(clubId, seasonId, planned, link) {
       const { event, groups } = createEvent(clubId, seasonId, planned);
+      if (link) {
+        db.transaction(() => {
+          const days = multiDayRepo(db);
+          const group = days.create({
+            eventId: link.previousEventId,
+            clubId,
+            seasonId,
+            name: link.multiDayName,
+          });
+          days.appendDay(group.id, event.id);
+        });
+      }
       const drivers = register(event.id, groups, planned, () => ({
         checkedIn: true,
         teched: true,
         paid: true,
       }));
+      if (link) {
+        db.transaction(() => {
+          const day = /** @type {import('../db/repos/events.js').Event} */ (
+            eventsRepo(db).getById(event.id)
+          );
+          const carry = carryOverService(db);
+          for (const d of drivers) carry.autoLink(day, d.id);
+        });
+      }
       let count = 0;
       for (const session of [1, 2]) {
         const heat = drivers.filter((d) => d.runGroup === session - 1);
         for (let n = 0; n < DEMO_RUNS_PER_DRIVER; n++) {
           for (const d of heat) {
-            runOnce(event.id, d, session, n);
+            runOnce(event.id, d, session, n, link?.rng);
             if (++count % PAUSE_EVERY === 0) await pause();
           }
         }
       }
       eventsRepo(db).setSession(event.id, 2, groups[1]?.id ?? null);
-      return count;
+      return { eventId: event.id, runs: count };
     }
 
     /**

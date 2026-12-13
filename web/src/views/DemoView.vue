@@ -87,8 +87,8 @@ async function remove() {
     <PageHeader title="Demo club" />
     <p class="muted">
       The demo club is a made-up autocross club that sits beside your own: about 150 members, a
-      season of seven finished events with standings, and today's event part way through its
-      first heat. Try every screen on it, train volunteers or take screenshots; nothing you do
+      season of seven finished events with standings (one a two-day weekend with combined
+      results), and today's event part way through its first heat. Try every screen on it, train volunteers or take screenshots; nothing you do
       there touches your own clubs.
     </p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>

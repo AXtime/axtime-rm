@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 ### Changed
+- The **demo club**'s season now has a two-day weekend, the Summer Championship Weekend, so multi-day events and combined results can be tried out: most drivers race both days, a few miss a day, and the weekend counts as one points event from the combined results.
 - **Import from RM 2** keeps the times, places and points RM 2 stored for events of past seasons, instead of scoring them again; only this year's season is rescored and compared. Those results are settled: changes to the event's runs and recalculations leave them alone until someone who manages the event reopens them in Event setup (migration 017).
 - **Import from RM 2** says clearly when a backup has lost events (a cut-off `events.json`), before the import, after it and at the top of the report. The report no longer compares season standings that count those events, compares with the last points event instead of a later test day, matches drivers whose member was merged in RM 2, and gives better reasons: only the place moved, the member is gone, or RM 2's saved copy was out of date.
 - The race-day **Leaderboard** (`/c/:club/events/:id/leaderboard`, and its card on the club and event home pages) now opens the season standings as of that event, as rm's event leaderboard did. The page that showed only the points one event earns is now **Event points** (`/events/:id/points`), linked both ways.

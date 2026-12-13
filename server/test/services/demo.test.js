@@ -7,6 +7,7 @@ import { verifyPassword } from '../../src/auth/password.js';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
 import { membersRepo } from '../../src/db/repos/members.js';
+import { multiDayRepo } from '../../src/db/repos/multiDay.js';
 import { participantsRepo } from '../../src/db/repos/participants.js';
 import { runsRepo } from '../../src/db/repos/runs.js';
 import { sessionsRepo } from '../../src/db/repos/sessions.js';
@@ -15,6 +16,7 @@ import { usersRepo } from '../../src/db/repos/users.js';
 import { workerCheckinsRepo } from '../../src/db/repos/workerCheckins.js';
 import { workerPinsRepo } from '../../src/db/repos/workerPins.js';
 import { createHub } from '../../src/realtime/hub.js';
+import { createCombiner } from '../../src/services/combined.js';
 import {
   createDemoService,
   DEMO_LOGINS,
@@ -86,15 +88,15 @@ test('adds a whole demo club: logins, members, a season of results and today’s
 
   assert.equal(membersRepo(db).listAll(club.id).length, 40);
 
-  // Seven finished events every two weeks, then today's.
+  // Seven finished events every two weeks (the sixth a two-day weekend), then today's.
   const events = eventsRepo(db)
     .listByClub(club.id)
     .sort((a, b) => a.date.localeCompare(b.date));
-  assert.equal(events.length, 8);
-  assert.equal(events[7].date, TODAY);
+  assert.equal(events.length, 9);
+  assert.equal(events[8].date, TODAY);
   assert.equal(events[0].date, '2026-03-07');
   const runs = runsRepo(db);
-  for (const event of events.slice(0, 7)) {
+  for (const event of events.slice(0, 8)) {
     const entries = participantsRepo(db).listByEvent(event.id);
     const eventRuns = runs.listByEvent(event.id);
     assert.ok(entries.length > 10);
@@ -106,7 +108,7 @@ test('adds a whole demo club: logins, members, a season of results and today’s
   }
 
   // Today: live (nothing else was), first heat on course with cars queued, workers out, PINs.
-  const today = events[7];
+  const today = events[8];
   assert.equal(status.todayEventId, today.id);
   assert.equal(today.isLive, true);
   assert.equal(today.currentSession, 1);
@@ -141,6 +143,59 @@ test('adds a whole demo club: logins, members, a season of results and today’s
       .listAll(club.id)
       .some((m) => m.totalEvents >= 7),
   );
+});
+
+test('the demo season has a two-day weekend with combined results that count as one points event', async (t) => {
+  const { demo, db, timing } = setup(t);
+  await demo.add({ today: TODAY });
+  const status = /** @type {import('../../src/services/demo.js').DemoStatus} */ (demo.status());
+  const events = eventsRepo(db)
+    .listByClub(status.clubId)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const [day1, day2] = events.filter((e) => e.multiDayId !== null);
+  assert.ok(day1 && day2);
+  assert.equal(events.filter((e) => e.multiDayId !== null).length, 2);
+  assert.equal(day1.name, 'Summer Championship Weekend Day 1');
+  assert.equal(day2.name, 'Summer Championship Weekend Day 2');
+  assert.deepEqual([day1.dayNumber, day2.dayNumber], [1, 2]);
+  assert.equal(day2.date, '2026-05-17');
+  assert.equal(day2.multiDayId, day1.multiDayId);
+  assert.equal(day2.eventNumber, day1.eventNumber);
+  assert.equal(day2.locationName, day1.locationName);
+  const group = multiDayRepo(db).getById(/** @type {number} */ (day1.multiDayId));
+  assert.equal(group?.name, 'Summer Championship Weekend');
+  assert.equal(group?.pointsFrom, 'combined');
+
+  // Most drivers race both days and are linked to their day 1 entry; a few miss a day.
+  const first = participantsRepo(db).listByEvent(day1.id);
+  const second = participantsRepo(db).listByEvent(day2.id);
+  const firstIds = new Set(first.map((p) => p.id));
+  const linked = second.filter((p) => p.previousDayParticipantId !== null);
+  assert.ok(linked.every((p) => firstIds.has(/** @type {number} */ (p.previousDayParticipantId))));
+  assert.ok(linked.length > second.length / 2);
+  assert.ok(linked.length < first.length, 'someone went home after day 1');
+  for (const p of linked) {
+    const before = first.find((q) => q.id === p.previousDayParticipantId);
+    assert.equal(before?.memberId, p.memberId);
+  }
+
+  // Timing kept the combined results as the runs went in: combining again changes nothing.
+  assert.equal(timing.recombineAll(), 0);
+  const board = createCombiner({ db }).board(day2);
+  assert.ok(board);
+  assert.ok(board.lines.length > second.length, 'day 1 drivers who went home are on the board');
+  assert.ok(board.lines.some((l) => l.rankCombinedOverall === 1 && l.combinedDays === 2));
+  assert.ok(board.lines.some((l) => l.combinedDays === 1));
+  const stored = [...participantsRepo(db).combinedByEvent(day2.id).values()];
+  assert.ok(stored.some((r) => r.rankCombinedOverall === 1));
+
+  // The weekend is one points event: eight in the season, as planned.
+  const season = /** @type {import('../../src/services/points.js').Standings} */ (
+    createPointsService({ db }).standings(day1.seasonId)
+  );
+  assert.equal(season.eventIds.length, 8);
+  assert.ok(season.eventIds.includes(day2.id));
+  assert.ok(!season.eventIds.includes(day1.id));
 });
 
 test('adds the demo once, and the same seed gives the same club', async (t) => {

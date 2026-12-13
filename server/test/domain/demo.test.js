@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   addDays,
   DEMO_EVENT_SPACING_DAYS,
+  DEMO_WEEKEND,
   demoEvents,
   demoMembers,
   demoNextInLine,
@@ -74,6 +75,39 @@ test('demoEvents: every two weeks up to today, entries by turnout, heats by clas
   events.forEach((event, i) => {
     assert.ok(event.entries.every(({ member }) => members[member].firstEvent <= i));
   });
+});
+
+test('demoEvents: the event two before today is a two-day weekend, most drivers both days', () => {
+  const rng = seededRandom(3);
+  const members = demoMembers(rng, 150, paxIndexOf);
+  const events = demoEvents(rng, members, { today: '2026-03-04', count: 8 });
+  assert.deepEqual(
+    events.map((e) => Boolean(e.nextDay)),
+    [false, false, false, false, false, true, false, false],
+  );
+  const day1 = events[5];
+  const day2 = /** @type {NonNullable<typeof day1.nextDay>} */ (day1.nextDay);
+  assert.equal(day1.name, `${DEMO_WEEKEND.name} Day 1`);
+  assert.equal(day2.name, `${DEMO_WEEKEND.name} Day 2`);
+  assert.equal(day2.multiDayName, DEMO_WEEKEND.name);
+  assert.equal(day2.date, addDays(day1.date, 1));
+  const first = new Set(day1.entries.map((e) => e.member));
+  const both = day2.entries.filter((e) => first.has(e.member));
+  assert.ok(both.length > first.size * 0.75, `${both.length} of ${first.size}`);
+  assert.ok(both.length < first.size, 'someone goes home after day 1');
+  assert.ok(
+    day2.entries.some((e) => !first.has(e.member)),
+    'someone comes only for day 2',
+  );
+  assert.equal(new Set(day2.entries.map((e) => e.member)).size, day2.entries.length);
+  for (const { member, runGroup } of day2.entries) {
+    assert.ok(members[member].firstEvent <= 5);
+    const before = day1.entries.find((e) => e.member === member);
+    if (before) assert.equal(runGroup, before.runGroup);
+  }
+  // A season too short for a weekend before today has none.
+  const short = demoEvents(seededRandom(3), members, { today: '2026-03-04', count: 2 });
+  assert.ok(short.every((e) => !e.nextDay));
 });
 
 test('addDays works across months, years and leap days', () => {
