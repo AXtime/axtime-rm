@@ -102,6 +102,15 @@ Same key; the server only ever shows the key's own club's backups.
 
 An RM 3 backup holds every club on the install, but a key covers one club, so RM only uploads when the install holds just that club (the demo club aside). RM checks a download against the listed `size` and `sha256` before restoring it.
 
+## Photos (planned: RM P13.7, live L18 and L21)
+Not built yet; this is the agreed shape, so both sides can build to it. Photos are files, so they travel beside the ingest, not inside it. Full design: [phase-13-photos.md](phase-13-photos.md).
+
+- **Capability:** `hello` gains `capabilities: ['photos']` on a live server that takes photos. RM sends nothing below to a server without it.
+- **Gallery files:** `POST /api/v1/photos/missing` `{ sha256: [..] }` (at most 500) → `{ missing: [..] }`. Then `PUT /api/v1/photos/<sha256>` with the raw JPEG, `X-Photo-Size: display` or `thumb`, at most 2 MB → `201` (or `200` when already held). Live checks the hash and that it is a JPEG. Sending a file twice changes nothing.
+- **Gallery record:** a new ingest kind `photo`, `rowId` = RM's photo id, `data` = `{ photoKind, sha256, thumbSha256, width, height, caption, credit, takenAt, participantIds }` where `photoKind` is `event` or `vehicle`. Only approved photos the club shows on live are sent; hidden, rejected or deleted ones arrive as `deleted: true`. A record whose files haven't arrived yet is kept and shown once they do. A photo a club admin hid on live stays hidden whatever RM sends.
+- **Photo backup:** `PUT /api/v1/photo-backups/<sha256>` with the raw file (an original or a private photo's display copy), at most 30 MB, stored encrypted and never served publicly; `GET /api/v1/photo-backups` → `{ items: [{ sha256, size, createdAt }] }`; `GET /api/v1/photo-backups/<sha256>` → the file; `DELETE` likewise. Same one-club rule as cloud backups.
+- **Order and load:** RM sends photo files one at a time and only while it has no results changes waiting, so photos never delay results. `413` and `429` mean try later, as for ingest.
+
 ## Linking an install
 How RM gets its club key without anyone copying it (the pairing plan, 2026-12-09). One key per club: every computer the club connects gets the same key, which live keeps sealed with its server secret, so connecting a computer never cuts off another. A club whose key live never kept (made before this) gets a new one on its first connection, and its Admins are emailed that the old one stopped working. Every connection is emailed to all the club's Admins. Making a new key on the club admin page cuts off every computer.
 

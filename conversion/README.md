@@ -36,6 +36,7 @@ Each phase is broken into **chunks**. A chunk is about one pull request (a few d
 | 10 | [phase-10-live-server.md](phase-10-live-server.md) | New live.axti.me online results |
 | 11 | [phase-11-motorsportreg.md](phase-11-motorsportreg.md) | Optional MotorsportReg integration |
 | 12 | [phase-12-standby-usb-backup.md](phase-12-standby-usb-backup.md) | Event-day USB live backup and warm standby, with easy restores |
+| 13 | [phase-13-photos.md](phase-13-photos.md) | Photos: car photos on entries, event photos with approval, sent to live.axti.me |
 | 14 | [phase-14-multi-day-events.md](phase-14-multi-day-events.md) | Multi-day events: each driver's best per day added up into a combined result |
 
 ## Dependency order

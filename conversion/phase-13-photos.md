@@ -1,0 +1,223 @@
+# Phase 13 — Photos: event photos and car photos
+
+**Goal:** photos at an event, without slowing timing or filling a Pi. Two kinds:
+
+1. **Car photos (vehicle photos).** A volunteer at registration, check-in or tech takes one photo of the car, and it becomes part of the driver's entry. Volunteers at the grid see it beside the car number.
+2. **Event photos.** Anyone at the event uploads photos from their phone. They show in a gallery on RM once approved (or at once when a Photographer took them), and approved photos reach live.axti.me during the event.
+
+**Decided (Chris, 2026-12-12):** see [Decisions](#decisions-chris-2026-12-12). The full plan across RM, live.axti.me and the iOS app is the Claude Doc "Photos for events, drivers and cars: plan"; this file is RM's part and the contract the other two follow.
+
+**Outcome you can demo:** at the demo event, a registrar taps **Car photo** on an entry and takes a photo on a phone; it shows at once on Tech and the Car Queuer. A spectator scans the Event photos QR code, uploads three photos, and an event admin approves them on the Photos page; they appear in the event's public Photos tab, then on the event's live.axti.me page when results are idle. Pull the network: everything at the event keeps working.
+
+**Depends on:** Phase 3 (entries, role PINs), Phase 8 (backups, data folder), Phase 10 (live sync). P13.6 touches Phase 12 (USB copier). **rm reference:** none; rm had no photos.
+
+**Not in this phase:** face recognition or blurring, video, photo sales or photographer accounts, full-size downloads for drivers on live, photos in push notifications. The tables leave room for them.
+
+---
+
+## Design
+
+### Three copies, made on the phone
+The phone (browser or the iOS app) makes every copy; RM's server never decodes pixels, so a Raspberry Pi spends milliseconds per photo and event Wi-Fi carries small files first.
+
+| Copy | Long edge | Format | Typical size | Used for |
+|---|---|---|---|---|
+| Original | As taken (4000+ px) | JPEG, hidden data removed | 3–6 MB | Kept for the club (downloads, prints); sent to live's encrypted photo backup |
+| Display | 2048 px (car photos: 1600 px) | JPEG, quality 0.82 | 400–700 KB | Large view on RM and live |
+| Thumbnail | 480 px | JPEG, quality 0.75 | 30–50 KB | Grids and volunteer screens |
+
+- **Browser:** `<input type="file" accept="image/*">` (with `capture="environment"` for car photos), `createImageBitmap` (applies rotation), a canvas, `toBlob('image/jpeg', q)`. Re-encoding the display copy and thumbnail drops all metadata.
+- **Original:** a JPEG original keeps every pixel; the browser removes its metadata blocks (APP1 Exif and XMP, APP13, and any APPn other than APP0 JFIF, APP2 ICC and APP14 Adobe, plus COM) by walking the JPEG's segments, without decoding. A HEIC or PNG original is converted to a full-size JPEG at quality 0.92 through the canvas. The time it was taken (`DateTimeOriginal`, else the file's `lastModified`) is read before stripping and sent as `takenAt`.
+- **Why JPEG:** Safari can't encode WebP from a canvas; every browser and Pi tool reads JPEG.
+- **iOS app:** ImageIO makes the same three copies with metadata (GPS included) left out; see the app's chunk A6.
+- **Upload order:** display and thumbnail first, so the photo shows and can be approved at once; the original follows in the background and may lag on weak Wi-Fi.
+
+### What RM's server checks
+A small pure module, `server/src/domain/photos/jpeg.js`, walks a JPEG's segments: checks `FFD8` and a frame header, reads width and height from the SOF marker, and returns the bytes with any metadata segment (the list above) removed. RM runs it on every file even though the phone already stripped it, so an upload from an old or odd browser can't leak a location. Refused with 400: not a JPEG, progressive or arithmetic-coded frames are fine but no frame header is not, dimensions over the copy's limit (thumbnail 480, display 2048, original 12000), files over the size limit (thumbnail 200 KB, display 2 MB, original 30 MB). No image library and no native module.
+
+### Storage on the RM computer
+- Files go in a new **`photos/`** folder in the data folder, `photos/<event id>/<random id>-{d,t,o}.jpg`, beside `uploads/`, never inside it. Car photos saved on a member's car (P13.3) go in `photos/members/`.
+- **Backups leave photo files out.** Today `services/backup.js` zips everything under `uploads/` in memory. With originals, a busy event is about 2 GB of photos and a club season about 30 GB, which would make nightly backups slow and far over the 200 MB cloud backup limit. `.axtbak` keeps the photo **rows**; the files have their own copies: the USB stick (P13.6), the event zip, and live (P13.7). A restore from `.axtbak` brings the rows back with the files missing; screens show "photo not on this computer" and offer "Fetch photos from live" when the install is linked.
+- **Disk guard:** RM refuses new event photos (car photos still work) when the data folder's disk has under 2 GB free (`fs.statfs`), and the Server settings page shows photo disk use and the warning.
+- **Originals:** with the default "Keep originals until they are on live", RM deletes a local original once live confirms it holds it. Display copies and thumbnails stay. Without a live link, nothing is deleted, and the disk warning suggests copying originals to the USB stick first.
+- Files are named by random id and served with `Cache-Control: public, max-age=31536000, immutable` (or `private` for files that aren't public), so phones load each thumbnail once. The service worker doesn't cache photos.
+
+### Who uploads and who approves
+| Photo | Who | Approval |
+|---|---|---|
+| Car photo | Anyone with `registration.manage`, `checkin.drivers` or `tech.inspect` (staff logins and role PINs) | None |
+| Event photo by a **Photographer** | The new Photographer event-day role (its own PIN, like the other roles) | None |
+| Event photo by another volunteer | Any signed-in volunteer of the event | Setting, default none |
+| Event photo by anyone else | Anyone at the event (default), or only with the event's **Photo PIN** (setting) | Setting, default required |
+
+- **Permissions:** `photos.upload` (every event-day role, the Photographer, the Photo PIN; anyone when uploads are open, checked in the route from the setting), `photos.moderate` (`club_admin`, `event_admin`, `photographer`).
+- **Anonymous upload sessions.** The upload page asks for a session (`POST /events/:id/photo-sessions`): an HttpOnly cookie scoped to the event that can only upload photos and list its own uploads. With the PIN setting, the session needs the Photo PIN (the QR code on the sign carries it after `#`, as the role QR codes do). Sessions end with the event day like PIN sign-ins.
+- **Limits:** 50 photos per hour per session and per device address; waiting photos capped at 2 GB per event; the disk guard. **Block this uploader** (on a photo, `photos.moderate`) rejects that session's waiting photos and refuses that session and device address for the rest of the event.
+- **States:** `uploading` → `waiting` or `approved`; `waiting` → `approved` or `rejected`; `approved` ⇄ `hidden`. Rejected photos' files are deleted after 7 days. Every change is audited.
+- **Approval off** (setting) shows a warning on the settings card: anything uploaded goes public at once.
+
+### Privacy
+- No hidden data leaves the phone, and RM strips again (above). Car photos and the upload page never ask for location.
+- **Car-number tags, no faces, no names.** An event photo can be tagged with car numbers (by the uploader or an approver); a driver's name only appears through their car number on that event's results.
+- **Opt-out per entry:** `participants.photo_opt_out` ("No photo tags"), set at registration or check-in. Tags with that car are hidden in public, and the car photo is never shown in public or sent to live.
+- **Takedown:** any approver hides a photo; hiding takes it off live at the next send.
+- **Notice:** the upload page shows "Photos you upload may be shown on the club's results pages" and `docs/photos.md` carries a sample notice for a club's waiver (not legal advice).
+- **Credit:** the uploader may type a name; it shows under the photo. No email or phone is collected.
+
+### Settings
+Club settings, with an override per event on event setup:
+
+| Key | Values | Default |
+|---|---|---|
+| `photos.enabled` | `true`, `false` (every photo feature hidden) | `false` |
+| `photos.uploads` | `anyone`, `pin` | `anyone` |
+| `photos.requireApproval` | `true`, `false` | `true` |
+| `photos.autoApproveVolunteers` | `true`, `false` | `true` |
+| `photos.liveEvent` | `true`, `false` (event photos on live) | `true` |
+| `photos.liveVehicle` | `true`, `false` (car photos on live) | `false` |
+| `photos.sendToLive` | `idle`, `after-event`, `never` | `idle` |
+| `photos.keepOriginals` | `until-live`, `always` | `until-live` |
+
+Approved photos, car photos included, show on RM's own pages at the event (volunteer screens, the public Photos tab, the driver view). The `live*` settings decide what goes to live.
+
+### Data model
+Migration `NNN_photos.sql` (next free number):
+
+```sql
+CREATE TABLE photos (
+  id                  INTEGER PRIMARY KEY,
+  club_id             INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  event_id            INTEGER REFERENCES events(id) ON DELETE CASCADE,  -- null: a member's saved car photo
+  kind                TEXT NOT NULL CHECK (kind IN ('vehicle','event')),
+  status              TEXT NOT NULL CHECK (status IN ('uploading','waiting','approved','hidden','rejected')),
+  display_file        TEXT, thumb_file TEXT, original_file TEXT,   -- relative to photos/
+  width INTEGER, height INTEGER, bytes INTEGER,
+  original_width INTEGER, original_height INTEGER, original_bytes INTEGER,
+  sha256              TEXT, thumb_sha256 TEXT, original_sha256 TEXT,
+  original_on_live_at TEXT,
+  caption             TEXT NOT NULL DEFAULT '',
+  credit              TEXT NOT NULL DEFAULT '',
+  uploaded_by         INTEGER REFERENCES users(id) ON DELETE SET NULL,  -- null for anonymous uploads
+  upload_session      TEXT,                                            -- session id hash
+  upload_address      TEXT,                                            -- for limits and blocking; never public
+  taken_at            TEXT,
+  created_at          TEXT NOT NULL,
+  reviewed_by         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at         TEXT
+);
+CREATE INDEX photos_event_status ON photos(event_id, status);
+CREATE TABLE photo_cars (
+  photo_id       INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+  participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+  PRIMARY KEY (photo_id, participant_id)
+);
+CREATE TABLE photo_blocks (
+  id INTEGER PRIMARY KEY,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  upload_session TEXT, upload_address TEXT,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE participants ADD COLUMN vehicle_photo_id INTEGER REFERENCES photos(id) ON DELETE SET NULL;
+ALTER TABLE participants ADD COLUMN photo_opt_out INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE member_cars ADD COLUMN photo_id INTEGER REFERENCES photos(id) ON DELETE SET NULL;
+```
+
+Every table has a primary key (Phase 12's change log needs one). Repo: `db/repos/photos.js`.
+
+### API
+Uploads follow the course map's pattern: the raw file as the body, `X-AXTime-Upload: 1`, type checked from the bytes, a generated file name, the file written before the transaction and removed if it fails.
+
+| Route | Permission | What |
+|---|---|---|
+| `GET /events/:id/photo-upload` | public | `{ enabled, needsPin, needsApproval, limits }` for the upload page |
+| `POST /events/:id/photo-sessions` | public (`{ pin }` when `photos.uploads` is `pin`) | Starts an anonymous upload session |
+| `POST /events/:id/photos` | `photos.upload`; for `kind: 'vehicle'` a car-photo permission | `{ kind, participantId?, carNumbers?, caption?, credit?, takenAt? }` → `201 { photo }` (`uploading`) |
+| `PUT /photos/:id/display`, `/thumb`, `/original` | the session that created it | Raw JPEG. Display + thumbnail in → `waiting` or `approved`; a car photo becomes the entry's `vehiclePhotoId` (the old one is deleted) |
+| `GET /events/:id/photos` | public: approved; `photos.moderate`: all, `?status=` | Gallery and approval queue; public answers carry no user ids, sessions or addresses |
+| `GET /photos/:id/display.jpg`, `/thumb.jpg` | public when approved (car photo: unless opted out); else volunteers of the event | The file |
+| `GET /photos/:id/original.jpg` | `photos.moderate` | The original, while on this computer |
+| `PATCH /photos/:id` | `photos.moderate` | `{ status?, caption?, carNumbers? }` |
+| `POST /events/:id/photo-blocks` | `photos.moderate` | `{ photoId }` |
+| `DELETE /photos/:id` | `photos.moderate`; car photos also a car-photo permission | Row now, files after commit |
+| `PATCH /participants/:id` | existing | adds `photoOptOut` |
+| `GET /events/:id/photos.zip?copies=display\|original` | `events.manage` | Streamed zip of approved (or all) photos |
+
+Every write route gets a valid request, an invalid body (400) and a no-permission (403) test.
+
+### Realtime
+- A car photo is an entry field (`vehiclePhotoId`, `photoOptOut`), so it rides the existing `reg` and `queue` participant messages.
+- Event photos get a new `photos` stream (`photos:init`, `photos:new`, `photos:update`, `photos:remove`), names in `realtime/events.js`. Moderators get every state; public clients only approved photos. A separate stream keeps photo traffic from causing `seq` gaps on `reg`.
+
+### To live.axti.me (P13.7, rm-live L18–L21)
+Two channels; the protocol text goes in `sync-protocol.md` here and in AXtime/rm-live together.
+
+1. **Gallery (public):** when a photo is approved (or needs no approval) and the matching `photos.live*` setting is on, RM queues it. Files first, by fingerprint (`POST /api/v1/photos/missing`, then `PUT /api/v1/photos/<sha256>` for display and thumbnail), then a `photo` change in the normal ingest. Hidden, rejected or deleted → `deleted: true`. Car photos only with `photos.liveVehicle` on and no opt-out.
+2. **Photo backup (private, encrypted on live, never served):** every original, plus private photos' display copies (`PUT /api/v1/photo-backups/<sha256>`, up to 30 MB). Only an install holding that one club sends them, as with cloud backups.
+
+**Priority:** results batches always go first. Photo files go one at a time and only while the results outbox is empty (`photos.sendToLive: idle`, the default), so approved photos reach live during the event without slowing results; `after-event` waits for the event's day to end. RM sends photo kinds only when `hello` lists `photos` in `capabilities`.
+
+### Phase 12 (standby and USB)
+Photo rows replicate through the change log like everything else. Photo files are not in changesets: the USB copier copies new files under `photos/` (P13.6), and a standby fetches them over the pairing channel after the database catches up. Until a file arrives, screens show "photo not on this computer".
+
+---
+
+## Chunks
+
+### P13.0 — Plan
+This file, the photo additions to `sync-protocol.md` (marked planned until P13.7 and L18 land), the master plan and README rows.
+
+### P13.1 — Photo storage
+Migration, `db/repos/photos.js`, `domain/photos/jpeg.js` (segment walker: dimensions, metadata strip, refusals), `services/photos.js` (save files, delete after commit, disk guard via `fs.statfs`, delete rejected after 7 days), photo settings with validation and the event override, `photos/` left out of `.axtbak` (and the restore keeps the existing `photos/` folder), photo disk use on Server settings, `axtime doctor` line.
+**Tests:** table-driven JPEG cases (baseline, progressive, Exif with GPS stripped byte-exact to the expected output, XMP, ICC kept, truncated, not JPEG, oversized dimensions); a backup made with photos present holds rows but no photo files, and a restore leaves `photos/` alone; disk guard with an injected `statfs`; settings route valid / 400 / 403.
+
+### P13.2 — Car photos
+Routes for `kind: 'vehicle'` (create, upload, read, delete), `vehiclePhotoId` on entries and in `reg`/`queue` messages, the shared web pieces (`web/src/photos/`: copy-maker with canvas and the browser-side segment strip, upload with progress and retry, `CarPhotoButton`, `PhotoThumb`, a large-view dialog), thumbnails on Registration, Check-in, Tech, Car Queuer and Time Keeper, UI kit entries.
+**Tests:** API valid / 400 / 403 per route, replacing a car photo deletes the old files after commit, an opted-out entry's car photo isn't public; web unit tests for the copy sizes and the strip; Playwright: take a car photo on Registration (a fixture image through the file input), see it on Tech and the Car Queuer.
+
+### P13.3 — Saved car photos
+"Use for this car next time" stores the photo on the member's car (`member_cars.photo_id`, files copied to `photos/members/`); a new entry for that car starts with it; member page shows it.
+**Tests:** registration with a saved car gets its photo; deleting the member's car photo leaves past entries' photos alone.
+
+### P13.4 — Event photo uploads
+Upload page (`/c/:club/events/:id/photos/upload`, public layout): pick or take several, car numbers, caption, credit, consent tick, per-photo progress, "my uploads" with their state. Anonymous sessions, the Photo PIN and the Photographer role (Worker PINs page), limits and the waiting cap, the QR sign on the Worker PINs print page, the `photos` stream.
+**Tests:** open uploads work with no sign-in; with `pin` they need the PIN; limits (51st photo in an hour → 429); a Photographer's upload is approved at once and a guest's waits; with approval off a guest's is approved; disk guard refuses; stream messages per role; Playwright upload path.
+
+### P13.5 — Approval and galleries
+Photos page (`photos.moderate`): waiting first, approve / hide / reject, bulk approve, edit car numbers and caption, Block this uploader. Public Photos tab on the event (grid, large view with swipe, filter by car number) and photos of a car in the driver view. "No photo tags" on the entry dialog.
+**Tests:** state changes and audit entries; public list hides waiting, hidden, rejected and opted-out tags; block rejects waiting photos and refuses the next upload; Playwright approve path.
+
+### P13.6 — Photo copies
+USB live backup copies new files under `photos/` (and removes deleted ones) after the database catches up; the stick's restore brings them back. Event zip download. Standby fetches photo files after takeover (if Phase 12's standby is built by then; else noted in that phase).
+**Tests:** copier with a temp "stick"; a pulled stick doesn't delay a photo upload; zip contents.
+
+### P13.7 — To live
+Trigger-fed `photo` change kind (new migration), `wire.js` photo fields, photo sender in `syncSender.js` (fingerprint check, file upload, low priority, `capabilities` check), photo backup sender, `original_on_live_at` and local original cleanup, "Fetch photos from live" after a restore. Needs rm-live L18 (gallery) and L21 (photo backup).
+**Tests:** an approved photo is queued and a waiting one isn't; hide sends `deleted`; results batches always go before photo files; a 413 or network error retries later; originals deleted only after live confirms; a live server without `photos` capability gets no photo kinds.
+
+### P13.8 — Docs
+`docs/photos.md` (setting up photos, the QR sign, approving, privacy and a sample notice), in the docs site sidebar and `docs/README.md`; `docs/features.md` Photos section; feature-parity rows (new IDs, rm had none); CHANGELOG.
+
+---
+
+## Done when
+- [ ] A car photo taken at registration shows on Tech and the Car Queuer within a second, with the network unplugged.
+- [ ] An open upload waits for approval, an approved photo shows in the public gallery, and a Photographer's shows at once.
+- [ ] No uploaded file keeps GPS or other Exif data (checked by test on fixtures with GPS).
+- [ ] Nightly backups stay the same size with 2 GB of photos present.
+- [ ] Approved photos reach live.axti.me during the event without delaying any results batch.
+- [ ] Photo upload on a Pi 4 costs under 50 ms of server time per file and no extra memory per photo beyond the file.
+
+## Decisions (Chris, 2026-12-12)
+1. **Who uploads event photos:** a setting: anyone at the event (default, with approval) or only with a Photo PIN.
+2. **Who approves:** club admins, event admins and the new Photographer PIN role, whose own uploads need no approval. A setting can turn approval off.
+3. **Where photos show:** approved photos on RM at the event; settings for event photos and car photos on live; a setting turns photos off altogether.
+4. **Car-number tags with a per-entry opt-out:** yes.
+5. **Minors and consent:** the sample notice now; a "Minor" flag only if a club asks.
+6. **Storage on live:** Cloudflare R2.
+7. **When photos go to live:** when results are idle (default), a setting.
+8. **Keep originals:** yes.
+9. **When to build:** now.
+10. **Photo credit:** yes, when the uploader typed a name.
+
+Still open, settled while building: live's per-club quota (50 GB suggested, rm-live's side) and whether drivers can later download originals of photos of their car.
