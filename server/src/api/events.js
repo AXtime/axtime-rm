@@ -14,6 +14,7 @@ import { runGroupsRepo } from '../db/repos/runGroups.js';
 import { seasonsRepo } from '../db/repos/seasons.js';
 import { sessionsRepo } from '../db/repos/sessions.js';
 import { createCombiner } from '../services/combined.js';
+import { SETTLED } from '../services/timing.js';
 import { HttpError } from './errors.js';
 import {
   CreateEventSchema,
@@ -169,6 +170,10 @@ export function eventsRouter({ db, uploadsDir, timing }) {
     const event = db.transaction(() => {
       const current = eventOf(req);
       if (changes.seasonId !== undefined) seasonOfClub(current.clubId, changes.seasonId);
+      // Settled results refuse every finish, so a live event can't be settled under the timer.
+      if (changes.resultsSettled && events.getLive()?.id === current.id) {
+        throw new HttpError('conflict', 'This event is live. End it before settling its results.');
+      }
       // The days of a multi-day event share a season and stay in date order (phase-14).
       const group = current.multiDayId === null ? null : multiDay.getById(current.multiDayId);
       if (group) {
@@ -273,6 +278,8 @@ export function eventsRouter({ db, uploadsDir, timing }) {
     const { replace } = parseBody(GoLiveSchema, req.body);
     const event = db.transaction(() => {
       const current = eventOf(req);
+      // A timer's finishes would be refused, so it must not become the event they go to.
+      if (current.resultsSettled) throw new HttpError('conflict', SETTLED);
       const live = events.getLive();
       if (live && live.id !== current.id) {
         const auth = /** @type {import('../auth/middleware.js').Auth} */ (authOf(req));
