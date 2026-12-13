@@ -3,6 +3,10 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.0.0-alpha.3] - 2026-12-13
+Third alpha of RM 3. Still for testing only: keep RM 2 for race day. New since alpha.2: multi-day events with combined results, entry QR codes for scanners, a Server settings page with Check for updates, the race-day Leaderboard opening season standings, clearer Time Keeper run options, Timing hardware and Raw times screens, rate limits against race-day flooding, role sign-ins that end after 12 hours, RM 2 imports that keep past seasons' results, a two-day weekend in the demo club, and the docs site at docs.axti.me.
+
 ### Changed
 - The **demo club**'s season now has a two-day weekend, the Summer Championship Weekend, so multi-day events and combined results can be tried out: most drivers race both days, a few miss a day, and the weekend counts as one points event from the combined results.
 - **Role (PIN) sign-ins end 12 hours after sign-in** (Time Keeper: 24 hours), or when the role's PIN stops working if that's sooner, so a phone signed in as a role can't keep it for the whole event. Sign-ins made before the upgrade get the same limit, and open screens stop getting that role's live updates when it ends. Race-day screens show a banner before it ends (30 minutes ahead, 60 for the Time Keeper) with **Sign in again**, which returns to the same screen after the PIN; when it ends, the screen goes to the role's PIN page. Staff accounts are unchanged (14 days, renewed while used).
