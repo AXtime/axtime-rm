@@ -72,6 +72,8 @@ async function setup(t) {
     timing,
     live,
     scheduled,
+    /** The ingest requests live got (not the `hello` before them). */
+    ingests: () => live.state.requests.filter((r) => r.path === '/api/v1/ingest'),
     tick: (/** @type {number} */ ms) => {
       now += ms;
     },
@@ -98,12 +100,12 @@ test('the first send carries the whole event, then only changes, and the server 
   const s = await setup(t);
   assert.equal(await s.sender.sendNow(), true);
   assert.deepEqual(s.live.event(s.liveId), s.sync.snapshot(s.event.id));
-  assert.equal(s.live.state.requests[0].key, KEY);
-  assert.equal(s.live.state.requests[0].body.events[0].full, true);
+  assert.equal(s.ingests()[0].key, KEY);
+  assert.equal(s.ingests()[0].body.events[0].full, true);
   s.run('1', 45_000);
   s.run('2', 44_000);
   assert.equal(await s.sender.sendNow(), true);
-  const last = s.live.state.requests.at(-1)?.body.events[0];
+  const last = s.ingests().at(-1)?.body.events[0];
   assert.equal(last.full, false);
   assert.deepEqual(s.live.event(s.liveId), s.sync.snapshot(s.event.id));
   assert.deepEqual(syncRepo(s.db).pending(), []);
@@ -143,7 +145,7 @@ test('a batch the server took but whose answer was lost is sent again without ha
   assert.equal(await s.sender.sendNow(), true);
   assert.deepEqual(s.live.event(s.liveId), s.sync.snapshot(s.event.id));
   // A late copy of the first batch changes nothing: its ids are older than what the server has.
-  const firstDelta = s.live.state.requests[1].body;
+  const firstDelta = s.ingests()[1].body;
   const before = s.live.event(s.liveId);
   await fetch(`${s.live.url}/api/v1/ingest`, {
     method: 'POST',
@@ -180,7 +182,7 @@ test('the server can ask for an event whole again', async (t) => {
   await s.sender.sendNow();
   assert.equal(s.sync.state(s.event.id)?.needsFull, true);
   await s.sender.sendNow();
-  assert.equal(s.live.state.requests.at(-1)?.body.events[0].full, true);
+  assert.equal(s.ingests().at(-1)?.body.events[0].full, true);
   assert.equal(s.sync.state(s.event.id)?.needsFull, false);
 });
 
@@ -233,7 +235,7 @@ test('after a restore the server takes the event whole again, and old deltas are
   s.run('1', 45_000);
   s.run('2', 44_000);
   await s.sender.sendNow();
-  const oldDelta = s.live.state.requests.at(-1)?.body;
+  const oldDelta = s.ingests().at(-1)?.body;
   // What a restore of an older backup looks like to sync: a driver fewer, nothing waiting, and
   // change ids that start again below the ones the server has seen.
   const gone = participantsRepo(s.db).listByEvent(s.event.id)[2].id;
@@ -263,9 +265,9 @@ test('after a refused request the rest of that club waits for the next pass', as
   s.sync.publish(second.id);
   s.live.state.failWith.push({ status: 401 });
   assert.equal(await s.sender.sendNow(), false);
-  assert.equal(s.live.state.requests.length, 1, 'the second whole event was not tried');
+  assert.equal(s.ingests().length, 1, 'the second whole event was not tried');
   assert.equal(await s.sender.sendNow(), true);
-  assert.equal(s.live.state.requests.length, 3);
+  assert.equal(s.ingests().length, 3);
 });
 
 test('"too large" makes the following requests smaller', async (t) => {
@@ -280,7 +282,10 @@ test('"too large" makes the following requests smaller', async (t) => {
   assert.match(String(s.sender.status().message), /too large/);
   // The request after a refused one goes through (it once failed on Windows, PR 113).
   assert.equal(await s.sender.sendNow(), true, String(s.sender.status().message));
-  const sizes = s.live.state.requests.slice(-1).map((r) => r.body.events[0].changes.length);
+  const sizes = s
+    .ingests()
+    .slice(-1)
+    .map((r) => r.body.events[0].changes.length);
   assert.deepEqual(sizes, [Math.max(MIN_CHANGES, Math.floor(153 / 2))]);
 });
 

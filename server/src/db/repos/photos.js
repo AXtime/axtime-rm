@@ -38,6 +38,8 @@
  * @property {number} createdAt
  * @property {number | null} reviewedByUserId
  * @property {number | null} reviewedAt
+ * @property {number | null} liveFilesAt When live last said it holds the display copy and
+ *   thumbnail (phase-13 P13.7); null until then.
  */
 
 /** camelCase field → column, for every column but id. */
@@ -71,6 +73,7 @@ const COLUMNS = /** @type {const} */ ([
   ['createdAt', 'created_at'],
   ['reviewedByUserId', 'reviewed_by_user_id'],
   ['reviewedAt', 'reviewed_at'],
+  ['liveFilesAt', 'live_files_at'],
 ]);
 
 /** Fields that are numbers or null in the database. */
@@ -91,6 +94,7 @@ const NUMBERS = new Set([
   'createdAt',
   'reviewedByUserId',
   'reviewedAt',
+  'liveFilesAt',
 ]);
 
 /** Fields `update` may change (not the owner, kind or creation time). */
@@ -380,6 +384,68 @@ export function photosRepo(db) {
         )
         .get(eventId, uploadSession, uploadAddress);
       return row !== undefined;
+    },
+
+    /**
+     * Photos of a club's published events whose public files live may not hold yet: finished
+     * and approved (the sender checks the rest). By id, a page at a time from `afterId`.
+     * @param {number} clubId
+     * @param {{ afterId?: number, limit?: number }} [page]
+     * @returns {Photo[]}
+     */
+    listForLiveFiles(clubId, { afterId = 0, limit = 100 } = {}) {
+      return db
+        .prepare(
+          `${SELECT}
+           WHERE event_id IN (SELECT event_id FROM sync_state WHERE enabled = 1 AND club_id = ?)
+             AND id > ? AND live_files_at IS NULL
+             AND display_file IS NOT NULL AND thumb_file IS NOT NULL
+             AND sha256 IS NOT NULL AND thumb_sha256 IS NOT NULL
+             AND status = 'approved'
+           ORDER BY id LIMIT ?`,
+        )
+        .all(clubId, afterId, limit)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * Whether `listForLiveFiles` has anything for the club (the sender asks live's capabilities
+     * for it).
+     * @param {number} clubId
+     */
+    hasLiveFilesWaiting(clubId) {
+      const row = db
+        .prepare(
+          `SELECT 1 AS found FROM photos
+           WHERE event_id IN (SELECT event_id FROM sync_state WHERE enabled = 1 AND club_id = ?)
+             AND live_files_at IS NULL AND display_file IS NOT NULL AND thumb_file IS NOT NULL
+             AND sha256 IS NOT NULL AND thumb_sha256 IS NOT NULL AND status = 'approved'
+           LIMIT 1`,
+        )
+        .get(clubId);
+      return row !== undefined;
+    },
+
+    /**
+     * Live holds these photos' public files.
+     * @param {readonly number[]} ids
+     * @param {number} at
+     */
+    markLiveFiles(ids, at) {
+      const mark = db.prepare('UPDATE photos SET live_files_at = ? WHERE id = ?');
+      for (const id of ids) mark.run(at, id);
+    },
+
+    /**
+     * Forgets what live holds (a new key may be another club on live, or a resync asks again).
+     * @param {{ clubId?: number, eventId?: number }} which
+     */
+    clearLiveFiles({ clubId, eventId }) {
+      if (eventId !== undefined) {
+        db.prepare('UPDATE photos SET live_files_at = NULL WHERE event_id = ?').run(eventId);
+      } else if (clubId !== undefined) {
+        db.prepare('UPDATE photos SET live_files_at = NULL WHERE club_id = ?').run(clubId);
+      }
     },
 
     /** @param {number} id @returns {boolean} Whether a row was removed. */

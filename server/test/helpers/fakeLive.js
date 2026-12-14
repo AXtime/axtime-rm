@@ -20,9 +20,13 @@ import { gunzipSync } from 'node:zlib';
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ keys?: Record<string, string> }} [options] key → club slug
+ * @param {{ keys?: Record<string, string>, photos?: boolean }} [options] `keys`: key → club
+ *   slug; `photos: false` is a live server without photo storage (no `photos` capability).
  */
-export async function startFakeLive(t, { keys = { 'test-club-key-0001': 'club' } } = {}) {
+export async function startFakeLive(
+  t,
+  { keys = { 'test-club-key-0001': 'club' }, photos = true } = {},
+) {
   /** @type {Map<string, StoredEvent>} */
   const events = new Map();
   const state = {
@@ -58,6 +62,14 @@ export async function startFakeLive(t, { keys = { 'test-club-key-0001': 'club' }
     standingsFailWith: /** @type {{ status: number }[]} */ ([]),
     /** Statuses to answer the next link calls (start, poll, redeem) with, in order. */
     linkFailWith: /** @type {{ status: number, retryAfter?: string }[]} */ ([]),
+    /** Public photo files by club slug, by SHA-256 (phase-13 P13.7). */
+    photoFiles: /** @type {Map<string, Map<string, { size: string, bytes: Buffer }>>} */ (
+      new Map()
+    ),
+    /** Statuses to answer the next photo file requests (missing and PUT) with, in order. */
+    photoFailWith: /** @type {{ status: number, retryAfter?: string }[]} */ ([]),
+    /** Whether `hello` lists `photos`. */
+    photos,
   };
   let pairingCount = 0;
   /** The key for a club slug. @param {string} slug */
@@ -285,8 +297,45 @@ export async function startFakeLive(t, { keys = { 'test-club-key-0001': 'club' }
     if (req.url === '/api/v1/hello') {
       const slug = keys[key];
       const name = install ? state.installs.get(install) : undefined;
-      send(200, { protocol: 1, club: clubInfo(slug), install: name ? { name } : null });
+      send(200, {
+        protocol: 1,
+        club: clubInfo(slug),
+        install: name ? { name } : null,
+        capabilities: state.photos ? ['photos'] : [],
+      });
       return;
+    }
+    const photoPath = /^\/api\/v1\/photos\/(missing|[0-9a-f]{64})$/.exec(String(req.url));
+    if (photoPath && state.photos) {
+      const fail = state.photoFailWith.shift();
+      if (fail) {
+        const headers = fail.retryAfter ? { 'retry-after': fail.retryAfter } : undefined;
+        send(fail.status, { error: { code: 'internal', message: 'Failing on purpose' } }, headers);
+        return;
+      }
+      const held = state.photoFiles.get(slug) ?? new Map();
+      state.photoFiles.set(slug, held);
+      if (photoPath[1] === 'missing' && req.method === 'POST') {
+        const asked = Array.isArray(body?.sha256) ? body.sha256 : [];
+        send(200, { missing: asked.filter((/** @type {string} */ sha) => !held.has(sha)) });
+        return;
+      }
+      if (req.method === 'PUT') {
+        const sha = photoPath[1];
+        const size = String(req.headers['x-photo-size'] ?? '');
+        const ok =
+          req.headers['content-type'] === 'image/jpeg' &&
+          ['display', 'thumb'].includes(size) &&
+          createHash('sha256').update(raw).digest('hex') === sha;
+        if (!ok) {
+          send(400, { error: { code: 'validation', message: 'Bad photo' } });
+          return;
+        }
+        const added = !held.has(sha);
+        held.set(sha, { size, bytes: raw });
+        send(added ? 201 : 200, { ok: true, sha256: sha });
+        return;
+      }
     }
     if (req.url === '/api/v1/link/install' && req.method === 'DELETE') {
       state.installs.delete(String(body?.installId ?? ''));

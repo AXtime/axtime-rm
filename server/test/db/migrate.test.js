@@ -118,6 +118,54 @@ test('016: days published before the upgrade send their whole event next (P14.7)
   assert.equal(sync.state(lone.id)?.needsFull, false, 'an event that is not a day is left alone');
 });
 
+test('020: the outbox takes photos and keeps its change ids growing (P13.7)', (t) => {
+  const db = testDb(t, { migrated: false });
+  const before = tempDir(t);
+  for (const m of listMigrations().filter((x) => x.version <= 19)) {
+    copyFileSync(m.file, path.join(before, path.basename(m.file)));
+  }
+  migrate(db, { dir: before });
+  const club = aClub(db);
+  const add = db.prepare(
+    `INSERT INTO sync_outbox (club_id, event_id, live_id, kind, row_id, deleted)
+     VALUES (?, 1, 'live-1', 'run', ?, 0)`,
+  );
+  for (let i = 1; i <= 5; i++) add.run(club.id, i);
+  // Sent rows are gone, but their ids must never come back.
+  db.prepare('DELETE FROM sync_outbox WHERE row_id > 2').run();
+  migrate(db);
+  assert.deepEqual(
+    db
+      .prepare('SELECT id, kind FROM sync_outbox ORDER BY id')
+      .all()
+      .map((r) => [r.id, r.kind]),
+    [
+      [1, 'run'],
+      [2, 'run'],
+    ],
+  );
+  const next = db
+    .prepare(
+      `INSERT INTO sync_outbox (club_id, event_id, live_id, kind, row_id, deleted)
+       VALUES (?, 1, 'live-1', 'photo', 9, 0)`,
+    )
+    .run(club.id).lastInsertRowid;
+  assert.equal(Number(next), 6);
+  // The triggers on other tables still write to the new table.
+  const scope = { clubId: club.id, seasonId: aSeason(db, club.id).id };
+  const event = anEvent(db, scope);
+  syncRepo(db).publish({ eventId: event.id, clubId: club.id, liveId: 'live-2' });
+  db.prepare(
+    `INSERT INTO photos (club_id, event_id, kind, status, created_at) VALUES (?, ?, 'event', 'uploading', 0)`,
+  ).run(club.id, event.id);
+  const kinds = db
+    .prepare("SELECT kind FROM sync_outbox WHERE live_id = 'live-2'")
+    .all()
+    .map((r) => r.kind);
+  assert.ok(kinds.includes('photo'));
+  assert.equal(db.prepare('PRAGMA legacy_alter_table').get()?.legacy_alter_table, 0);
+});
+
 test('only unapplied migrations run, in number order', (t) => {
   const db = testDb(t, { migrated: false });
   const dir = migrationsDir(t, {

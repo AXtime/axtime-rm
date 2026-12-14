@@ -7,16 +7,20 @@
 // covered. The sender (P10.3) does the HTTP. See conversion/sync-protocol.md.
 
 import { randomUUID } from 'node:crypto';
+import { clubsRepo } from '../db/repos/clubs.js';
 import { eventStatsRepo } from '../db/repos/eventStats.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { multiDayRepo } from '../db/repos/multiDay.js';
 import { participantsRepo } from '../db/repos/participants.js';
+import { photosRepo } from '../db/repos/photos.js';
 import { runGroupsRepo } from '../db/repos/runGroups.js';
 import { runsRepo } from '../db/repos/runs.js';
 import { seasonsRepo } from '../db/repos/seasons.js';
 import { settingsRepo } from '../db/repos/settings.js';
 import { syncRepo } from '../db/repos/sync.js';
-import { eventData, PROTOCOL, participantData, runData } from '../domain/sync/wire.js';
+import { photoSettingsOf } from '../domain/photos/settings.js';
+import { uploadWindow } from '../domain/photos/uploads.js';
+import { eventData, PROTOCOL, participantData, photoData, runData } from '../domain/sync/wire.js';
 import { VERSION } from '../version.js';
 import { createCombiner } from './combined.js';
 
@@ -62,6 +66,27 @@ export const MAX_CHANGES = 2000;
 export const EPOCH_KEY = 'sync.epoch';
 
 /**
+ * The settings key listing clubs whose live server said it takes no photos: their photo changes
+ * were dropped, so their events go whole once it does (phase-13 P13.7).
+ */
+export const NO_PHOTOS_KEY = 'sync.noPhotos';
+
+/** Epoch ms of local midnight (the event day's end, for `sendToLive: after-event`). */
+const localMidnight = (/** @type {number} */ y, /** @type {number} */ m, /** @type {number} */ d) =>
+  new Date(y, m, d).getTime();
+
+/**
+ * Whether a club's live server takes photos: true, false, or null while not known (not asked
+ * yet, or it couldn't be reached). Photo changes go only on true.
+ * @typedef {(clubId: number) => boolean | null} PhotosFor
+ */
+
+/**
+ * A photo whose public files the sender should make sure live holds.
+ * @typedef {{ id: number, files: { sha256: string, file: string, size: 'display' | 'thumb' }[] }} PhotoFilesToSend
+ */
+
+/**
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {() => number} [deps.clock]
@@ -79,6 +104,37 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
   const settings = settingsRepo(db);
   const multiDay = multiDayRepo(db);
   const combiner = createCombiner({ db });
+  const photos = photosRepo(db);
+  const clubs = clubsRepo(db);
+
+  /**
+   * What live shows of each photo, for one event's photos (null: shown as removed).
+   * @param {number} eventId
+   * @param {import('../db/repos/photos.js').Photo[]} list
+   * @returns {Map<number, ReturnType<typeof photoData>>}
+   */
+  function photoRecords(eventId, list) {
+    /** @type {Map<number, ReturnType<typeof photoData>>} */
+    const out = new Map();
+    if (list.length === 0) return out;
+    const event = events.getById(eventId);
+    const club = event ? clubs.getById(event.clubId) : null;
+    if (!club) return out;
+    const settings = photoSettingsOf(club);
+    const entries = new Map(participants.listByEvent(eventId).map((p) => [p.id, p]));
+    const tags = photos.carsOf(list.map((p) => p.id));
+    for (const photo of list) {
+      if (photo.eventId !== eventId) continue;
+      const tagged = (tags.get(photo.id) ?? []).flatMap((id) => {
+        const entry = entries.get(id);
+        return entry ? [{ id, photoOptOut: entry.photoOptOut }] : [];
+      });
+      const entry =
+        photo.participantId === null ? null : (entries.get(photo.participantId) ?? null);
+      out.set(photo.id, photoData(photo, { settings, tags: tagged, entry }));
+    }
+    return out;
+  }
 
   /** This install's epoch, made on first use. @returns {string} */
   function currentEpoch() {
@@ -131,6 +187,8 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     let drivers = null;
     /** @type {Map<number, object> | null} */
     let runRows = null;
+    /** @type {Map<number, ReturnType<typeof photoData>> | null} */
+    let photoRows = null;
     return {
       event: () => {
         const event = events.getById(eventId);
@@ -155,6 +213,10 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
         if (!runRows) runRows = new Map(runs.listByEvent(eventId).map((r) => [r.id, runData(r)]));
         return runRows.get(id) ?? null;
       },
+      photo(/** @type {number} */ id) {
+        if (!photoRows) photoRows = photoRecords(eventId, photos.listByEvent(eventId));
+        return photoRows.get(id) ?? null;
+      },
       stats: () => stats.get(eventId),
     };
   }
@@ -163,9 +225,10 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
    * The whole event, every row carrying the same fresh change id.
    * @param {number} eventId
    * @param {number} changeId
+   * @param {{ withPhotos?: boolean }} [options] Photos only to a live server that takes them.
    * @returns {Change[]}
    */
-  function fullChanges(eventId, changeId) {
+  function fullChanges(eventId, changeId, { withPhotos = true } = {}) {
     const event = events.getById(eventId);
     if (!event) return [];
     const results = participants.resultsByEvent(eventId);
@@ -183,6 +246,12 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     }
     const s = stats.get(eventId);
     if (s) changes.push({ id: changeId, kind: 'stats', rowId: 0, deleted: false, data: s });
+    // Only the photos live shows: a whole send removes the ones it leaves out.
+    if (withPhotos) {
+      for (const [rowId, data] of photoRecords(eventId, photos.listByEvent(eventId))) {
+        if (data) changes.push({ id: changeId, kind: 'photo', rowId, deleted: false, data });
+      }
+    }
     return changes;
   }
 
@@ -223,9 +292,16 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     /** This install's sync epoch (made on first use); a restore renews it. */
     epoch: currentEpoch,
 
-    /** Sends an event whole next time (the Resync button). @param {number} eventId */
+    /**
+     * Sends an event whole next time (the Resync button), and asks live again which of its photo
+     * files it holds.
+     * @param {number} eventId
+     */
     resync(eventId) {
-      sync.needFull(eventId);
+      db.transaction(() => {
+        sync.needFull(eventId);
+        photos.clearLiveFiles({ eventId });
+      });
     },
 
     /**
@@ -246,10 +322,13 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
      * request with that club's waiting changes. Each club's changes are read on their own, so a
      * club whose key the server refuses can't hold up the others. Changes of clubs without a key
      * wait; those of clubs that no longer exist are dropped.
-     * @param {{ maxChanges?: number }} [options]
+     * @param {{ maxChanges?: number, photosFor?: PhotosFor }} [options] `photosFor`: photo
+     *   changes go only to clubs whose live server takes photos, and while that isn't known a
+     *   club's events aren't sent whole (a whole send without its photos would take them off
+     *   live). Without it, no photos are sent.
      * @returns {Batch[]}
      */
-    takeBatches({ maxChanges = MAX_CHANGES } = {}) {
+    takeBatches({ maxChanges = MAX_CHANGES, photosFor = () => false } = {}) {
       return db.transaction(() => {
         sync.dropOrphans();
         const epoch = currentEpoch();
@@ -267,13 +346,21 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
         const states = sync.states();
 
         for (const { clubId, key } of sync.keyedClubs()) {
+          const takesPhotos = photosFor(clubId);
+          const withPhotos = takesPhotos === true;
+          // A live server without photos: photo changes noted since the last look go.
+          if (takesPhotos === false) sync.dropPhotoChanges(clubId);
           // Whole events first; their waiting changes are covered by them.
           /** @type {Set<string>} */
           const sentWhole = new Set();
           for (const state of states) {
             if (state.clubId !== clubId || !state.enabled || !state.needsFull) continue;
+            if (takesPhotos === null) {
+              sentWhole.add(state.liveId); // its changes wait for the whole send too
+              continue;
+            }
             const changeId = sync.nextChangeId();
-            const changes = fullChanges(state.eventId, changeId);
+            const changes = fullChanges(state.eventId, changeId, { withPhotos });
             // The server refuses a whole send without its `event` row (and the whole request with
             // it). The event is gone; its removal goes as a single change instead.
             if (changes.length === 0) continue;
@@ -295,7 +382,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
           const byLiveId = new Map();
           /** @type {Map<number, ReturnType<typeof eventReader>>} */
           const readers = new Map();
-          for (const row of sync.pending({ limit: maxChanges, clubId })) {
+          for (const row of sync.pending({ limit: maxChanges, clubId, photos: withPhotos })) {
             if (sentWhole.has(row.liveId)) continue;
             let reader = readers.get(row.eventId);
             if (!reader) {
@@ -308,6 +395,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
               if (row.kind === 'event') data = reader.event();
               else if (row.kind === 'participant') data = reader.participant(row.rowId);
               else if (row.kind === 'run') data = reader.run(row.rowId);
+              else if (row.kind === 'photo') data = reader.photo(row.rowId);
               else data = reader.stats();
             }
             let entry = byLiveId.get(row.liveId);
@@ -373,6 +461,129 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
       });
     },
 
+    /**
+     * What a club's live server said about photos (its `hello` capabilities). Without them its
+     * photo changes are dropped; once it takes photos, its events that missed them go whole.
+     * @param {number} clubId
+     * @param {boolean} takesPhotos
+     */
+    setPhotoCapability(clubId, takesPhotos) {
+      db.transaction(() => {
+        const stored = settings.get(NO_PHOTOS_KEY, []);
+        const without = new Set(Array.isArray(stored) ? stored.map(Number) : []);
+        if (!takesPhotos) {
+          sync.dropPhotoChanges(clubId);
+          if (!without.has(clubId)) settings.set(NO_PHOTOS_KEY, [...without, clubId]);
+          return;
+        }
+        if (!without.has(clubId)) return;
+        for (const s of sync.states()) if (s.clubId === clubId) sync.needFull(s.eventId);
+        without.delete(clubId);
+        settings.set(NO_PHOTOS_KEY, [...without]);
+      });
+    },
+
+    /**
+     * Photos whose public files live may not hold yet and that live shows, a page at a time
+     * (from `afterId`). With `sendToLive: after-event`, only photos of events whose day has
+     * ended. `nextAfterId` is where the next page starts, or null after the last.
+     * @param {number} clubId
+     * @param {{ afterId?: number, limit?: number }} [page]
+     * @returns {{ items: PhotoFilesToSend[], nextAfterId: number | null }}
+     */
+    photoFilesToSend(clubId, { afterId = 0, limit = 100 } = {}) {
+      const club = clubs.getById(clubId);
+      if (!club) return { items: [], nextAfterId: null };
+      const settingsNow = photoSettingsOf(club);
+      const found = photos.listForLiveFiles(clubId, { afterId, limit });
+      /** @type {Map<number, import('../db/repos/photos.js').Photo[]>} */
+      const byEvent = new Map();
+      for (const photo of found) {
+        const list = byEvent.get(/** @type {number} */ (photo.eventId)) ?? [];
+        list.push(photo);
+        byEvent.set(/** @type {number} */ (photo.eventId), list);
+      }
+      /** @type {PhotoFilesToSend[]} */
+      const items = [];
+      for (const [eventId, list] of byEvent) {
+        if (settingsNow.sendToLive === 'after-event') {
+          const event = events.getById(eventId);
+          if (!event || uploadWindow(event.date, localMidnight).closesAt > clock()) continue;
+        }
+        const records = photoRecords(eventId, list);
+        for (const photo of list) {
+          if (!records.get(photo.id)) continue;
+          items.push({
+            id: photo.id,
+            files: [
+              {
+                sha256: /** @type {string} */ (photo.sha256),
+                file: /** @type {string} */ (photo.displayFile),
+                size: 'display',
+              },
+              {
+                sha256: /** @type {string} */ (photo.thumbSha256),
+                file: /** @type {string} */ (photo.thumbFile),
+                size: 'thumb',
+              },
+            ],
+          });
+        }
+      }
+      items.sort((a, b) => a.id - b.id);
+      return {
+        items,
+        nextAfterId: found.length < limit ? null : (found.at(-1)?.id ?? null),
+      };
+    },
+
+    /**
+     * Live said it holds these photos' public files.
+     * @param {readonly number[]} ids
+     */
+    photoFilesOnLive(ids) {
+      if (ids.length === 0) return;
+      const at = clock();
+      db.transaction(() => photos.markLiveFiles(ids, at));
+    },
+
+    /**
+     * Whether a club has results changes waiting (photo files wait for them), photo changes
+     * included when `photos`.
+     * @param {number} clubId
+     * @param {{ photos?: boolean }} [options]
+     */
+    hasPending: (clubId, options) => sync.hasPending(clubId, options),
+
+    /** Clubs with a key. */
+    keyedClubs: () => sync.keyedClubs(),
+
+    /**
+     * Whether a club has anything for the next send: waiting changes or an event to send whole.
+     * @param {number} clubId
+     */
+    needsSend(clubId) {
+      if (sync.hasPending(clubId)) return true;
+      if (sync.states().some((s) => s.clubId === clubId && s.enabled && s.needsFull)) return true;
+      return photos.hasLiveFilesWaiting(clubId);
+    },
+
+    /**
+     * A club's send couldn't start (its live server's capabilities couldn't be read): note why on
+     * each of its published events, as a failed send would.
+     * @param {number} clubId
+     * @param {string} error
+     * @param {{ offline?: boolean }} [options]
+     */
+    failedClub(clubId, error, { offline = false } = {}) {
+      const at = clock();
+      db.transaction(() => {
+        for (const s of sync.states()) {
+          if (s.clubId === clubId && s.enabled) sync.recordSend(s.liveId, { at, error, offline });
+        }
+      });
+    },
+
     /** @param {number} eventId */
     state: (eventId) => sync.state(eventId),
     pendingCounts: () => sync.pendingCounts(),
@@ -390,8 +601,10 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     setClubKey(clubId, key, liveClub = null) {
       db.transaction(() => {
         sync.setClubKey(clubId, key, liveClub);
-        // A new key may be another club on the live server: send its events whole.
+        // A new key may be another club on the live server: send its events whole, and ask
+        // again which photo files it holds.
         if (key) for (const s of sync.states()) if (s.clubId === clubId) sync.needFull(s.eventId);
+        if (key) photos.clearLiveFiles({ clubId });
       });
     },
   };

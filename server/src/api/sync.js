@@ -116,12 +116,19 @@ export function syncRouter({
   });
 
   /** @param {import('../db/repos/events.js').Event} event */
-  const statusOf = (event) =>
-    syncStatusOf({
-      state: sync.state(event.id),
-      pending: sync.pendingCounts().get(event.id) ?? 0,
-      hasKey: sync.clubKey(event.clubId) !== null,
-    });
+  const statusOf = (event) => {
+    const state = sync.state(event.id);
+    return {
+      ...syncStatusOf({
+        state,
+        pending: sync.pendingCounts().get(event.id) ?? 0,
+        hasKey: sync.clubKey(event.clubId) !== null,
+      }),
+      // Why photo files aren't going to live (phase-13 P13.7): its photo space is full, or a
+      // send failed and waits to try again.
+      photoMessage: state?.enabled ? sender.photoMessage(event.clubId) : null,
+    };
+  };
 
   router.get('/events/:id/sync', onEvent, (req, res) => {
     res.json({ sync: statusOf(eventOf(req)) });
