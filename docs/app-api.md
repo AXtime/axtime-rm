@@ -73,3 +73,22 @@ Every entry (a driver registered for an event) has a code, printed as a QR code 
 
 - **Refusals:** `400` (`validation`) when the text isn't an entry code, `409` (`conflict`) when it's another event's, and `404` (`not_found`) when that driver isn't registered for this event (removed since the label was printed, or the check doesn't match). The `message` is ready to show.
 - **Then:** queue with `POST /api/v1/events/<id>/queue` and `{ "participantId": 345 }` (Car Queuer), or check in with `POST /api/v1/participants/345/check-in` and `{ "value": true }` (check-in roles), as the web screens do. Don't queue a driver whose `queuedRunId` isn't `null`.
+
+## Photos
+RM keeps car photos (one per entry, taken at Registration, Worker Check-in or Tech) and event photos (sent by people at the event, shown once approved). The capabilities are `car-photos` and `event-photos`; the club's `photosEnabled` (in `GET /api/v1/clubs`) says whether photos are on. RM never decodes images, so the app makes the copies itself and sends JPEGs only:
+
+| Copy | Longest side | Largest file |
+|---|---|---|
+| `display` | 2048 px | 2 MB |
+| `thumb` | 480 px | 200 KB |
+| `original` | 12000 px | 30 MB |
+
+Strip the location and other metadata before sending (RM also drops metadata blocks it finds). A HEIC or PNG becomes a full-size JPEG for the original.
+
+- **Start a photo:** `POST /api/v1/events/<id>/photos` with `{ "kind": "vehicle", "participantId": 345, "takenAt": 1765000000000 }` (Registrar, Worker Check-in, Tech Inspector, admins) or `{ "kind": "event", "participantIds": [345], "caption": "", "credit": "", "takenAt": … }` (anyone allowed to send event photos). Answers `201` with `{ "photo": { "id", "eventId", "kind", "status", "width", "height", "hasOriginal", "caption", "credit", "takenAt", "createdAt" } }`.
+- **Send the files:** `PUT /api/v1/photos/<id>/display`, then `/thumb`, then `/original`. Each body is the raw JPEG with the header `X-AXTime-Upload: 1` (no JSON). The photo is finished once display and thumb are in: a car photo becomes the entry's `vehiclePhotoId` then (the registration stream sends the entry), and an event photo is approved or waits for approval. The original can follow later; a `507` means RM's disk is low.
+- **Show a photo:** `GET /api/v1/photos/<id>/thumb.jpg`, `display.jpg` or `original.jpg`. A photo's files never change, so cache them for good. Entries carry `vehiclePhotoId` (`null` when there's none); staff also see `photoOptOut` ("No photo tags"): don't offer to tag that car in event photos.
+- **Remove:** `DELETE /api/v1/photos/<id>`.
+- **Event photo uploads:** `GET /api/v1/events/<id>/photo-upload` says whether uploads are on (`enabled`), need the Photo PIN (`needsPin`), are open now, need approval, and the limits. Without the PIN setting, `POST /api/v1/events/<id>/photo-sessions` with `{}` gives an upload session; with it, sign in with the Photo PIN as for any role (role `photo_uploader`). `GET /api/v1/events/<id>/photos?mine=1` lists this phone's own uploads.
+- **Approval** (`photos.moderate`: club and event admins, Photographer): `GET /api/v1/events/<id>/photos?status=waiting` (or `approved`, `hidden`, `rejected`, comma separated), `PATCH /api/v1/photos/<id>` with `{ "status": "approved" }` (or `hidden`, `rejected`, and `caption`, `credit`, `participantIds`), and `POST /api/v1/events/<id>/photos/approve` with `{ "photoIds": [1, 2] }`.
+- **Gallery:** `GET /api/v1/events/<id>/photos?public=1`, approved photos 60 at a time as `{ "items", "more" }` (`before=<last id>` for the next page, `car=<entry id>` for one car).
