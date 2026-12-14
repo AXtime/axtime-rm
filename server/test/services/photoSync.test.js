@@ -512,17 +512,55 @@ test("a removed photo's files come off live's backups, unless another photo has 
 });
 
 test('a key for another club on live forgets the backups; relinking the same club keeps them', async (t) => {
-  const s = await setup(t, { liveBackups: true, photoSettings: { keepOriginals: 'always' } });
-  const home = { name: 'Home', url: 'https://home.test' };
-  s.sync.setClubKey(s.club.id, KEY, home);
+  const s = await setup(t, { liveBackups: true });
   const a = s.aPhoto({ original: true });
   assert.equal(await s.sender.sendNow(), true);
   assert.notEqual(s.photos.getById(a.id)?.backupAt, null);
-  // After a restore, say: the same club again.
-  s.sync.setClubKey(s.club.id, KEY, home);
+  assert.equal(s.photos.getById(a.id)?.originalFile, null, 'its original is only on live now');
+  // `hello` named the club the backups went to: the same club again keeps them, even after a
+  // key pasted by hand (no club to compare when it is saved).
+  s.sync.setClubKey(s.club.id, KEY);
+  assert.deepEqual(s.sync.notePhotoBackupClub(s.club.id, 'https://home.test'), {
+    changed: false,
+    originalsOnlyOnOldClub: 0,
+  });
   assert.notEqual(s.photos.getById(a.id)?.backupAt, null);
-  s.sync.setClubKey(s.club.id, KEY, { name: 'Away', url: 'https://away.test' });
+  // Another club: everything goes again, and the originals deleted here are counted as lost to it.
+  assert.deepEqual(s.sync.notePhotoBackupClub(s.club.id, 'https://away.test'), {
+    changed: true,
+    originalsOnlyOnOldClub: 1,
+  });
   assert.equal(s.photos.getById(a.id)?.backupAt, null);
+});
+
+test('a file taken off live is sent again for a later photo with the same bytes', async (t) => {
+  const s = await setup(t, { liveBackups: true, photoSettings: { keepOriginals: 'always' } });
+  const a = s.aPhoto();
+  // The photo's record goes after its display copy went: that file is queued to come off live.
+  s.onRead(() => {
+    if (s.reads.length === 2) s.photos.remove(a.id);
+  });
+  assert.equal(await s.sender.sendNow(), true);
+  s.onRead(() => {});
+  assert.equal(await s.sender.sendNow(), true);
+  assert.deepEqual(s.liveBackups(), [], 'taken off live');
+  // A saved car photo with the same display copy: it must go up again, not count as sent.
+  const saved = s.photos.create({
+    clubId: s.club.id,
+    eventId: null,
+    kind: 'vehicle',
+    participantId: null,
+  });
+  s.photos.update(saved.id, {
+    status: 'approved',
+    displayFile: a.displayFile,
+    sha256: a.sha256,
+    thumbFile: a.thumbFile,
+    thumbSha256: a.thumbSha256,
+  });
+  assert.equal(await s.sender.sendNow(), true);
+  assert.deepEqual(s.liveBackups(), [a.sha256, a.thumbSha256].map(String).sort());
+  assert.notEqual(s.photos.getById(saved.id)?.backupAt, null);
 });
 
 test('an original that arrives while the other files go is not marked, nor deleted', async (t) => {

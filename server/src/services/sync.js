@@ -676,17 +676,36 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
      */
     setClubKey(clubId, key, liveClub = null) {
       db.transaction(() => {
-        // Live's photo backups belong to the club on live: forgotten only when the key is for
-        // another club there (relinking the same club, say after a restore, keeps them, so
-        // "Fetch photos from live" still works and nothing is sent again).
-        const before = sync.liveClub(clubId);
-        const otherClub = Boolean(key && liveClub && before && before.url !== liveClub.url);
+        // Live's photo backups are kept: `notePhotoBackupClub` forgets them once `hello` says the
+        // key is for another club on live (a key pasted by hand carries no club to compare).
         sync.setClubKey(clubId, key, liveClub);
         // A new key may be another club on the live server: send its events whole, and ask
         // again which photo files it holds.
         if (key) for (const s of sync.states()) if (s.clubId === clubId) sync.needFull(s.eventId);
         if (key) photos.clearLiveFiles({ clubId });
-        if (otherClub) photos.clearBackups(clubId);
+      });
+    },
+
+    /**
+     * Notes which club on live the club's photo backups are kept for, as `hello` names it (its
+     * address). When the key now belongs to another club there, what the old one held is
+     * forgotten, so everything goes again; relinking the same club (after a restore, say) keeps
+     * it, so nothing is sent twice and "Fetch photos from live" still works.
+     * @param {number} clubId
+     * @param {string} liveClubUrl
+     * @returns {{ changed: boolean, originalsOnlyOnOldClub: number }} `originalsOnlyOnOldClub`:
+     *   originals already deleted here, which the new club's backups can't get.
+     */
+    notePhotoBackupClub(clubId, liveClubUrl) {
+      const key = `photoBackupLiveClub:${clubId}`;
+      return db.transaction(() => {
+        const before = settings.get(key);
+        if (before === liveClubUrl) return { changed: false, originalsOnlyOnOldClub: 0 };
+        settings.set(key, liveClubUrl);
+        if (typeof before !== 'string') return { changed: false, originalsOnlyOnOldClub: 0 };
+        const originalsOnlyOnOldClub = photos.countClearedOriginals(clubId);
+        photos.clearBackups(clubId);
+        return { changed: true, originalsOnlyOnOldClub };
       });
     },
   };
