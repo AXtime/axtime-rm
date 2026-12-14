@@ -34,3 +34,14 @@ export const deleteCloudBackup = (clubId, id) =>
 /** @param {number} clubId @param {string} id */
 export const cloudBackupUrl = (clubId, id) =>
   `/api/v1/clubs/${clubId}/cloud-backups/${encodeURIComponent(id)}/file`;
+
+/**
+ * Photo files missing here that live's photo backups hold (phase-13 P13.7), and the fetch.
+ * @typedef {{ running: boolean, missing: number, fetched: number, failed: number, message: string | null }} PhotoFetchStatus
+ */
+
+/** @param {number} clubId @returns {Promise<PhotoFetchStatus>} */
+export const photoFetchStatus = (clubId) => get(`/clubs/${clubId}/photo-fetch`);
+
+/** @param {number} clubId @returns {Promise<PhotoFetchStatus>} */
+export const fetchPhotosFromLive = (clubId) => post(`/clubs/${clubId}/photo-fetch`, {});

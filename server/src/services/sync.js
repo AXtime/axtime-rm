@@ -87,6 +87,16 @@ const localMidnight = (/** @type {number} */ y, /** @type {number} */ m, /** @ty
  */
 
 /**
+ * Whether a club's photos go to live's photo backups (P13.7): photos on, and not "never" sent to
+ * live.
+ * @param {import('../db/repos/clubs.js').Club} club
+ */
+function backupsWanted(club) {
+  const settings = photoSettingsOf(club);
+  return settings.enabled && settings.sendToLive !== 'never';
+}
+
+/**
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {() => number} [deps.clock]
@@ -538,6 +548,72 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     },
 
     /**
+     * A page of the club's photos whose files live's private photo backups may not hold (P13.7,
+     * live L21): every file each photo has (original, display copy, thumbnail). Nothing while
+     * the club's photos are off or never go to live.
+     * @param {number} clubId
+     * @param {{ afterId?: number, limit?: number }} [page]
+     * @returns {{ items: { id: number, files: { sha256: string, file: string }[] }[], nextAfterId: number | null }}
+     */
+    photoBackupsToSend(clubId, { afterId = 0, limit = 100 } = {}) {
+      const club = clubs.getById(clubId);
+      if (!club || !backupsWanted(club)) return { items: [], nextAfterId: null };
+      const found = photos.listForBackup(clubId, { afterId, limit });
+      return {
+        items: found.map((photo) => ({
+          id: photo.id,
+          files: /** @type {[string | null, string | null][]} */ ([
+            [photo.originalSha256, photo.originalFile],
+            [photo.sha256, photo.displayFile],
+            [photo.thumbSha256, photo.thumbFile],
+          ])
+            .filter(([sha, file]) => sha !== null && file !== null)
+            .map(([sha, file]) => ({ sha256: String(sha), file: String(file) })),
+        })),
+        nextAfterId: found.length < limit ? null : (found.at(-1)?.id ?? null),
+      };
+    },
+
+    /**
+     * Live's photo backups hold these files (`sent`, by SHA-256) of these photos. With "Keep
+     * originals until they are on live" (the default), their local originals go: returns the
+     * files to delete, after this.
+     * @param {number} clubId
+     * @param {readonly { id: number, sent: readonly string[] }[]} items
+     * @returns {string[]}
+     */
+    photoBackupsOnLive(clubId, items) {
+      if (items.length === 0) return [];
+      const club = clubs.getById(clubId);
+      const clearOriginals = club ? photoSettingsOf(club).keepOriginals === 'until-live' : false;
+      const at = clock();
+      return db.transaction(() => photos.markBackedUp(clubId, items, at, { clearOriginals }));
+    },
+
+    /**
+     * Files to take off the club's photo backups on live, each with whether it must stay
+     * because another of the club's photos has it.
+     * @param {number} clubId
+     * @returns {{ sha256: string, stillUsed: boolean }[]}
+     */
+    photoBackupRemovals: (clubId) =>
+      photos
+        .backupRemovals(clubId)
+        .map((sha256) => ({ sha256, stillUsed: photos.fileStillUsed(clubId, sha256) })),
+
+    /** @param {number} clubId @param {string} sha256 */
+    photoBackupRemoved: (clubId, sha256) => photos.backupRemoved(clubId, sha256),
+
+    /** Whether the club has photo backups to send or take off live. @param {number} clubId */
+    photoBackupsWaiting(clubId) {
+      const club = clubs.getById(clubId);
+      if (!club) return false;
+      return (
+        photos.hasBackupRemovals(clubId) || (backupsWanted(club) && photos.hasBackupWaiting(clubId))
+      );
+    },
+
+    /**
      * Live said it holds these photos' public files.
      * @param {readonly number[]} ids
      */
@@ -565,7 +641,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     needsSend(clubId) {
       if (sync.hasPending(clubId)) return true;
       if (sync.states().some((s) => s.clubId === clubId && s.enabled && s.needsFull)) return true;
-      return photos.hasLiveFilesWaiting(clubId);
+      return photos.hasLiveFilesWaiting(clubId) || this.photoBackupsWaiting(clubId);
     },
 
     /**
@@ -600,11 +676,17 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
      */
     setClubKey(clubId, key, liveClub = null) {
       db.transaction(() => {
+        // Live's photo backups belong to the club on live: forgotten only when the key is for
+        // another club there (relinking the same club, say after a restore, keeps them, so
+        // "Fetch photos from live" still works and nothing is sent again).
+        const before = sync.liveClub(clubId);
+        const otherClub = Boolean(key && liveClub && before && before.url !== liveClub.url);
         sync.setClubKey(clubId, key, liveClub);
         // A new key may be another club on the live server: send its events whole, and ask
         // again which photo files it holds.
         if (key) for (const s of sync.states()) if (s.clubId === clubId) sync.needFull(s.eventId);
         if (key) photos.clearLiveFiles({ clubId });
+        if (otherClub) photos.clearBackups(clubId);
       });
     },
   };

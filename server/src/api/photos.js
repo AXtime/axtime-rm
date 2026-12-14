@@ -563,6 +563,8 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
               Object.assign(changes, {
                 originalWidth: checked.width,
                 originalHeight: checked.height,
+                // Its backup on live (P13.7) didn't have the original yet: send it again.
+                backupAt: null,
               });
             }
             const replaced = /** @type {string | null} */ (

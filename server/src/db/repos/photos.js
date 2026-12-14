@@ -40,6 +40,8 @@
  * @property {number | null} reviewedAt
  * @property {number | null} liveFilesAt When live last said it holds the display copy and
  *   thumbnail (phase-13 P13.7); null until then.
+ * @property {number | null} backupAt When live last said it holds all of the photo's files in
+ *   the club's private photo backups (P13.7, live L21).
  */
 
 /** camelCase field → column, for every column but id. */
@@ -74,6 +76,7 @@ const COLUMNS = /** @type {const} */ ([
   ['reviewedByUserId', 'reviewed_by_user_id'],
   ['reviewedAt', 'reviewed_at'],
   ['liveFilesAt', 'live_files_at'],
+  ['backupAt', 'backup_at'],
 ]);
 
 /** Fields that are numbers or null in the database. */
@@ -95,6 +98,7 @@ const NUMBERS = new Set([
   'reviewedByUserId',
   'reviewedAt',
   'liveFilesAt',
+  'backupAt',
 ]);
 
 /** Fields `update` may change (not the owner, kind or creation time). */
@@ -103,6 +107,13 @@ const CHANGEABLE = new Set(
     (f) => !['clubId', 'eventId', 'kind', 'createdAt'].includes(f),
   ),
 );
+
+// A photo whose files can go to live's photo backups: approved or hidden (a waiting photo may
+// still be rejected), with a fingerprint for every file it has.
+const BACKUP_WAITING = `backup_at IS NULL AND status IN ('approved', 'hidden')
+  AND display_file IS NOT NULL AND thumb_file IS NOT NULL
+  AND sha256 IS NOT NULL AND thumb_sha256 IS NOT NULL
+  AND (original_file IS NULL OR original_sha256 IS NOT NULL)`;
 
 const SELECT = `SELECT id, ${COLUMNS.map(([, col]) => col).join(', ')} FROM photos`;
 
@@ -434,6 +445,144 @@ export function photosRepo(db) {
     markLiveFiles(ids, at) {
       const mark = db.prepare('UPDATE photos SET live_files_at = ? WHERE id = ?');
       for (const id of ids) mark.run(at, id);
+    },
+
+    /**
+     * A club's photos whose files live's private photo backups may not hold yet (P13.7, live
+     * L21): finished, not rejected, with every stored file's fingerprint. Saved car photos too.
+     * @param {number} clubId
+     * @param {{ afterId?: number, limit?: number }} [page]
+     * @returns {Photo[]}
+     */
+    listForBackup(clubId, { afterId = 0, limit = 100 } = {}) {
+      return db
+        .prepare(`${SELECT} WHERE club_id = ? AND id > ? AND ${BACKUP_WAITING} ORDER BY id LIMIT ?`)
+        .all(clubId, afterId, limit)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /** Whether `listForBackup` has anything for the club. @param {number} clubId */
+    hasBackupWaiting(clubId) {
+      return (
+        db
+          .prepare(`SELECT 1 AS found FROM photos WHERE club_id = ? AND ${BACKUP_WAITING} LIMIT 1`)
+          .get(clubId) !== undefined
+      );
+    },
+
+    /**
+     * Live's photo backups hold these files of these photos. A photo is marked only when every
+     * file it has now was sent (an original that arrived meanwhile goes next time); one whose
+     * record went meanwhile has its sent files queued to come off live. With `clearOriginals`,
+     * the local originals live now holds go (their rows lose the file; the caller deletes the
+     * files after the commit).
+     * @param {number} clubId
+     * @param {readonly { id: number, sent: readonly string[] }[]} items
+     * @param {number} at
+     * @param {{ clearOriginals?: boolean }} [options]
+     * @returns {string[]} The original files to delete.
+     */
+    markBackedUp(clubId, items, at, { clearOriginals = false } = {}) {
+      const get = db.prepare(
+        `SELECT backup_at, sha256, thumb_sha256, original_file, original_sha256
+         FROM photos WHERE id = ? AND club_id = ?`,
+      );
+      const mark = db.prepare(
+        `UPDATE photos SET backup_at = ?,
+           original_on_live_at = CASE WHEN original_file IS NOT NULL THEN ? ELSE original_on_live_at END
+         WHERE id = ?`,
+      );
+      const clear = db.prepare('UPDATE photos SET original_file = NULL WHERE id = ?');
+      const queue = db.prepare(
+        'INSERT OR IGNORE INTO photo_backup_removals (club_id, sha256) VALUES (?, ?)',
+      );
+      /** @type {string[]} */
+      const originals = [];
+      for (const { id, sent } of items) {
+        const row = get.get(id, clubId);
+        if (!row) {
+          for (const sha of sent) queue.run(clubId, sha);
+          continue;
+        }
+        if (row.backup_at !== null) continue;
+        const has = [row.sha256, row.thumb_sha256, row.original_file ? row.original_sha256 : null];
+        if (!has.every((sha) => sha === null || sent.includes(String(sha)))) continue;
+        mark.run(at, at, id);
+        if (clearOriginals && row.original_file) {
+          clear.run(id);
+          originals.push(String(row.original_file));
+        }
+      }
+      return originals;
+    },
+
+    /**
+     * Forgets what live's photo backups hold (a new key), and the removals noted for the old one.
+     * @param {number} clubId
+     */
+    clearBackups(clubId) {
+      db.prepare('UPDATE photos SET backup_at = NULL WHERE club_id = ?').run(clubId);
+      db.prepare('DELETE FROM photo_backup_removals WHERE club_id = ?').run(clubId);
+    },
+
+    /**
+     * Files to take off live's photo backups (a backed-up photo's record went), at most `limit`.
+     * @param {number} clubId
+     * @param {number} [limit]
+     * @returns {string[]}
+     */
+    backupRemovals(clubId, limit = 100) {
+      return db
+        .prepare(
+          'SELECT sha256 FROM photo_backup_removals WHERE club_id = ? ORDER BY sha256 LIMIT ?',
+        )
+        .all(clubId, limit)
+        .map((r) => String(r.sha256));
+    },
+
+    /**
+     * Whether another of the club's photos still has this file, so live's backup of it stays.
+     * @param {number} clubId
+     * @param {string} sha256
+     */
+    fileStillUsed(clubId, sha256) {
+      return (
+        db
+          .prepare(
+            `SELECT 1 AS found FROM photos WHERE club_id = ?
+               AND (sha256 = ? OR thumb_sha256 = ? OR original_sha256 = ?) LIMIT 1`,
+          )
+          .get(clubId, sha256, sha256, sha256) !== undefined
+      );
+    },
+
+    /** A file is off live's photo backups (or stays for another photo). @param {number} clubId @param {string} sha256 */
+    backupRemoved(clubId, sha256) {
+      db.prepare('DELETE FROM photo_backup_removals WHERE club_id = ? AND sha256 = ?').run(
+        clubId,
+        sha256,
+      );
+    },
+
+    /** Whether files wait to come off live's photo backups. @param {number} clubId */
+    hasBackupRemovals(clubId) {
+      return (
+        db
+          .prepare('SELECT 1 AS found FROM photo_backup_removals WHERE club_id = ? LIMIT 1')
+          .get(clubId) !== undefined
+      );
+    },
+
+    /**
+     * A club's photos live's photo backups hold, for "Fetch photos from live" (P13.7).
+     * @param {number} clubId
+     * @returns {Photo[]}
+     */
+    listBackedUp(clubId) {
+      return db
+        .prepare(`${SELECT} WHERE club_id = ? AND backup_at IS NOT NULL ORDER BY id`)
+        .all(clubId)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
     },
 
     /**
