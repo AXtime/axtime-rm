@@ -251,8 +251,10 @@ test('upload sessions: photos off, other days, blocked devices', async (t) => {
 });
 
 test('with the Photo PIN setting, uploads need the PIN', async (t) => {
-  const { url, db, club, event, guest, upload, pinFor, pinLogin } = await setup(t);
+  const { url, db, club, event, guest, upload, putCopy, pinFor, pinLogin } = await setup(t);
   const early = await guest();
+  const started = await early.post(`/events/${event.id}/photos`, { kind: 'event' });
+  assert.equal(started.status, 201);
   clubsRepo(db).update(club.id, { settings: { photos: { enabled: true, uploads: 'pin' } } });
 
   const info = await apiClient(url).get(`/events/${event.id}/photo-upload`);
@@ -261,6 +263,8 @@ test('with the Photo PIN setting, uploads need the PIN', async (t) => {
   // A session from before the setting changed no longer uploads.
   assert.equal((await early.get(`/events/${event.id}/photo-upload`)).body.signedIn, false);
   assert.equal((await early.post(`/events/${event.id}/photos`, { kind: 'event' })).status, 403);
+  // Nor finishes a photo it started before.
+  assert.equal((await putCopy(early, started.body.photo.id, 'display')).status, 403);
 
   const pin = await pinFor('boss', 'photo_uploader');
   // The PIN login page doesn't list the Photo PIN; the upload page asks for it.
@@ -424,20 +428,25 @@ test('limits: 50 photos an hour per session and per device; the waiting cap', as
 });
 
 test('the disk guard refuses event photos but not car photos', async (t) => {
-  const { running, event, entry, guest, loginAs } = await setup(t);
+  const { running, event, entry, guest, loginAs, putCopy } = await setup(t);
+  const visitor = await guest();
+  const started = await visitor.post(`/events/${event.id}/photos`, { kind: 'event' });
   running.photoFiles.roomForEventPhotos = () => false;
-  const refused = await (await guest()).post(`/events/${event.id}/photos`, { kind: 'event' });
+  const refused = await visitor.post(`/events/${event.id}/photos`, { kind: 'event' });
   assert.equal(refused.status, 507);
+  // A photo started before the disk ran low can't send its copies either.
+  assert.equal((await putCopy(visitor, started.body.photo.id, 'display')).status, 507);
   const boss = await loginAs('boss');
-  assert.equal(
-    (await boss.post(`/events/${event.id}/photos`, { kind: 'vehicle', participantId: entry }))
-      .status,
-    201,
-  );
+  const car = await boss.post(`/events/${event.id}/photos`, {
+    kind: 'vehicle',
+    participantId: entry,
+  });
+  assert.equal(car.status, 201);
+  assert.equal((await putCopy(boss, car.body.photo.id, 'display')).status, 200);
 });
 
 test('photo streams: approved photos to everyone, every photo to approvers', async (t) => {
-  const { url, event, guest, upload, loginAs } = await setup(t);
+  const { url, event, entry, guest, upload, loginAs } = await setup(t);
   /** @param {string | null} cookie */
   const socketFor = (cookie) => {
     const socket = connect(url, {
@@ -517,6 +526,18 @@ test('photo streams: approved photos to everyone, every photo to approvers', asy
     [approved.id],
   );
   assert.equal((await reviewHidden).at(-1).photo.status, 'hidden');
+
+  // An entry's new number or "No photo tags" reaches the photos it is tagged in.
+  const tagged = await upload(boss, { participantIds: [entry] });
+  const publicTags = collect(viewer, EVENTS.PHOTOS_UPSERT, 1);
+  const reviewTags = collect(approver, EVENTS.PHOTO_REVIEW_UPSERT, 1);
+  assert.equal((await boss.patch(`/participants/${entry}`, { photoOptOut: true })).status, 200);
+  const shown = (await publicTags).at(-1).photo;
+  assert.equal(shown.id, tagged.id);
+  assert.deepEqual(shown.cars, []);
+  const reviewed = (await reviewTags).at(-1).photo;
+  assert.equal(reviewed.id, tagged.id);
+  assert.equal(reviewed.cars[0].participantId, entry);
 });
 
 test('a sign-in for something else is never replaced by an upload session', async (t) => {

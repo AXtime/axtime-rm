@@ -216,6 +216,10 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
     if (!isUploader(req, photo)) {
       throw new HttpError('forbidden', 'You do not have permission to do that');
     }
+    // The club may have asked for the Photo PIN after this upload started.
+    if (uploadInfo(req, eventById(/** @type {number} */ (photo.eventId))).pinMissing) {
+      throw new HttpError('forbidden', 'Enter the event’s Photo PIN first');
+    }
   }
 
   /**
@@ -505,6 +509,14 @@ export function photosRouter({ db, hub, files, loginLimit = loginRateLimit(limit
           typeof raw === 'string' || Array.isArray(raw) || !Buffer.isBuffer(raw)
             ? Buffer.alloc(0)
             : raw;
+        // Event photos stop when the disk runs low, like new uploads (car photos still work).
+        if (before.kind === 'event' && !files.roomForEventPhotos()) {
+          throw new HttpError(
+            'conflict',
+            'This computer is low on disk space, so it isn’t taking event photos now',
+            { status: 507 },
+          );
+        }
         const checked = cleanJpeg(body, PHOTO_LIMITS[copy]);
         if (checked.ok === false) {
           const message =

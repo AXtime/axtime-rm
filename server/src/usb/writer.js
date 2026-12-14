@@ -12,6 +12,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   rmSync,
   statfsSync,
   statSync,
@@ -227,7 +228,10 @@ export function runWriter(options, port, { statfs = statfsSync, now = Date.now }
           }
           limits.beforeCopy?.(stat.size);
           send({ type: 'busy' });
-          copyFileSync(src, dest);
+          // Under a temporary name, so a pulled stick never holds a half-written photo under its
+          // real name (left-over `.partial` files aren't wanted, so the next pass removes them).
+          copyFileSync(src, `${dest}.partial`);
+          renameSync(`${dest}.partial`, dest);
         } catch (err) {
           // Removed here meanwhile (a photo deleted, an original cleared): nothing to copy.
           if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT' && !existsSync(src)) {

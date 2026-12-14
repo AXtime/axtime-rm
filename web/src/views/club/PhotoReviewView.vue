@@ -51,14 +51,22 @@ function togglePick(id) {
 }
 const busy = ref(false);
 
+/** Ids per approve request (the API's limit, ApprovePhotosSchema). */
+const APPROVE_BATCH = 500;
+
 /** @param {number[]} ids */
 async function approve(ids) {
   if (ids.length === 0 || !eventId.value) return;
   busy.value = true;
   try {
-    const { approved } = await photosApi.approvePhotos(eventId.value, ids);
+    // The server takes up to APPROVE_BATCH ids at once; "Approve all" can pick more.
+    let count = 0;
+    for (let i = 0; i < ids.length; i += APPROVE_BATCH) {
+      const batch = ids.slice(i, i + APPROVE_BATCH);
+      count += (await photosApi.approvePhotos(eventId.value, batch)).approved.length;
+    }
     picked.value = new Set();
-    toasts.success(approved.length === 1 ? 'Photo approved' : `${approved.length} photos approved`);
+    toasts.success(count === 1 ? 'Photo approved' : `${count} photos approved`);
   } catch (err) {
     toasts.error(err);
   } finally {

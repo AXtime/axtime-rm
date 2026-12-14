@@ -36,6 +36,13 @@ function keepInStep(change) {
     older.value = [];
     olderCursor.value = null;
     olderMore.value = true;
+    // A car's list may have missed changes too: load it again from the start.
+    if (carId.value !== null) {
+      carPhotos.value = [];
+      carCursor.value = null;
+      carMore.value = false;
+      loadCar();
+    }
     return;
   }
   const id = change.upsert?.id ?? change.removeId;

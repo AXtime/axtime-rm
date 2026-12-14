@@ -95,6 +95,15 @@ test('tech takes a car photo; it shows on the car and in the entry list', async 
     await page.context().request.get(`/api/v1/events/${event.id}/participants`)
   ).json();
   expect(publicList.items[0].vehiclePhotoId).not.toBeNull();
+
+  // The member page removes the saved photo, after asking.
+  await page.goto(`/c/${shortName}/admin/members/${member.id}`);
+  await page.getByRole('button', { name: 'Remove car 1’s photo' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove photo' }).click();
+  await expect(page.getByTestId('toasts')).toContainText('Photo removed');
+  await expect(page.getByTestId('remove-car-photo')).toHaveCount(0);
+  const cleared = await (await api.get(`/api/v1/members/${member.id}`)).json();
+  expect(cleared.member.cars[0].photoId).toBeNull();
   expect(outsideRequests).toEqual([]);
 });
 

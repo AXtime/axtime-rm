@@ -229,7 +229,11 @@ async function start() {
   } catch {
     // Tagging cars is optional.
   }
-  if (fromSign && info.value?.needsPin && !info.value.signedIn) {
+  // Never over someone's other sign-in: the page asks them to log out first, and the PIN from
+  // the sign stays in the box for after.
+  if (fromSign && info.value?.needsPin && !info.value.signedIn && info.value.otherSignIn) {
+    pin.value = fromSign;
+  } else if (fromSign && info.value?.needsPin && !info.value.signedIn) {
     pin.value = fromSign;
     await signInWithPin();
   }

@@ -2,12 +2,15 @@
 <!-- The fields of one member: used by the New member dialog and the member page. It edits the
      `form` object it is given (from memberForm.js); the parent saves it. -->
 <script setup>
-import { Plus, Trash2 } from '@lucide/vue';
+import { ImageOff, Plus, Trash2 } from '@lucide/vue';
 import { ref } from 'vue';
 import * as membersApi from '../../../api/members.js';
+import * as photosApi from '../../../api/photos.js';
 import FormField from '../../../components/FormField.vue';
 import PhotoThumb from '../../../components/PhotoThumb.vue';
 import { blankAddress, blankCar, blankPhone } from '../../../memberForm.js';
+import { useConfirmStore } from '../../../stores/confirm.js';
+import { useToastsStore } from '../../../stores/toasts.js';
 
 const props = defineProps({
   /** @type {import('vue').PropType<import('../../../memberForm.js').MemberForm>} */
@@ -42,6 +45,34 @@ async function checkNumber() {
     }
   } catch {
     // Only a hint; a failed check shouldn't get in the way.
+  }
+}
+
+const confirm = useConfirmStore();
+const toasts = useToastsStore();
+
+/**
+ * Removes a car's saved photo straight away (it isn't part of the form's save): removing the
+ * car row alone keeps the photo for a car added back later. Past entries keep their own copies.
+ * @param {{ photoId?: number | null }} car
+ * @param {number} i
+ */
+async function removePhoto(car, i) {
+  const id = car.photoId;
+  if (!id) return;
+  const ok = await confirm.ask({
+    title: `Remove car ${i + 1}’s photo?`,
+    message: 'The saved photo is deleted now. Past events keep their own copies.',
+    confirmLabel: 'Remove photo',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await photosApi.deletePhoto(id);
+    car.photoId = null;
+    toasts.success('Photo removed');
+  } catch (err) {
+    toasts.error(err);
   }
 }
 </script>
@@ -148,6 +179,16 @@ async function checkNumber() {
       <p v-if="form.cars.length === 0" class="muted">No cars yet.</p>
       <div v-for="(car, i) in form.cars" :key="`car-${i}`" class="row car" data-testid="car-row">
         <PhotoThumb v-if="car.photoId" :photo-id="car.photoId" />
+        <button
+          v-if="car.photoId"
+          class="icon-btn"
+          type="button"
+          :aria-label="`Remove car ${i + 1}’s photo`"
+          data-testid="remove-car-photo"
+          @click="removePhoto(car, i)"
+        >
+          <ImageOff :size="16" aria-hidden="true" />
+        </button>
         <FormField v-model="car.year" :label="`Car ${i + 1} year`" :error="err(`cars.${i}.year`)" />
         <FormField v-model="car.make" :label="`Car ${i + 1} make`" :error="err(`cars.${i}.make`)" />
         <FormField v-model="car.model" :label="`Car ${i + 1} model`" :error="err(`cars.${i}.model`)" />

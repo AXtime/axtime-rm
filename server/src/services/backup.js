@@ -25,7 +25,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { copyFile, cp } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import * as v from 'valibot';
@@ -475,7 +475,8 @@ export function createBackupService({
         // writer starts again: a writer pointed at this drive mirrors `photos/` onto it, and would
         // remove the photos not copied yet. Files never change under their names, so ones
         // already here are kept, and a failed restore only leaves extra files.
-        await copyUsbPhotos(path.join(found.folder, 'photos'));
+        const photoProblem = await copyUsbPhotos(path.join(found.folder, 'photos'));
+        if (photoProblem) return photoProblem;
         const manifest = await readUsbManifest(found.folder);
         return {
           app: `USB backup from ${manifest?.computer ?? 'another computer'}`,
@@ -489,22 +490,47 @@ export function createBackupService({
 
   /**
    * Copies the photos a USB backup holds into the data folder. Files already here are kept (a
-   * photo's file never changes under its name), and half-written ones are left out.
+   * photo's file never changes under its name), and half-written ones are left out. Each file is
+   * written under a `.partial` name and renamed, so a copy that stops halfway leaves no broken
+   * photo that a later restore would keep.
    * @param {string} from
+   * @returns {Promise<string | null>} The problem, when a photo couldn't be copied.
    */
   async function copyUsbPhotos(from) {
+    const to = path.join(dataDir, 'photos');
+    let copied = 0;
+    /** @param {string} rel */
+    const walk = async (rel) => {
+      let entries;
+      try {
+        entries = await readdir(path.join(from, rel), { withFileTypes: true });
+      } catch (err) {
+        if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') return;
+        throw err;
+      }
+      for (const entry of entries) {
+        const name = path.join(rel, entry.name);
+        if (entry.isDirectory()) {
+          await walk(name);
+          continue;
+        }
+        if (!entry.isFile() || entry.name.endsWith('.partial')) continue;
+        const dest = path.join(to, name);
+        if (existsSync(dest)) continue;
+        await mkdir(path.dirname(dest), { recursive: true });
+        await copyFile(path.join(from, name), `${dest}.partial`);
+        await rename(`${dest}.partial`, dest);
+        copied += 1;
+      }
+    };
     try {
-      await cp(from, path.join(dataDir, 'photos'), {
-        recursive: true,
-        force: false,
-        errorOnExist: false,
-        filter: (src) => !src.endsWith('.partial'),
-      });
-      log.info('Copied the photos from the USB backup');
+      await walk('');
     } catch (err) {
-      if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') return;
-      log.warn("Some photos couldn't be copied from the USB backup", { err });
+      log.warn("The photos couldn't be copied from the USB backup", { err });
+      return `The photos on the USB backup couldn't be copied: ${/** @type {Error} */ (err).message}`;
     }
+    if (copied > 0) log.info('Copied the photos from the USB backup', { files: copied });
+    return null;
   }
 
   /**
