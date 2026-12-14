@@ -7,6 +7,7 @@
 import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
+import { clubsRepo } from '../db/repos/clubs.js';
 import { HttpError } from './errors.js';
 import { CloudBackupSchema } from './schemas/cloudBackups.js';
 import { NoBodySchema } from './schemas/timing.js';
@@ -27,10 +28,12 @@ function fail(p) {
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {ReturnType<typeof import('../services/cloudBackup.js').createCloudBackups>} deps.cloud
+ * @param {ReturnType<typeof import('../services/photoFetch.js').createPhotoFetch>} [deps.photoFetch]
+ *   "Fetch photos from live" (phase-13 P13.7); without it those routes aren't there.
  * @param {boolean} [deps.enabled] False when the config turns live.axti.me off on this computer
  *   (P10.7): every cloud backup route talks to live, so all of them answer 503.
  */
-export function cloudBackupsRouter({ db, cloud, enabled = true }) {
+export function cloudBackupsRouter({ db, cloud, photoFetch, enabled = true }) {
   const router = Router();
   const audit = auditRepo(db);
   const permitted = requirePermission('backups.manage');
@@ -113,6 +116,29 @@ export function cloudBackupsRouter({ db, cloud, enabled = true }) {
     });
     res.json({ ok: true });
   });
+
+  if (photoFetch) {
+    // Photo files missing here after a restore, fetched from live's photo backups (P13.7).
+    /** @param {import('express').Request} req */
+    const knownClub = (req) => {
+      const clubId = clubIdOf(req);
+      if (!clubsRepo(db).getById(clubId)) throw new HttpError('not_found', 'Club not found');
+      return clubId;
+    };
+
+    router.get('/clubs/:clubId/photo-fetch', manage, (req, res) => {
+      res.json(photoFetch.status(knownClub(req)));
+    });
+
+    router.post('/clubs/:clubId/photo-fetch', manage, (req, res) => {
+      parseBody(NoBodySchema, req.body ?? {});
+      const clubId = knownClub(req);
+      const started = photoFetch.start(clubId);
+      if ('problem' in started) throw new HttpError('conflict', started.problem);
+      audit.record({ actor: actorOf(req), clubId, action: 'photos.fetch-from-live' });
+      res.status(202).json(photoFetch.status(clubId));
+    });
+  }
 
   return router;
 }

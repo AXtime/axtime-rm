@@ -211,6 +211,8 @@ export async function startServer({
     log,
     // Photo files to live.axti.me (phase-13 P13.7).
     readPhotoFile: (file) => readFile(photoFiles.resolve(file)),
+    // Originals live's photo backups hold go, with "Keep originals until they are on live".
+    removePhotoFiles: (files) => photoFiles.remove(files),
   });
   // Season standings for live.axti.me (live L14): each season with a published event.
   const standingsSender = createStandingsSender({ db: openDb, sync, client: live, log });

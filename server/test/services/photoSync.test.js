@@ -7,11 +7,13 @@ import { participantsRepo } from '../../src/db/repos/participants.js';
 import { photosRepo } from '../../src/db/repos/photos.js';
 import { settingsRepo } from '../../src/db/repos/settings.js';
 import { syncRepo } from '../../src/db/repos/sync.js';
+import { createPhotoFetch } from '../../src/services/photoFetch.js';
 import { createPhotoFiles } from '../../src/services/photos.js';
 import { createSync, NO_PHOTOS_KEY } from '../../src/services/sync.js';
 import {
   createSyncSender,
   liveClient,
+  PHOTO_BACKUP_FULL_WAIT_MS,
   PHOTO_FULL_WAIT_MS,
   PHOTO_PASS_MS,
 } from '../../src/services/syncSender.js';
@@ -28,10 +30,18 @@ const KEY = 'home-club-key-0001';
  * A club with photos on and one published event with three entries, a live stand-in, and a
  * sender that can read photo files.
  * @param {import('node:test').TestContext} t
- * @param {{ livePhotos?: boolean, date?: string, photoSettings?: Record<string, unknown> }} [options]
+ * @param {{ livePhotos?: boolean, liveBackups?: boolean, date?: string, photoSettings?: Record<string, unknown> }} [options]
+ *   `liveBackups`: live keeps photo backups (L21); off unless a test is about them.
  */
-async function setup(t, { livePhotos = true, date = '2025-06-15', photoSettings = {} } = {}) {
-  const live = await startFakeLive(t, { keys: { [KEY]: 'home' }, photos: livePhotos });
+async function setup(
+  t,
+  { livePhotos = true, liveBackups = false, date = '2025-06-15', photoSettings = {} } = {},
+) {
+  const live = await startFakeLive(t, {
+    keys: { [KEY]: 'home' },
+    photos: livePhotos,
+    photoBackups: liveBackups,
+  });
   let now = Date.UTC(2025, 5, 15, 18);
   const clock = () => now;
   const db = testDb(t, { clock });
@@ -61,6 +71,7 @@ async function setup(t, { livePhotos = true, date = '2025-06-15', photoSettings 
         reads.push(file);
         return new Uint8Array(await readFile(files.resolve(file)));
       },
+      removePhotoFiles: (gone) => files.remove(gone),
     });
     t.after(() => made.stop());
     return made;
@@ -70,9 +81,16 @@ async function setup(t, { livePhotos = true, date = '2025-06-15', photoSettings 
 
   /**
    * A finished photo with its two files on disk.
-   * @param {{ kind?: 'event' | 'vehicle', status?: string, participantId?: number, tags?: number[] }} [fields]
+   * @param {{ kind?: 'event' | 'vehicle', status?: string, participantId?: number, tags?: number[], original?: boolean }} [fields]
+   *   `original`: with a full-size copy too.
    */
-  function aPhoto({ kind = 'event', status = 'approved', participantId, tags = [] } = {}) {
+  function aPhoto({
+    kind = 'event',
+    status = 'approved',
+    participantId,
+    tags = [],
+    original = false,
+  } = {}) {
     made += 1;
     const photo = photos.create({
       clubId: club.id,
@@ -91,6 +109,18 @@ async function setup(t, { livePhotos = true, date = '2025-06-15', photoSettings 
       withSegments(progressiveJpeg(), [segment(0xfe, `t${made}`)]),
     );
     photos.setCars(photo.id, tags);
+    if (original) {
+      const full = files.write(
+        event.id,
+        'original',
+        withSegments(tinyJpeg(), [segment(0xfe, `o${made}`)]),
+      );
+      photos.update(photo.id, {
+        originalFile: full.file,
+        originalBytes: full.bytes,
+        originalSha256: full.sha256,
+      });
+    }
     return /** @type {import('../../src/db/repos/photos.js').Photo} */ (
       photos.update(photo.id, {
         status: /** @type {any} */ (status),
@@ -110,6 +140,7 @@ async function setup(t, { livePhotos = true, date = '2025-06-15', photoSettings 
   const liveId = /** @type {string} */ (state?.liveId);
   return {
     db,
+    files,
     club,
     event,
     entries,
@@ -139,6 +170,8 @@ async function setup(t, { livePhotos = true, date = '2025-06-15', photoSettings 
           .map(([k, v]) => [Number(k.slice(6)), /** @type {any} */ (v)]),
       );
     },
+    /** SHA-256s of the files live's photo backups hold for the club (L21). */
+    liveBackups: () => [...(live.state.photoBackupFiles.get('home')?.keys() ?? [])].sort(),
     /** SHA-256s of the files live holds for the club. */
     liveFiles: () => [...(live.state.photoFiles.get('home')?.keys() ?? [])].sort(),
     /** Paths of the requests live got, in order. */
@@ -394,4 +427,195 @@ test("one club's refused key doesn't hold up another club's photo files", async 
   assert.equal(await s.sender.sendNow(), false, 'the other club failed');
   assert.match(String(s.sync.state(otherEvent.id)?.lastError), /club key/);
   assert.deepEqual(s.liveFiles(), [a.sha256, a.thumbSha256].sort());
+});
+
+test('photo backups: every file of approved photos goes; originals go here once live has them', async (t) => {
+  const s = await setup(t, { liveBackups: true });
+  const a = s.aPhoto({ original: true });
+  const waiting = s.aPhoto({ status: 'waiting', original: true });
+  const originalFile = /** @type {string} */ (a.originalFile);
+  assert.equal(await s.sender.sendNow(), true);
+
+  assert.deepEqual(
+    s.liveBackups(),
+    [a.sha256, a.thumbSha256, a.originalSha256].map(String).sort(),
+    'a waiting photo may still be rejected: not backed up',
+  );
+  // Public files went first.
+  const paths = s.paths();
+  assert.ok(
+    paths.indexOf('/api/v1/photos/missing') < paths.findIndex((p) => p.includes('photo-backups')),
+  );
+  const after = s.photos.getById(a.id);
+  assert.notEqual(after?.backupAt, null);
+  assert.notEqual(after?.originalOnLiveAt, null);
+  assert.equal(after?.originalFile, null, '"Keep originals until they are on live"');
+  assert.equal(s.files.has(originalFile), false);
+  assert.equal(s.photos.getById(waiting.id)?.backupAt, null);
+
+  // Nothing is sent twice.
+  const reads = s.reads.length;
+  assert.equal(await s.sender.sendNow(), true);
+  assert.equal(s.reads.length, reads);
+});
+
+test('photo backups keep local originals with "always", and need the capability', async (t) => {
+  const s = await setup(t, { liveBackups: true, photoSettings: { keepOriginals: 'always' } });
+  const a = s.aPhoto({ original: true });
+  assert.equal(await s.sender.sendNow(), true);
+  assert.equal(s.liveBackups().length, 3);
+  assert.equal(s.photos.getById(a.id)?.originalFile, a.originalFile);
+  assert.equal(s.files.has(/** @type {string} */ (a.originalFile)), true);
+
+  const none = await setup(t);
+  const b = none.aPhoto({ original: true });
+  assert.equal(await none.sender.sendNow(), true);
+  assert.deepEqual(none.liveBackups(), []);
+  assert.equal(none.photos.getById(b.id)?.backupAt, null);
+  assert.equal(none.photos.getById(b.id)?.originalFile, b.originalFile);
+});
+
+test('a full photo backup space (507) waits an hour and says so; results still go', async (t) => {
+  const s = await setup(t, { liveBackups: true });
+  const a = s.aPhoto({ original: true });
+  s.live.state.photoBackupFailWith.push({ status: 507 });
+  assert.equal(await s.sender.sendNow(), true, 'results went');
+  assert.match(String(s.sender.photoMessage(s.club.id)), /photo backup space/);
+  assert.equal(s.photos.getById(a.id)?.backupAt, null);
+  assert.equal(await s.sender.sendNow(), true);
+  assert.deepEqual(s.liveBackups(), [], 'waits');
+  s.tick(PHOTO_BACKUP_FULL_WAIT_MS);
+  assert.equal(await s.sender.sendNow(), true);
+  assert.equal(s.liveBackups().length, 3);
+  assert.equal(s.sender.photoMessage(s.club.id), null);
+});
+
+test("a removed photo's files come off live's backups, unless another photo has them", async (t) => {
+  const s = await setup(t, { liveBackups: true, photoSettings: { keepOriginals: 'always' } });
+  const a = s.aPhoto({ original: true });
+  const b = s.aPhoto();
+  assert.equal(await s.sender.sendNow(), true);
+  assert.equal(s.liveBackups().length, 5);
+  // A saved car photo is a copy with the same bytes: b's display copy stays for it.
+  const saved = s.photos.create({
+    clubId: s.club.id,
+    eventId: null,
+    kind: 'vehicle',
+    participantId: null,
+  });
+  s.photos.update(saved.id, { status: 'approved', sha256: b.sha256 });
+  s.photos.remove(a.id);
+  s.photos.remove(b.id);
+  assert.equal(await s.sender.sendNow(), true);
+  assert.deepEqual(s.liveBackups(), [String(b.sha256)]);
+  assert.equal(s.photos.hasBackupRemovals(s.club.id), false);
+});
+
+test('a key for another club on live forgets the backups; relinking the same club keeps them', async (t) => {
+  const s = await setup(t, { liveBackups: true, photoSettings: { keepOriginals: 'always' } });
+  const home = { name: 'Home', url: 'https://home.test' };
+  s.sync.setClubKey(s.club.id, KEY, home);
+  const a = s.aPhoto({ original: true });
+  assert.equal(await s.sender.sendNow(), true);
+  assert.notEqual(s.photos.getById(a.id)?.backupAt, null);
+  // After a restore, say: the same club again.
+  s.sync.setClubKey(s.club.id, KEY, home);
+  assert.notEqual(s.photos.getById(a.id)?.backupAt, null);
+  s.sync.setClubKey(s.club.id, KEY, { name: 'Away', url: 'https://away.test' });
+  assert.equal(s.photos.getById(a.id)?.backupAt, null);
+});
+
+test('an original that arrives while the other files go is not marked, nor deleted', async (t) => {
+  const s = await setup(t, { liveBackups: true });
+  const a = s.aPhoto();
+  let added = false;
+  // Reads: the public display copy and thumbnail, then the backup's display copy and thumbnail.
+  // The original arrives just before the last one, once the backup's list was made.
+  s.onRead(() => {
+    if (added || s.reads.length !== 3) return;
+    added = true;
+    const full = s.files.write(
+      s.event.id,
+      'original',
+      withSegments(tinyJpeg(), [segment(0xfe, 'late')]),
+    );
+    s.photos.update(a.id, {
+      originalFile: full.file,
+      originalBytes: full.bytes,
+      originalSha256: full.sha256,
+      backupAt: null,
+    });
+  });
+  assert.equal(await s.sender.sendNow(), true);
+  assert.ok(added);
+  const after = /** @type {import('../../src/db/repos/photos.js').Photo} */ (
+    s.photos.getById(a.id)
+  );
+  assert.equal(after.backupAt, null, 'its original isn\u2019t on live yet');
+  assert.notEqual(after.originalFile, null, 'not deleted before live has it');
+  assert.ok(s.files.has(String(after.originalFile)));
+  // The next pass sends the original too, then marks it and clears it here.
+  assert.equal(await s.sender.sendNow(), true);
+  assert.ok(s.liveBackups().includes(String(after.originalSha256)));
+  assert.notEqual(s.photos.getById(a.id)?.backupAt, null);
+  assert.equal(s.photos.getById(a.id)?.originalFile, null);
+});
+
+test('a photo removed while its backup goes has its sent files taken off live', async (t) => {
+  const s = await setup(t, { liveBackups: true });
+  const a = s.aPhoto();
+  s.onRead(() => {
+    // Before the backup's first file: its list is made, its record goes.
+    if (s.reads.length === 2) s.photos.remove(a.id);
+  });
+  assert.equal(await s.sender.sendNow(), true);
+  // Its removal is a change for live, so the backup stopped after the first file.
+  assert.equal(s.liveBackups().length, 1);
+  assert.equal(s.photos.hasBackupRemovals(s.club.id), true);
+  assert.equal(await s.sender.sendNow(), true);
+  assert.deepEqual(s.liveBackups(), []);
+});
+
+test('a slow link never sends the same backup file twice', async (t) => {
+  const s = await setup(t, { liveBackups: true });
+  s.aPhoto({ original: true });
+  assert.equal(await s.sender.sendNow(), true); // public files and part of the backups
+  // Each read takes the whole pass's photo time.
+  s.onRead(() => s.tick(PHOTO_PASS_MS));
+  for (let i = 0; i < 5 && s.liveBackups().length < 3; i += 1) await s.sender.sendNow();
+  assert.equal(s.liveBackups().length, 3);
+  const puts = s.paths().filter((p) => p.startsWith('/api/v1/photo-backups/'));
+  assert.equal(puts.length, new Set(puts).size, 'each file once');
+});
+
+test('fetch photos from live puts back the files missing here, checked by fingerprint', async (t) => {
+  const s = await setup(t, { liveBackups: true, photoSettings: { keepOriginals: 'always' } });
+  const a = s.aPhoto({ original: true });
+  const b = s.aPhoto();
+  assert.equal(await s.sender.sendNow(), true);
+  const fetcher = createPhotoFetch({
+    db: s.db,
+    files: s.files,
+    sync: s.sync,
+    client: liveClient({ baseUrl: s.live.url }),
+  });
+  assert.equal(fetcher.status(s.club.id).missing, 0);
+  // As after a restore on another computer: the records are here, the files aren't.
+  const gone = [a.displayFile, a.thumbFile, a.originalFile, b.displayFile].map(String);
+  s.files.remove(gone);
+  // One of them live no longer has.
+  s.live.state.photoBackupFiles.get('home')?.delete(String(b.sha256));
+  assert.equal(fetcher.status(s.club.id).missing, 4);
+  assert.deepEqual(fetcher.start(s.club.id), { ok: true });
+  await fetcher.idle(s.club.id);
+  const done = fetcher.status(s.club.id);
+  assert.deepEqual(
+    { missing: done.missing, fetched: done.fetched, failed: done.failed, running: done.running },
+    { missing: 1, fetched: 3, failed: 1, running: false },
+  );
+  for (const f of gone.slice(0, 3)) assert.equal(s.files.has(f), true);
+
+  // Without a key there is nothing to fetch from.
+  s.sync.setClubKey(s.club.id, null);
+  assert.equal('problem' in fetcher.start(s.club.id), true);
 });

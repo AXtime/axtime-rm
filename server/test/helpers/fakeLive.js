@@ -20,12 +20,13 @@ import { gunzipSync } from 'node:zlib';
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ keys?: Record<string, string>, photos?: boolean }} [options] `keys`: key → club
- *   slug; `photos: false` is a live server without photo storage (no `photos` capability).
+ * @param {{ keys?: Record<string, string>, photos?: boolean, photoBackups?: boolean }} [options]
+ *   `keys`: key → club slug; `photos: false` is a live server without photo storage (no `photos`
+ *   capability); `photoBackups: false` one that keeps no photo backups (live L21).
  */
 export async function startFakeLive(
   t,
-  { keys = { 'test-club-key-0001': 'club' }, photos = true } = {},
+  { keys = { 'test-club-key-0001': 'club' }, photos = true, photoBackups = true } = {},
 ) {
   /** @type {Map<string, StoredEvent>} */
   const events = new Map();
@@ -70,6 +71,12 @@ export async function startFakeLive(
     photoFailWith: /** @type {{ status: number, retryAfter?: string }[]} */ ([]),
     /** Whether `hello` lists `photos`. */
     photos,
+    /** Private photo backups by club slug, by SHA-256 (live L21). */
+    photoBackupFiles: /** @type {Map<string, Map<string, Buffer>>} */ (new Map()),
+    /** Statuses to answer the next photo backup requests with, in order. */
+    photoBackupFailWith: /** @type {{ status: number, retryAfter?: string }[]} */ ([]),
+    /** Whether `hello` lists `photo-backups`. */
+    photoBackups,
   };
   let pairingCount = 0;
   /** The key for a club slug. @param {string} slug */
@@ -301,7 +308,10 @@ export async function startFakeLive(
         protocol: 1,
         club: clubInfo(slug),
         install: name ? { name } : null,
-        capabilities: state.photos ? ['photos'] : [],
+        capabilities: [
+          ...(state.photos ? ['photos'] : []),
+          ...(state.photoBackups ? ['photo-backups'] : []),
+        ],
       });
       return;
     }
@@ -334,6 +344,46 @@ export async function startFakeLive(
         const added = !held.has(sha);
         held.set(sha, { size, bytes: raw });
         send(added ? 201 : 200, { ok: true, sha256: sha });
+        return;
+      }
+    }
+    const photoBackupPath = /^\/api\/v1\/photo-backups\/([0-9a-f]{64})$/.exec(String(req.url));
+    if (photoBackupPath && state.photoBackups) {
+      const fail = state.photoBackupFailWith.shift();
+      if (fail) {
+        const headers = fail.retryAfter ? { 'retry-after': fail.retryAfter } : undefined;
+        send(fail.status, { error: { code: 'internal', message: 'Failing on purpose' } }, headers);
+        return;
+      }
+      const held = state.photoBackupFiles.get(slug) ?? new Map();
+      state.photoBackupFiles.set(slug, held);
+      const sha = photoBackupPath[1];
+      if (req.method === 'PUT') {
+        if (createHash('sha256').update(raw).digest('hex') !== sha) {
+          send(400, { error: { code: 'validation', message: 'Bad file' } });
+          return;
+        }
+        const added = !held.has(sha);
+        held.set(sha, Buffer.from(raw));
+        send(added ? 201 : 200, { ok: true, sha256: sha });
+        return;
+      }
+      const file = held.get(sha);
+      if (!file) {
+        send(404, { error: { code: 'not_found', message: 'No such photo backup' } });
+        return;
+      }
+      if (req.method === 'GET') {
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-length': String(file.length),
+        });
+        res.end(file);
+        return;
+      }
+      if (req.method === 'DELETE') {
+        held.delete(sha);
+        send(200, { ok: true });
         return;
       }
     }

@@ -5,7 +5,15 @@
 // photos with originals is tens of GB (conversion/phase-13-photos.md, "Storage on the RM
 // computer"). Photos get their own copies instead (USB stick, event zip, live.axti.me).
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statfsSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { memberCarsRepo } from '../db/repos/memberCars.js';
 import { participantsRepo } from '../db/repos/participants.js';
@@ -74,6 +82,28 @@ export function createPhotoFiles({
         bytes: bytes.length,
         sha256: createHash('sha256').update(bytes).digest('hex'),
       };
+    },
+
+    /**
+     * Puts a file back under its own name ("Fetch photos from live" after a restore, P13.7).
+     * Written through a temporary file, like `write`; a file already there is kept.
+     * @param {string} file A name a photo record holds.
+     * @param {Uint8Array} bytes
+     * @returns {boolean} Whether it was written.
+     */
+    restore(file, bytes) {
+      const target = resolve(file);
+      if (existsSync(target)) return false;
+      mkdirSync(path.dirname(target), { recursive: true });
+      const partial = `${target}.partial`;
+      writeFileSync(partial, bytes);
+      renameSync(partial, target);
+      return true;
+    },
+
+    /** Whether a stored file is on this computer. @param {string} file */
+    has(file) {
+      return existsSync(resolve(file));
     },
 
     /**

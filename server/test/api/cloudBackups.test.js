@@ -146,3 +146,35 @@ test('restore requests are known the way the router knows them', () => {
     assert.ok(!RESTORE_ROUTE.test(path), path);
   }
 });
+
+test('fetch photos from live: the install owner only, for a known club', async (t) => {
+  const { url, owner, club, loginAs } = await setup(t);
+  const path = `/clubs/${club.id}/photo-fetch`;
+  assert.equal((await apiClient(url).get(path)).status, 401);
+  const admin = await loginAs('admin');
+  assert.equal((await admin.get(path)).status, 403);
+  assert.equal((await admin.post(path, {})).status, 403);
+  assert.equal((await owner.post(path, { all: true })).status, 400);
+  assert.equal((await owner.get('/clubs/9999/photo-fetch')).status, 404);
+  assert.equal((await owner.post('/clubs/9999/photo-fetch', {})).status, 404);
+  const status = await owner.get(path);
+  assert.equal(status.status, 200);
+  assert.deepEqual(status.body, {
+    running: false,
+    missing: 0,
+    fetched: 0,
+    failed: 0,
+    message: null,
+  });
+  const started = await owner.post(path, {});
+  assert.equal(started.status, 202);
+  assert.equal(started.body.missing, 0);
+});
+
+test('fetch photos from live needs the club linked', async (t) => {
+  const { db, owner, club } = await setup(t);
+  syncRepo(db).setClubKey(club.id, null);
+  const res = await owner.post(`/clubs/${club.id}/photo-fetch`, {});
+  assert.equal(res.status, 409);
+  assert.match(res.body.error.message, /isn’t linked/);
+});

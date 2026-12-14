@@ -49,6 +49,7 @@ import { createConnectInfo } from './services/connectInfo.js';
 import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createLiveLink } from './services/liveLink.js';
+import { createPhotoFetch } from './services/photoFetch.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
 import { createTimingService } from './services/timing.js';
@@ -161,6 +162,7 @@ export function createApp({
         clock,
         log,
         readPhotoFile: photoFiles ? (file) => readFile(photoFiles.resolve(file)) : undefined,
+        removePhotoFiles: photoFiles ? (files) => photoFiles.remove(files) : undefined,
       })
     : undefined,
   liveEnabled = true,
@@ -286,7 +288,10 @@ export function createApp({
         client: live,
         demoClubId: () => demo?.status()?.clubId ?? null,
       });
-      api.use(cloudBackupsRouter({ db, cloud, enabled: liveEnabled }));
+      const photoFetch = photoFiles
+        ? createPhotoFetch({ db, files: photoFiles, sync, client: live, log })
+        : undefined;
+      api.use(cloudBackupsRouter({ db, cloud, photoFetch, enabled: liveEnabled }));
     }
     if (timing) api.use(rmImportRouter({ db, timing, importsDir, backups, clock }));
     if (demo && demoTimer) {
