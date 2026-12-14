@@ -60,6 +60,9 @@ onBeforeUnmount(() => clearInterval(poll));
     <p role="status" :class="{ alert: sync.status === 'error' }" data-testid="live-sync-status">
       {{ syncStatusText(sync, now) }}
     </p>
+    <p v-if="sync.photoMessage" class="muted" data-testid="live-sync-photos">
+      Photos: {{ sync.photoMessage }}
+    </p>
     <p v-if="sync.status === 'no_key' && settingsPath">
       <RouterLink :to="settingsPath" data-testid="live-sync-connect">Connect this club first</RouterLink>
     </p>

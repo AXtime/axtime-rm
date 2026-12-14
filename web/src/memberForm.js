@@ -13,6 +13,7 @@
  * @property {string} model
  * @property {string} color
  * @property {string} description
+ * @property {number | null} [photoId] Its saved car photo (P13.3), shown only; never sent.
  */
 
 /**
@@ -75,12 +76,14 @@ export function toMemberForm(member) {
       model: car.model,
       color: car.color,
       description: car.description,
+      photoId: car.photoId ?? null,
     })),
   };
 }
 
-/** @param {Record<string, string>} row */
-const isBlank = (row) => Object.values(row).every((value) => value.trim() === '');
+/** @param {Record<string, unknown>} row */
+const isBlank = (row) =>
+  Object.values(row).every((value) => typeof value !== 'string' || value.trim() === '');
 
 /**
  * Form values → the API body, plus field errors keyed like the API's (`cars.0.year`) so one error
@@ -94,7 +97,7 @@ export function fromMemberForm(form) {
   const errors = {};
   /**
    * Keeps the rows that aren't blank, and remembers each kept row's place in the form.
-   * @template {Record<string, string>} T
+   * @template {Record<string, unknown>} T
    * @param {T[]} rows
    * @returns {{ kept: T[], formIndex: number[] }}
    */
@@ -118,7 +121,8 @@ export function fromMemberForm(form) {
       // Errors use the row's place in the form, so they point at the row the person sees.
       errors[`cars.${carRows.formIndex[i]}.year`] = 'Enter a year from 1900 to 2100';
     }
-    return { ...car, year: year !== null && Number.isInteger(year) ? year : null };
+    const { photoId: _photo, ...fields } = car;
+    return { ...fields, year: year !== null && Number.isInteger(year) ? year : null };
   });
   const body = {
     firstName: form.firstName,

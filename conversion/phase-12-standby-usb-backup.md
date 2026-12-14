@@ -173,7 +173,7 @@ Setup wizard detection and one-press restore; Backups page **Restore from USB ba
 **Tests:** wrong or expired code, mismatched check number, a commitment that doesn't match the key sent, a replayed or unsigned request, mismatched version, unpair on either side, a third computer can't pair to a paired primary without unpairing first.
 
 ### P12.7 — Replication stream and the read-only standby
-Snapshot and changes endpoints (encrypted, peer key), follower with reconnect, acknowledgements and lag, standby mode (writes 503, background jobs off), standby screen, primary's status line.
+Snapshot and changes endpoints (encrypted, peer key), follower with reconnect, acknowledgements and lag, standby mode (writes 503, background jobs off), standby screen, primary's status line. Photo files (phase 13) aren't in the change log: once caught up, the standby fetches the files under `photos/` it lacks (as the USB copier does since P13.6).
 **Tests:** two servers in one test on random ports: register, time and score an event on the primary, the standby matches row by row; cut the stream at random points (chunk boundaries, mid-entry) and the standby recovers with no duplicate or missing entry; a wrong key is refused; a standby write route answers 503; every GET route on the standby, signed in with an active and with an expired replicated cookie, leaves its database byte for byte unchanged.
 
 ### P12.8 — Take over, hand over, rejoin

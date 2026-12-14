@@ -3,7 +3,7 @@
      registration, check-in and tech desks a button to take (or retake) one with the phone's
      camera. The phone makes the copies; RM keeps them (photoCopies.js). -->
 <script setup>
-import { Camera, RotateCw, Trash2 } from '@lucide/vue';
+import { BookmarkPlus, Camera, RotateCw, Trash2 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import * as photosApi from '../api/photos.js';
 import { makeCopies } from '../photoCanvas.js';
@@ -20,6 +20,8 @@ const props = defineProps({
   photoId: { type: Number, default: null },
   /** Offer taking, retaking and removing the photo. */
   canTake: { type: Boolean, default: false },
+  /** The entry's member, or null: a member's car photo can be kept for next time (P13.3). */
+  memberId: { type: Number, default: null },
   /** A larger thumbnail with the button's label beside it (the check-in sheet). */
   large: { type: Boolean, default: false },
 });
@@ -90,6 +92,21 @@ function retry() {
   if (lastFile && step.value === '') send(lastFile);
 }
 
+const saving = ref(false);
+async function saveForNextTime() {
+  const id = current.value;
+  if (id === null || saving.value) return;
+  saving.value = true;
+  try {
+    await photosApi.saveForCar(id);
+    toasts.success(`Saved for ${label.value} next time`);
+  } catch (err) {
+    toasts.error(err);
+  } finally {
+    saving.value = false;
+  }
+}
+
 async function remove() {
   const id = current.value;
   if (id === null) return;
@@ -158,6 +175,9 @@ async function remove() {
       <img class="big" :src="photosApi.photoUrl(current, 'display')" :alt="`Photo of ${label}`" />
       <div v-if="canTake" class="form-actions">
         <button class="btn" type="button" @click="remove"><Trash2 :size="18" aria-hidden="true" /> Remove</button>
+        <button v-if="memberId !== null" class="btn" type="button" :disabled="saving" @click="saveForNextTime">
+          <BookmarkPlus :size="18" aria-hidden="true" /> Use for this car next time
+        </button>
         <button class="btn btn-primary" type="button" @click="viewOpen = false; choose()">
           <Camera :size="18" aria-hidden="true" /> Retake
         </button>

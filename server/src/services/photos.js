@@ -5,8 +5,10 @@
 // photos with originals is tens of GB (conversion/phase-13-photos.md, "Storage on the RM
 // computer"). Photos get their own copies instead (USB stick, event zip, live.axti.me).
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { memberCarsRepo } from '../db/repos/memberCars.js';
+import { participantsRepo } from '../db/repos/participants.js';
 import { photosRepo } from '../db/repos/photos.js';
 import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS } from '../domain/photos/settings.js';
 
@@ -72,6 +74,21 @@ export function createPhotoFiles({
         bytes: bytes.length,
         sha256: createHash('sha256').update(bytes).digest('hex'),
       };
+    },
+
+    /**
+     * Copies a stored file to another owner under a new name (a saved car photo, P13.3).
+     * @param {string} file
+     * @param {number | 'members'} owner
+     */
+    copy(file, owner) {
+      const letter = file.slice(-5, -4);
+      const copy = /** @type {'display' | 'thumb' | 'original'} */ (
+        Object.keys(COPY_LETTER).find(
+          (k) => COPY_LETTER[/** @type {keyof typeof COPY_LETTER} */ (k)] === letter,
+        )
+      );
+      return this.write(owner, copy, readFileSync(resolve(file)));
     },
 
     /**
@@ -149,4 +166,87 @@ export function photoStorage({ db, files }) {
     freeBytes,
     roomForEventPhotos: freeBytes >= MIN_FREE_BYTES_FOR_EVENT_PHOTOS,
   };
+}
+
+/**
+ * Copies a finished car photo's display copy and thumbnail (not the original: a saved car photo
+ * is for recognising the car) into a new photo record for another owner (P13.3). Files are
+ * written first; the record is made in the caller's transaction by `record`.
+ * @param {object} args
+ * @param {PhotoFiles} args.files
+ * @param {import('../db/repos/photos.js').Photo} args.photo
+ * @param {number | 'members'} args.owner
+ */
+export function copyCarPhotoFiles({ files, photo, owner }) {
+  if (!photo.displayFile || !photo.thumbFile) throw new Error('The photo is not finished');
+  const display = files.copy(photo.displayFile, owner);
+  let thumb;
+  try {
+    thumb = files.copy(photo.thumbFile, owner);
+  } catch (err) {
+    files.remove([display.file]);
+    throw err;
+  }
+  return {
+    files: [display.file, thumb.file],
+    /** The copied files' fields for `photos.update`. */
+    fields: {
+      status: /** @type {const} */ ('approved'),
+      displayFile: display.file,
+      displayBytes: display.bytes,
+      sha256: display.sha256,
+      thumbFile: thumb.file,
+      thumbBytes: thumb.bytes,
+      thumbSha256: thumb.sha256,
+      width: photo.width,
+      height: photo.height,
+      takenAt: photo.takenAt,
+    },
+  };
+}
+
+/**
+ * A new entry for a member's car starts with that car's saved photo (P13.3): copies it into the
+ * event and makes it the entry's car photo. Does nothing (returns null) when the entry has a
+ * photo already, isn't a member's, or the car has no saved photo.
+ * @param {object} args
+ * @param {import('../db/sqlite.js').Db} args.db
+ * @param {PhotoFiles} args.files
+ * @param {number} args.participantId
+ * @returns {import('../db/repos/participants.js').Participant | null} The entry, when changed.
+ */
+export function giveSavedCarPhoto({ db, files, participantId }) {
+  const participants = participantsRepo(db);
+  const photos = photosRepo(db);
+  const entry = participants.getById(participantId);
+  if (!entry || entry.memberId === null || entry.vehiclePhotoId !== null) return null;
+  const saved = memberCarsRepo(db).find(entry.memberId, {
+    year: entry.carYear,
+    make: entry.carMake,
+    model: entry.carModel,
+    color: entry.carColor,
+  });
+  const source = saved?.photoId == null ? null : photos.getById(saved.photoId);
+  if (source?.status !== 'approved') return null;
+  const copied = copyCarPhotoFiles({ files, photo: source, owner: entry.eventId });
+  try {
+    return db.transaction(() => {
+      const current = participants.getById(participantId);
+      if (!current || current.vehiclePhotoId !== null) {
+        files.remove(copied.files);
+        return null;
+      }
+      const made = photos.create({
+        clubId: source.clubId,
+        eventId: current.eventId,
+        kind: 'vehicle',
+        participantId: current.id,
+      });
+      photos.update(made.id, copied.fields);
+      return participants.update(current.id, { vehiclePhotoId: made.id });
+    });
+  } catch (err) {
+    files.remove(copied.files);
+    throw err;
+  }
 }

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as v from 'valibot';
-import { ROLES } from '../../auth/permissions.js';
+import { ROLES, SESSION_ONLY_ROLES } from '../../auth/permissions.js';
 import { PasswordSchema, UsernameSchema } from './auth.js';
 
-/** Roles a club user can have. `owner` is only created by the setup wizard. */
+/**
+ * Roles a club user can have. `owner` is only created by the setup wizard, and session-only roles
+ * belong to event sessions.
+ */
 export const CLUB_ROLES = /** @type {[string, ...string[]]} */ (
-  Object.keys(ROLES).filter((role) => role !== 'owner')
+  Object.keys(ROLES).filter(
+    (role) =>
+      role !== 'owner' && !(/** @type {readonly string[]} */ (SESSION_ONLY_ROLES).includes(role)),
+  )
 );
 
 const RoleSchema = v.picklist(CLUB_ROLES, 'Choose a role');

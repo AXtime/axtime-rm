@@ -207,3 +207,72 @@ export function runData(r) {
     timeOffPaxMs: r.timeOffPaxMs,
   };
 }
+
+/**
+ * @typedef {object} WirePhotoInput
+ * @property {number} id
+ * @property {'event' | 'vehicle'} kind
+ * @property {string} status
+ * @property {number | null} participantId A car photo's entry.
+ * @property {string | null} sha256 Of the display copy.
+ * @property {string | null} thumbSha256
+ * @property {number | null} width
+ * @property {number | null} height
+ * @property {string} caption
+ * @property {string} credit
+ * @property {number | null} takenAt
+ */
+
+/**
+ * @typedef {object} WirePhotoContext
+ * @property {{ enabled: boolean, liveEvent: boolean, liveVehicle: boolean, sendToLive: string }} settings
+ *   The club's photo settings (domain/photos/settings.js).
+ * @property {readonly { id: number, photoOptOut: boolean }[]} tags The entries an event photo
+ *   is tagged with.
+ * @property {{ id: number, photoOptOut: boolean, vehiclePhotoId: number | null } | null} entry
+ *   A car photo's entry.
+ */
+
+/** Live's limits on a photo record (sync-protocol.md "Photos"). */
+const PHOTO_CAPTION_MAX = 200;
+const PHOTO_CREDIT_MAX = 80;
+const PHOTO_TAGS_MAX = 20;
+
+/**
+ * What live shows of a photo (phase-13 P13.7), or null when live shouldn't show it, which goes as
+ * removed: photos off or never sent to live, a photo that isn't approved, an event photo with event
+ * photos kept off live, a car photo with car photos kept off live, no longer its entry's photo, or
+ * of an entry with "No photo tags". Tags of entries with "No photo tags" are left out.
+ * @param {WirePhotoInput} photo
+ * @param {WirePhotoContext} context
+ */
+export function photoData(photo, { settings, tags, entry }) {
+  if (!settings.enabled || settings.sendToLive === 'never') return null;
+  if (!photo.sha256 || !photo.thumbSha256 || !photo.width || !photo.height) return null;
+  // A car photo is approved once its files are in; an event photo once someone approves it.
+  if (photo.status !== 'approved') return null;
+  /** @type {number[]} */
+  let participantIds;
+  if (photo.kind === 'event') {
+    if (!settings.liveEvent) return null;
+    participantIds = tags
+      .filter((t) => !t.photoOptOut)
+      .map((t) => t.id)
+      .slice(0, PHOTO_TAGS_MAX);
+  } else {
+    if (!settings.liveVehicle || !entry || entry.photoOptOut) return null;
+    if (entry.vehiclePhotoId !== photo.id) return null;
+    participantIds = [entry.id];
+  }
+  return {
+    photoKind: photo.kind,
+    sha256: photo.sha256,
+    thumbSha256: photo.thumbSha256,
+    width: photo.width,
+    height: photo.height,
+    caption: photo.kind === 'event' ? photo.caption.slice(0, PHOTO_CAPTION_MAX) : '',
+    credit: photo.kind === 'event' ? photo.credit.slice(0, PHOTO_CREDIT_MAX) : '',
+    takenAt: photo.takenAt,
+    participantIds,
+  };
+}

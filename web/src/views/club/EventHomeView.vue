@@ -12,6 +12,8 @@ import {
   Clock,
   Flag,
   Gauge,
+  ImagePlus,
+  Images,
   KeyRound,
   ListOrdered,
   Map as MapIcon,
@@ -51,7 +53,8 @@ import { useToastsStore } from '../../stores/toasts.js';
 
 /**
  * The screens of this event, grouped, each shown when the login may open it (public ones always).
- * @typedef {{ to: string, label: string, text: string, icon: unknown, perm?: string }} Tile
+ * Tiles marked `photos` show only while the club takes photos (phase-13).
+ * @typedef {{ to: string, label: string, text: string, icon: unknown, perm?: string, photos?: boolean }} Tile
  */
 /** @type {{ key: string, title: string, tiles: Tile[] }[]} */
 const TILE_GROUPS = [
@@ -66,6 +69,7 @@ const TILE_GROUPS = [
       { to: 'raw-times', label: 'Raw times', text: 'Every time received, and the run it went to.', icon: Clock, perm: 'timing.manage' },
       { to: 'workers', label: 'Worker Check-in', text: 'Who works which station, each session.', icon: Users, perm: 'checkin.workers' },
       { to: 'tech', label: 'Tech Inspector', text: 'Tick each car that passes tech.', icon: Wrench, perm: 'tech.inspect' },
+      { to: 'photos/review', label: 'Check photos', text: 'Approve, hide or reject the photos people send.', icon: Images, perm: 'photos.moderate', photos: true },
     ],
   },
   {
@@ -79,6 +83,7 @@ const TILE_GROUPS = [
       { to: 'on-course', label: 'On course', text: 'Cars on course with running clocks, the newest finishes and who is at the start line.', icon: Car },
       { to: 'timer-display', label: 'Timer display', text: 'The last finish in huge type for a TV, with who is on course and up next.', icon: Monitor },
       { to: 'chrono', label: 'Chrono', text: 'Timer boxes for each car on course and every run with its splits, for the timing crew.', icon: Gauge },
+      { to: 'photos', label: 'Photos', text: 'The event’s approved photos, newest first, by car.', icon: Images, photos: true },
       { to: 'results/print', label: 'Print and export', text: 'Results laid out for paper; organizers also download CSV and an HTML results page here.', icon: Printer },
     ],
   },
@@ -157,7 +162,9 @@ const tileGroups = computed(() =>
   TILE_GROUPS.map((g) => ({
     ...g,
     tiles: g.tiles.filter(
-      (t) => !t.perm || may(/** @type {import('../../../../server/src/auth/permissions.js').Permission} */ (t.perm)),
+      (t) =>
+        (!t.photos || Boolean(club.value?.photosEnabled)) &&
+        (!t.perm || may(/** @type {import('../../../../server/src/auth/permissions.js').Permission} */ (t.perm))),
     ),
   })),
 );
@@ -376,6 +383,9 @@ async function saveNextDay() {
             </li>
             <li v-if="event.hasCourseMap">
               <RouterLink :to="`${base}/course-map`"><MapIcon :size="16" aria-hidden="true" /> Course map</RouterLink>
+            </li>
+            <li v-if="club?.photosEnabled">
+              <RouterLink :to="`${base}/photos/upload`"><ImagePlus :size="16" aria-hidden="true" /> Send photos</RouterLink>
             </li>
           </ul>
           <LiveSyncCard

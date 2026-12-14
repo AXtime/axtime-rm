@@ -115,6 +115,24 @@ export const routes = [
     meta: { layout: 'public', title: 'Worker login' },
   },
   {
+    path: '/c/:clubShort/events/:id(\\d+)/photos',
+    name: 'event-photos',
+    component: () => import('./views/club/PhotoGalleryView.vue'),
+    meta: { layout: 'public', title: 'Photos' },
+  },
+  {
+    path: '/c/:clubShort/events/:id(\\d+)/photos/review',
+    name: 'event-photo-review',
+    component: () => import('./views/club/PhotoReviewView.vue'),
+    meta: { layout: 'operator', title: 'Check photos', permission: 'photos.moderate' },
+  },
+  {
+    path: '/c/:clubShort/events/:id(\\d+)/photos/upload',
+    name: 'event-photo-upload',
+    component: () => import('./views/club/PhotoUploadView.vue'),
+    meta: { layout: 'public', title: 'Send photos' },
+  },
+  {
     path: '/c/:clubShort/events/:id(\\d+)/workers',
     name: 'event-workers',
     component: () => import('./views/club/WorkerCheckinView.vue'),

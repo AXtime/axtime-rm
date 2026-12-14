@@ -3,7 +3,7 @@
 import { UserPlus } from '@lucide/vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ROLES } from '../../../../server/src/auth/permissions.js';
+import { ROLES, SESSION_ONLY_ROLES } from '../../../../server/src/auth/permissions.js';
 import { ApiError } from '../../api/client.js';
 import * as usersApi from '../../api/users.js';
 import AppDialog from '../../components/AppDialog.vue';
@@ -25,7 +25,7 @@ const toasts = useToastsStore();
 /** @type {Record<string, string>} */
 const roleNames = ROLES;
 const roleOptions = Object.entries(ROLES)
-  .filter(([key]) => key !== 'owner')
+  .filter(([key]) => key !== 'owner' && !SESSION_ONLY_ROLES.includes(key))
   .map(([value, label]) => ({ value, label }));
 
 const club = computed(() => clubs.byShort(String(route.params.clubShort)));

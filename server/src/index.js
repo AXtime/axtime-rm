@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,6 +61,7 @@ import { BUILD, VERSION } from './version.js';
  * @property {ReturnType<typeof createBackupService>} backups
  * @property {ReturnType<typeof createSyncSender>} syncSender Live sync (phase 10).
  * @property {ReturnType<typeof createLiveLink>} liveLink Linking clubs to live.axti.me (P10.7a).
+ * @property {import('./services/photos.js').PhotoFiles} photoFiles Photo files (phase-13).
  * @property {() => Promise<void>} stop Graceful shutdown.
  */
 
@@ -203,7 +205,13 @@ export async function startServer({
     listDrives: () => listDrives({ env }),
   });
   usbBackup = usb;
-  const syncSender = createSyncSender({ sync, client: live, log });
+  const syncSender = createSyncSender({
+    sync,
+    client: live,
+    log,
+    // Photo files to live.axti.me (phase-13 P13.7).
+    readPhotoFile: (file) => readFile(photoFiles.resolve(file)),
+  });
   // Season standings for live.axti.me (live L14): each season with a published event.
   const standingsSender = createStandingsSender({ db: openDb, sync, client: live, log });
   // Linking a club to live.axti.me (P10.7a): polls only while a pairing or code is under way.
@@ -436,6 +444,7 @@ export async function startServer({
     backups,
     syncSender,
     liveLink,
+    photoFiles,
     stop,
   };
 }

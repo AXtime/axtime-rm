@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { replaceDatabase, snapshotDatabase } from '../../src/db/backup.js';
@@ -109,6 +109,41 @@ test('a chosen drive gets a copy that follows every write', async (t) => {
   assert.ok((usb.status().bytes ?? 0) > 0, 'says how big the copy is');
   // The log keeps what the drive hasn't got yet.
   assert.equal(usb.keepFromSeq(), (replicaLogRepo(db).last()?.seq ?? 0) + 1);
+});
+
+test('photo files follow onto the drive, half-written ones left out (P13.6)', async (t) => {
+  const { db, usb, stick, folder, dataDir, upToDate } = setup(t);
+  const id = (/** @type {number} */ n) => `0f8e6c2a-1b2c-4d5e-8f90-12345678900${n}`;
+  const photos = path.join(dataDir, 'photos');
+  mkdirSync(path.join(photos, '12'), { recursive: true });
+  mkdirSync(path.join(photos, '13'), { recursive: true });
+  mkdirSync(path.join(photos, 'members'), { recursive: true });
+  writeFileSync(path.join(photos, '12', `${id(1)}-o.jpg`), 'original');
+  writeFileSync(path.join(photos, '12', `${id(2)}-d.jpg.partial`), 'half');
+  writeFileSync(path.join(photos, '13', `${id(3)}-d.jpg`), 'other event');
+  writeFileSync(path.join(photos, 'members', `${id(4)}-t.jpg`), 'saved car');
+  usb.start();
+  assert.equal(await usb.choose(stick), true);
+  await until(upToDate, 'the first copy');
+  const onStick = path.join(folder, 'photos');
+  assert.equal(readFileSync(path.join(onStick, '12', `${id(1)}-o.jpg`), 'utf8'), 'original');
+  assert.equal(readFileSync(path.join(onStick, 'members', `${id(4)}-t.jpg`), 'utf8'), 'saved car');
+  assert.ok(!existsSync(path.join(onStick, '12', `${id(2)}-d.jpg.partial`)));
+
+  // The upload finishes (renamed into place), an event's photos are removed, and the database
+  // changes, as it does with every photo.
+  renameSync(
+    path.join(photos, '12', `${id(2)}-d.jpg.partial`),
+    path.join(photos, '12', `${id(2)}-d.jpg`),
+  );
+  rmSync(path.join(photos, '13'), { recursive: true });
+  settingsRepo(db).set('photo', 1);
+  await until(
+    () => existsSync(path.join(onStick, '12', `${id(2)}-d.jpg`)),
+    'the finished photo on the drive',
+  );
+  await until(() => !existsSync(path.join(onStick, '13')), 'the removed event gone');
+  assert.equal(readFileSync(path.join(onStick, '12', `${id(2)}-d.jpg`), 'utf8'), 'half');
 });
 
 test('a pulled drive raises the warning; plugged back in, it catches up', async (t) => {

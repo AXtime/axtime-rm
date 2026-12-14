@@ -28,6 +28,9 @@ const props = defineProps({
   inlineRuns: { type: Boolean, default: false },
   /** @type {import('vue').PropType<((run: import('../results.js').ResultRun) => string) | null>} */
   runHref: { type: Function, default: null },
+  /** Where a driver's car photos are (phase-13), shown in open rows; none when null. */
+  /** @type {import('vue').PropType<((driver: import('../results.js').ResultItem) => string) | null>} */
+  photosHref: { type: Function, default: null },
   /** Season places by entry id (P7.3), shown in open rows. */
   /** @type {import('vue').PropType<Map<number, import('../api/events.js').SeasonRank>>} */
   seasonRanks: { type: Map, default: () => new Map() },
@@ -67,6 +70,7 @@ const rows = computed(() => props.drivers.map((p) => ({ p, ...columns(p) })));
       :inline-runs="inlineRuns"
       :run-href="runHref"
       :season-text="open.has(row.p.id) ? seasonRankText(seasonRanks.get(row.p.id)) : ''"
+      :photos-href="open.has(row.p.id) && photosHref ? photosHref(row.p) : ''"
       @toggle="emit('toggle', $event)"
       @star="emit('star', $event)"
     />

@@ -12,6 +12,7 @@ import { del, get, post, put } from './client.js';
  * @property {string | null} liveUrl The event's page on the live server.
  * @property {number | null} lastSentAt
  * @property {string | null} error
+ * @property {string | null} [photoMessage] Why photo files aren't going to live now.
  */
 
 /** @param {number} eventId @returns {Promise<{ sync: EventSync }>} */

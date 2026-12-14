@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   COMBINED_FIELDS,
   participantData,
+  photoData,
   RESULT_FIELDS,
   runData,
 } from '../../../src/domain/sync/wire.js';
@@ -128,4 +129,59 @@ test('a day 2 entry adds only the listed combined fields and its day bests (P14.
     assert.equal(leak in data, false, leak);
   }
   assert.equal('combinedMs' in participantData(entry, {}), false, 'no combined fields off day 2+');
+});
+
+test('a photo goes to live only when the club shows it there (P13.7)', () => {
+  const settings = { enabled: true, liveEvent: true, liveVehicle: false, sendToLive: 'idle' };
+  const photo = {
+    id: 7,
+    kind: /** @type {const} */ ('event'),
+    status: 'approved',
+    participantId: null,
+    sha256: 'a'.repeat(64),
+    thumbSha256: 'b'.repeat(64),
+    width: 2048,
+    height: 1365,
+    caption: 'Turn 3',
+    credit: 'Sam',
+    takenAt: 1000,
+    uploadSession: 'secret',
+  };
+  const tags = [
+    { id: 1, photoOptOut: false },
+    { id: 2, photoOptOut: true },
+  ];
+  assert.deepEqual(photoData(photo, { settings, tags, entry: null }), {
+    photoKind: 'event',
+    sha256: 'a'.repeat(64),
+    thumbSha256: 'b'.repeat(64),
+    width: 2048,
+    height: 1365,
+    caption: 'Turn 3',
+    credit: 'Sam',
+    takenAt: 1000,
+    participantIds: [1],
+  });
+  const none = { settings, tags, entry: null };
+  for (const status of ['waiting', 'hidden', 'rejected', 'uploading']) {
+    assert.equal(photoData({ ...photo, status }, none), null, status);
+  }
+  assert.equal(photoData({ ...photo, thumbSha256: null }, none), null);
+  for (const change of [{ enabled: false }, { liveEvent: false }, { sendToLive: 'never' }]) {
+    assert.equal(photoData(photo, { ...none, settings: { ...settings, ...change } }), null);
+  }
+
+  const car = { ...photo, id: 8, kind: /** @type {const} */ ('vehicle'), participantId: 3 };
+  const entry = { id: 3, photoOptOut: false, vehiclePhotoId: 8 };
+  const withCars = { ...settings, liveVehicle: true };
+  assert.equal(photoData(car, { settings, tags: [], entry }), null, 'car photos off live');
+  const sent = photoData(car, { settings: withCars, tags: [], entry });
+  assert.deepEqual(sent?.participantIds, [3]);
+  assert.equal(sent?.caption, '');
+  assert.equal(sent?.credit, '');
+  const ctx = { settings: withCars, tags: [] };
+  assert.equal(photoData(car, { ...ctx, entry: { ...entry, photoOptOut: true } }), null);
+  assert.equal(photoData(car, { ...ctx, entry: { ...entry, vehiclePhotoId: 9 } }), null);
+  assert.equal(photoData(car, { ...ctx, entry: null }), null);
+  assert.equal(photoData({ ...car, status: 'hidden' }, { ...ctx, entry }), null);
 });

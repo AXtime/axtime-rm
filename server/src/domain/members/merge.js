@@ -7,6 +7,7 @@
  * @property {string} model
  * @property {string} color
  * @property {string} description
+ * @property {number | null} [photoId] Its saved car photo (P13.3); set only by the server.
  */
 
 /**
@@ -94,8 +95,11 @@ export function mergeLimitProblems(plan) {
   return problems;
 }
 
-/** @param {MemberCar} car */
-const carKey = (car) =>
+/**
+ * One car's identity: year, make, model and color, ignoring case and spaces at the ends.
+ * @param {Pick<MemberCar, 'year' | 'make' | 'model' | 'color'>} car
+ */
+export const carKey = (car) =>
   [car.year ?? '', car.make, car.model, car.color]
     .map((part) => String(part).trim().toLowerCase())
     .join('|');

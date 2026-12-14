@@ -81,10 +81,14 @@ export function sessionStore(db) {
       let end = expiresAt ?? now + USER_SESSION_TTL_MS;
       /** @type {Session} */
       const session = { id, userId, workerPinId, clubId, eventId, role, expiresAt: end };
-      if (workerPinId != null) {
+      // Every session without a user is an event session (a PIN sign-in, or a photo upload
+      // session from the upload page, P13.4) with a fixed end.
+      if (userId == null) {
         const limit = now + workerSessionTtlMs(role);
         end = Math.min(end, limit);
-        Object.assign(session, { expiresAt: end, endsWithPin: end < limit });
+        session.expiresAt = end;
+        // Only a PIN sign-in can end with its PIN; an upload session ends with the event's day.
+        if (workerPinId != null) session.endsWithPin = end < limit;
       }
       repo.insert({ id, userId, workerPinId, clubId, eventId, role, expiresAt: end, userAgent });
       return { token, session };
@@ -107,7 +111,7 @@ export function sessionStore(db) {
       const now = db.clock();
       let { expiresAt } = row;
       let endsWithPin = false;
-      if (row.workerPinId != null) {
+      if (row.userId == null) {
         const limit = row.createdAt + workerSessionTtlMs(row.role);
         endsWithPin = expiresAt < limit;
         expiresAt = Math.min(expiresAt, limit);
@@ -119,7 +123,7 @@ export function sessionStore(db) {
       let renewed = false;
       if (touch && now - row.lastSeenAt >= TOUCH_INTERVAL_MS) {
         // Worker sessions keep their fixed end (PIN or sign-in limit); only user sessions slide.
-        if (row.workerPinId == null) {
+        if (row.userId != null) {
           expiresAt = now + USER_SESSION_TTL_MS;
           renewed = true;
         }

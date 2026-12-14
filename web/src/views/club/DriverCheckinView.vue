@@ -333,6 +333,7 @@ async function save({ checkIn, printLabel = false }) {
               :car-number="editing.carNumber"
               :photo-id="(items.find((p) => p.id === editing?.id) ?? editing).vehiclePhotoId"
               :can-take="Boolean(club?.photosEnabled)"
+              :member-id="editing.memberId"
               large
             />
             <label class="check">

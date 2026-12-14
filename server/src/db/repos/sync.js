@@ -4,7 +4,7 @@
 // that migration 010's triggers fill. See conversion/sync-protocol.md.
 
 /**
- * @typedef {'event' | 'participant' | 'run' | 'stats'} ChangeKind
+ * @typedef {'event' | 'participant' | 'run' | 'stats' | 'photo'} ChangeKind
  */
 
 /**
@@ -189,19 +189,50 @@ export function syncRepo(db) {
     /**
      * Waiting changes, oldest first: all of them, or only one club's (so a club whose key the
      * server refuses can't fill a request ahead of the other clubs' changes).
-     * @param {{ limit?: number, clubId?: number }} [options]
+     * @param {{ limit?: number, clubId?: number, photos?: boolean }} [options] `photos: false`
+     *   leaves photo changes out (a live server that doesn't take photos, or not known yet).
      * @returns {OutboxRow[]}
      */
-    pending({ limit = 1000, clubId } = {}) {
-      const where = clubId === undefined ? '' : 'WHERE club_id = ?';
-      const args = clubId === undefined ? [limit] : [clubId, limit];
+    pending({ limit = 1000, clubId, photos = true } = {}) {
+      const where = [];
+      /** @type {import('node:sqlite').SQLInputValue[]} */
+      const args = [];
+      if (clubId !== undefined) {
+        where.push('club_id = ?');
+        args.push(clubId);
+      }
+      if (!photos) where.push("kind <> 'photo'");
+      args.push(limit);
       return db
         .prepare(
           `SELECT id, club_id, event_id, live_id, kind, row_id, deleted FROM sync_outbox
-           ${where} ORDER BY id LIMIT ?`,
+           ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id LIMIT ?`,
         )
         .all(...args)
         .map(toOutboxRow);
+    },
+
+    /**
+     * Whether a club has changes waiting (photo changes only when `photos`): photo files wait
+     * for these (phase-13 P13.7).
+     * @param {number} clubId
+     * @param {{ photos?: boolean }} [options]
+     */
+    hasPending(clubId, { photos = true } = {}) {
+      const row = db
+        .prepare(
+          `SELECT 1 AS found FROM sync_outbox WHERE club_id = ?${photos ? '' : " AND kind <> 'photo'"} LIMIT 1`,
+        )
+        .get(clubId);
+      return row !== undefined;
+    },
+
+    /**
+     * Drops a club's waiting photo changes: its live server doesn't take photos.
+     * @param {number} clubId
+     */
+    dropPhotoChanges(clubId) {
+      db.prepare("DELETE FROM sync_outbox WHERE club_id = ? AND kind = 'photo'").run(clubId);
     },
 
     /** Clubs that have a key, by id. @returns {{ clubId: number, key: string }[]} */

@@ -36,6 +36,14 @@ export const MAX_SERVER_WAIT_MS = 10 * 60_000;
 export const REQUEST_TIMEOUT_MS = 30_000;
 /** Backups are bigger, and a club's hotspot can be slow. */
 export const BACKUP_TIMEOUT_MS = 15 * 60_000;
+/** How long one pass may spend sending photo files, so a send of results is never far off. */
+export const PHOTO_PASS_MS = 5000;
+/** How long a club's live server's capabilities are trusted before asking `hello` again. */
+export const CAPABILITIES_TTL_MS = 10 * 60_000;
+/** After live said the club's photo space is full (507): the wait before trying again. */
+export const PHOTO_FULL_WAIT_MS = 60 * 60_000;
+/** Fingerprints per "which files are missing" question (live's limit). */
+export const MISSING_BATCH = 500;
 
 /**
  * A backup kept on the live server (P10.6). `rm2` ones came from RM 2.3's old cloud.
@@ -92,6 +100,9 @@ function messageFor(status) {
   if (status === 404) return 'The live server has no such backup for this club.';
   if (status === 413) return 'The live server said that was too large.';
   if (status === 429) return 'The live server asked to slow down.';
+  if (status === 507) {
+    return 'The club’s photo space on live.axti.me is full. A club admin can make room there.';
+  }
   return `The live server had a problem (HTTP ${status}).`;
 }
 
@@ -204,10 +215,33 @@ export function liveClient({
     /**
      * Which club a key belongs to.
      * @param {string} key
-     * @returns {Promise<{ protocol: number, club: { name: string, slug: string, url: string }, install?: { name: string } | null }>}
-     *   `install` names this computer when it is on the club's list on live.
+     * @returns {Promise<{ protocol: number, club: { name: string, slug: string, url: string }, install?: { name: string } | null, capabilities?: string[] }>}
+     *   `install` names this computer when it is on the club's list on live; `capabilities`
+     *   lists what else it takes (`photos`, phase-13 P13.7).
      */
     hello: (key) => call('/api/v1/hello', key),
+
+    /**
+     * Which of these photo files (by SHA-256) live doesn't hold for the club (phase-13 P13.7).
+     * @param {string} key
+     * @param {readonly string[]} sha256 At most 500.
+     * @returns {Promise<{ missing: string[] }>}
+     */
+    photosMissing: (key, sha256) => call('/api/v1/photos/missing', key, jsonPost({ sha256 })),
+
+    /**
+     * Sends one public photo file.
+     * @param {string} key
+     * @param {string} sha256
+     * @param {'display' | 'thumb'} size
+     * @param {Uint8Array} bytes
+     */
+    putPhoto: (key, sha256, size, bytes) =>
+      call(`/api/v1/photos/${sha256}`, key, {
+        method: 'PUT',
+        headers: { 'content-type': 'image/jpeg', 'x-photo-size': size },
+        body: bytes,
+      }),
 
     /**
      * The club's cloud backups (P10.6).
@@ -297,6 +331,8 @@ export function liveClient({
  * @param {() => number} [deps.clock]
  * @param {import('../log.js').Logger} [deps.log]
  * @param {{ setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout }} [deps.timers]
+ * @param {(file: string) => Promise<Uint8Array>} [deps.readPhotoFile] Reads a stored photo
+ *   file (services/photos.js names); without it no photo files are sent.
  */
 export function createSyncSender({
   sync,
@@ -304,6 +340,7 @@ export function createSyncSender({
   clock = Date.now,
   log,
   timers = { setTimeout, clearTimeout },
+  readPhotoFile,
 }) {
   /** @type {SenderStatus} */
   let status = { state: 'idle', message: null, lastOkAt: null, nextTryAt: null };
@@ -319,18 +356,167 @@ export function createSyncSender({
   let busy = null;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
+  /** What each club's live server said about photos, and when. */
+  /** @type {Map<number, { photos: boolean | null, at: number }>} */
+  const capabilities = new Map();
+  /**
+   * Each club's photo files: no sends before `until` (after a failure, or an hour after live
+   * said the photo space is full), the wait that doubles, and why (for the event's live card).
+   * @type {Map<number, { until: number, backoffMs: number, message: string | null }>}
+   */
+  const photoState = new Map();
+  /** Photos whose files can't be read here (gone from this computer): not asked about again. */
+  /** @type {Set<number>} */
+  const unreadable = new Set();
+
+  /** @type {import('./sync.js').PhotosFor} */
+  const photosFor = (clubId) => capabilities.get(clubId)?.photos ?? null;
 
   /**
-   * Sends everything waiting, club by club. True when every request went through.
+   * Asks `hello` again for the clubs that have something to send (photo files included) and
+   * whose answer is old or not known. Returns the clubs still not known because `hello` failed:
+   * their whole sends wait.
+   * @returns {Promise<Map<number, LiveError>>}
+   */
+  async function refreshCapabilities() {
+    /** @type {Map<number, LiveError>} */
+    const failures = new Map();
+    for (const { clubId, key } of sync.keyedClubs()) {
+      const known = capabilities.get(clubId);
+      // Not known yet: asked again on every pass (passes already wait longer after failures).
+      if (known && known.photos !== null && clock() - known.at < CAPABILITIES_TTL_MS) continue;
+      if (!sync.needsSend(clubId)) continue;
+      try {
+        const reply = await client.hello(key);
+        const takes = Array.isArray(reply?.capabilities) && reply.capabilities.includes('photos');
+        capabilities.set(clubId, { photos: takes, at: clock() });
+        sync.setPhotoCapability(clubId, takes);
+      } catch (err) {
+        // Kept as it was: a known answer stays good until `hello` answers again.
+        capabilities.set(clubId, { photos: known?.photos ?? null, at: clock() });
+        if (known?.photos != null) continue;
+        if (!(err instanceof LiveError)) log?.warn('Live sync failed', { err });
+        failures.set(
+          clubId,
+          err instanceof LiveError ? err : new LiveError('Sending to the live server failed.', {}),
+        );
+      }
+    }
+    return failures;
+  }
+
+  /**
+   * Sends photo files live doesn't hold yet, club by club (not the clubs in `skip`, whose send
+   * failed this pass), one at a time, only while that club has no changes waiting, for at most
+   * PHOTO_PASS_MS in all (phase-13 P13.7).
+   * @param {Set<number>} skip
+   */
+  async function sendPhotoFiles(skip) {
+    if (!readPhotoFile) return;
+    const started = clock();
+    for (const { clubId, key } of sync.keyedClubs()) {
+      if (skip.has(clubId) || photosFor(clubId) !== true) continue;
+      const club = photoState.get(clubId) ?? { until: 0, backoffMs: 0, message: null };
+      if (clock() < club.until) continue;
+      try {
+        const done = await sendClubPhotoFiles(clubId, key, started);
+        photoState.set(clubId, { until: 0, backoffMs: 0, message: null });
+        if (done === 'out-of-time') return;
+      } catch (err) {
+        const e = err instanceof LiveError ? err : null;
+        if (!e) log?.warn('Sending photo files to live failed', { err });
+        const message = e?.message ?? 'Sending photo files to the live server failed.';
+        if (e?.status === 507) {
+          photoState.set(clubId, { until: clock() + PHOTO_FULL_WAIT_MS, backoffMs: 0, message });
+          continue;
+        }
+        const backoffMs = Math.min(
+          MAX_BACKOFF_MS * 10,
+          Math.max(FIRST_BACKOFF_MS, club.backoffMs * 2),
+        );
+        const wait = Math.max(backoffMs, Math.min(e?.retryAfterMs ?? 0, MAX_SERVER_WAIT_MS));
+        photoState.set(clubId, { until: clock() + wait, backoffMs, message });
+        // Offline: the other clubs can't get through either.
+        if (e?.offline) return;
+      }
+    }
+  }
+
+  /**
+   * @param {number} clubId
+   * @param {string} key
+   * @param {number} started When the pass's photo files began.
+   * @returns {Promise<'done' | 'results-waiting' | 'out-of-time'>}
+   */
+  async function sendClubPhotoFiles(clubId, key, started) {
+    /** @type {number | null} */
+    let afterId = 0;
+    while (afterId !== null) {
+      if (sync.hasPending(clubId)) return 'results-waiting';
+      const page = sync.photoFilesToSend(clubId, { afterId });
+      afterId = page.nextAfterId;
+      const items = page.items.filter((item) => !unreadable.has(item.id));
+      if (items.length === 0) continue;
+      const wanted = [...new Set(items.flatMap((item) => item.files.map((f) => f.sha256)))];
+      /** @type {Set<string>} */
+      const missing = new Set();
+      for (let i = 0; i < wanted.length; i += MISSING_BATCH) {
+        const reply = await client.photosMissing(key, wanted.slice(i, i + MISSING_BATCH));
+        for (const sha of reply?.missing ?? []) missing.add(String(sha));
+      }
+      /** @type {number[]} */
+      const held = [];
+      try {
+        for (const item of items) {
+          let complete = true;
+          for (const f of item.files) {
+            if (!missing.has(f.sha256)) continue;
+            // Results first: stop as soon as a change waits, or the pass has had its time.
+            if (sync.hasPending(clubId)) return 'results-waiting';
+            if (clock() - started >= PHOTO_PASS_MS) return 'out-of-time';
+            /** @type {Uint8Array} */
+            let bytes;
+            try {
+              bytes = await readPhotoFile(f.file);
+            } catch {
+              unreadable.add(item.id);
+              complete = false;
+              break;
+            }
+            await client.putPhoto(key, f.sha256, f.size, bytes);
+            missing.delete(f.sha256);
+          }
+          if (complete) held.push(item.id);
+        }
+      } finally {
+        sync.photoFilesOnLive(held);
+      }
+    }
+    return 'done';
+  }
+
+  /**
+   * Sends everything waiting, club by club, then photo files. True when every request for
+   * results went through.
    * @returns {Promise<boolean>}
    */
   async function sendPass() {
-    const batches = sync.takeBatches({ maxChanges });
-    if (batches.length === 0) return true;
+    const helloFailures = await refreshCapabilities();
     /** @type {Pick<SenderStatus, 'state' | 'message'> | null} */
     let failure = null;
-    /** Clubs the server refused this pass: their other requests wait for the next. */
-    const refused = new Set();
+    /** Clubs whose send failed this pass: their other requests (and photo files) wait. */
+    const refused = new Set(helloFailures.keys());
+    for (const [clubId, e] of helloFailures) {
+      sync.failedClub(clubId, e.message, { offline: e.offline });
+      failure = { state: e.offline ? 'offline' : 'error', message: e.message };
+      if (e.retryAfterMs) serverWaitMs = Math.max(serverWaitMs, e.retryAfterMs);
+    }
+    // Offline means every request fails the same way: stop for now.
+    if ([...helloFailures.values()].some((e) => e.offline)) {
+      status = { ...status, ...failure };
+      return false;
+    }
+    const batches = sync.takeBatches({ maxChanges, photosFor });
     for (const batch of batches) {
       if (refused.has(batch.clubId)) continue;
       try {
@@ -351,12 +537,18 @@ export function createSyncSender({
         }
         if (!e) log?.warn('Live sync failed', { err });
         // Offline means every club fails the same way: stop for now.
-        if (offline) break;
+        if (offline) {
+          status = { ...status, ...failure };
+          return false;
+        }
         refused.add(batch.clubId);
       }
     }
     // One club's trouble shows even when another club's changes went through.
-    status = { ...status, ...(failure ?? { state: 'ok', message: null }) };
+    if (batches.length > 0 || failure) {
+      status = { ...status, ...(failure ?? { state: 'ok', message: null }) };
+    }
+    await sendPhotoFiles(refused);
     return failure === null;
   }
 
@@ -437,5 +629,12 @@ export function createSyncSender({
 
     /** @returns {SenderStatus} */
     status: () => status,
+
+    /**
+     * Why a club's photo files aren't going to live now (its photo space is full, or a send
+     * failed and waits to try again), or null (phase-13 P13.7).
+     * @param {number} clubId
+     */
+    photoMessage: (clubId) => photoState.get(clubId)?.message ?? null,
   };
 }

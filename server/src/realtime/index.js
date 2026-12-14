@@ -4,6 +4,7 @@ import { authResolver } from '../auth/middleware.js';
 import { can } from '../auth/permissions.js';
 import { limitsOf } from '../auth/rateLimit.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { eventPhotoViews } from '../services/photoViews.js';
 import { EVENTS, STREAMS } from './events.js';
 import { roomFor } from './hub.js';
 import { socketLimits } from './limits.js';
@@ -30,6 +31,7 @@ import { regSnapshotOf } from './snapshots.js';
  */
 function streamDefs(db, timing) {
   const regSnapshot = regSnapshotOf(db);
+  const photoViews = eventPhotoViews(db);
   return {
     // Registration has contact-free but still private details (paid, notes), so it needs one of
     // the registration-table permissions.
@@ -37,6 +39,19 @@ function streamDefs(db, timing) {
       permissions: ['registration.manage', 'checkin.drivers', 'tech.inspect'],
       initEvent: EVENTS.REG_INIT,
       snapshot: (eventId) => regSnapshot(eventId),
+    },
+    // Approved event photos are for everyone at the event (phase-13); the approvers' list, with
+    // waiting and hidden photos, only for those who may approve.
+    [STREAMS.PHOTOS]: {
+      permissions: [],
+      isPublic: true,
+      initEvent: EVENTS.PHOTOS_INIT,
+      snapshot: (eventId) => photoViews.publicList(eventId),
+    },
+    [STREAMS.PHOTO_REVIEW]: {
+      permissions: ['photos.moderate'],
+      initEvent: EVENTS.PHOTO_REVIEW_INIT,
+      snapshot: (eventId) => ({ items: photoViews.reviewList(eventId) }),
     },
     ...(timing && {
       // Who is queued and on course: the event-day screens, and since P6.3 the public announcer,

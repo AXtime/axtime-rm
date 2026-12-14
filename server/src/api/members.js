@@ -4,6 +4,7 @@ import * as v from 'valibot';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
+import { memberCarsRepo } from '../db/repos/memberCars.js';
 import { membersRepo } from '../db/repos/members.js';
 import { participantsRepo } from '../db/repos/participants.js';
 import { formatCsv } from '../domain/csv.js';
@@ -78,6 +79,7 @@ export function membersRouter({ db }) {
   const router = Router();
   const clubs = clubsRepo(db);
   const members = membersRepo(db);
+  const memberCars = memberCarsRepo(db);
   const audit = auditRepo(db);
   const participants = participantsRepo(db);
 
@@ -228,6 +230,13 @@ export function membersRouter({ db }) {
       );
       for (const duplicate of duplicates) members.remove(duplicate.id);
       const merged = members.update(keep.id, plan);
+      // The duplicates' saved car photos move to the kept member's same cars (their own rows went
+      // with them); a car that already has a photo keeps its own.
+      for (const car of duplicates.flatMap((d) => d.cars)) {
+        if (car.photoId == null) continue;
+        const found = memberCars.find(keep.id, car);
+        if (found && found.photoId === null) memberCars.setPhoto(found.id, car.photoId);
+      }
       audit.record({
         actor: actorOf(req),
         clubId: club.id,

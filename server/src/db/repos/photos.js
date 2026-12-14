@@ -31,12 +31,15 @@
  * @property {string} caption
  * @property {string} credit
  * @property {number | null} uploadedByUserId
+ * @property {string | null} uploadedByRole The sender's role (`photo_uploader` for a visitor).
  * @property {string | null} uploadSession
  * @property {string | null} uploadAddress
  * @property {number | null} takenAt
  * @property {number} createdAt
  * @property {number | null} reviewedByUserId
  * @property {number | null} reviewedAt
+ * @property {number | null} liveFilesAt When live last said it holds the display copy and
+ *   thumbnail (phase-13 P13.7); null until then.
  */
 
 /** camelCase field → column, for every column but id. */
@@ -63,12 +66,14 @@ const COLUMNS = /** @type {const} */ ([
   ['caption', 'caption'],
   ['credit', 'credit'],
   ['uploadedByUserId', 'uploaded_by_user_id'],
+  ['uploadedByRole', 'uploaded_by_role'],
   ['uploadSession', 'upload_session'],
   ['uploadAddress', 'upload_address'],
   ['takenAt', 'taken_at'],
   ['createdAt', 'created_at'],
   ['reviewedByUserId', 'reviewed_by_user_id'],
   ['reviewedAt', 'reviewed_at'],
+  ['liveFilesAt', 'live_files_at'],
 ]);
 
 /** Fields that are numbers or null in the database. */
@@ -89,6 +94,7 @@ const NUMBERS = new Set([
   'createdAt',
   'reviewedByUserId',
   'reviewedAt',
+  'liveFilesAt',
 ]);
 
 /** Fields `update` may change (not the owner, kind or creation time). */
@@ -123,7 +129,7 @@ export function photosRepo(db) {
   return {
     /**
      * @param {{ clubId: number, eventId: number | null, kind: PhotoKind, participantId?: number | null, status?: PhotoStatus,
-     *   caption?: string, credit?: string, uploadedByUserId?: number | null,
+     *   caption?: string, credit?: string, uploadedByUserId?: number | null, uploadedByRole?: string | null,
      *   uploadSession?: string | null, uploadAddress?: string | null, takenAt?: number | null }} fields
      * @returns {Photo}
      */
@@ -131,8 +137,9 @@ export function photosRepo(db) {
       const result = db
         .prepare(
           `INSERT INTO photos (club_id, event_id, kind, participant_id, status, caption, credit,
-             uploaded_by_user_id, upload_session, upload_address, taken_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             uploaded_by_user_id, uploaded_by_role, upload_session, upload_address, taken_at,
+             created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           fields.clubId,
@@ -143,6 +150,7 @@ export function photosRepo(db) {
           fields.caption ?? '',
           fields.credit ?? '',
           fields.uploadedByUserId ?? null,
+          fields.uploadedByRole ?? null,
           fields.uploadSession ?? null,
           fields.uploadAddress ?? null,
           fields.takenAt ?? null,
@@ -180,12 +188,14 @@ export function photosRepo(db) {
     },
 
     /**
-     * An event's photos, newest first.
+     * An event's photos, newest first (by id: ids only grow).
      * @param {number} eventId
-     * @param {{ kind?: PhotoKind, statuses?: readonly PhotoStatus[] }} [filter]
+     * @param {{ kind?: PhotoKind, statuses?: readonly PhotoStatus[], participantId?: number,
+     *   beforeId?: number, limit?: number }} [filter] `participantId`: only photos tagged with
+     *   that entry; `beforeId` and `limit` page the list.
      * @returns {Photo[]}
      */
-    listByEvent(eventId, { kind, statuses } = {}) {
+    listByEvent(eventId, { kind, statuses, participantId, beforeId, limit } = {}) {
       const where = ['event_id = ?'];
       /** @type {import('node:sqlite').SQLInputValue[]} */
       const values = [eventId];
@@ -197,9 +207,47 @@ export function photosRepo(db) {
         where.push(`status IN (${statuses.map(() => '?').join(', ')})`);
         values.push(...statuses);
       }
+      if (participantId !== undefined) {
+        where.push('id IN (SELECT photo_id FROM photo_cars WHERE participant_id = ?)');
+        values.push(participantId);
+      }
+      if (beforeId !== undefined) {
+        where.push('id < ?');
+        values.push(beforeId);
+      }
+      const page = limit === undefined ? '' : ' LIMIT ?';
+      if (limit !== undefined) values.push(limit);
       return db
-        .prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC`)
+        .prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY id DESC${page}`)
         .all(...values)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * Blocks an upload session and device address from an event's photos.
+     * @param {{ eventId: number, uploadSession: string | null, uploadAddress: string | null, createdByUserId: number | null }} block
+     */
+    addBlock({ eventId, uploadSession, uploadAddress, createdByUserId }) {
+      db.prepare(
+        `INSERT INTO photo_blocks (event_id, upload_session, upload_address, created_by_user_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(eventId, uploadSession, uploadAddress, createdByUserId, db.clock());
+    },
+
+    /**
+     * A visitor's waiting photos at an event, by their upload session. Only visitors' photos
+     * (`photo_uploader`): others on the same address are left alone.
+     * @param {number} eventId
+     * @param {string} uploadSession
+     * @returns {Photo[]}
+     */
+    listWaitingFromVisitor(eventId, uploadSession) {
+      return db
+        .prepare(
+          `${SELECT} WHERE event_id = ? AND kind = 'event' AND status IN ('uploading', 'waiting')
+             AND uploaded_by_role = 'photo_uploader' AND upload_session = ?`,
+        )
+        .all(eventId, uploadSession)
         .map((row) => /** @type {Photo} */ (toPhoto(row)));
     },
 
@@ -218,16 +266,186 @@ export function photosRepo(db) {
     },
 
     /**
-     * Car photos whose entry was removed (the entry's delete sets `participant_id` to null).
+     * Car photos nobody uses: an event's whose entry was removed (the entry's delete sets
+     * `participant_id` to null), and saved car photos no member's car points at any more.
      * @returns {Photo[]}
      */
     listOrphanedCarPhotos() {
       return db
         .prepare(
-          `${SELECT} WHERE kind = 'vehicle' AND event_id IS NOT NULL AND participant_id IS NULL`,
+          `${SELECT} WHERE kind = 'vehicle' AND (
+             (event_id IS NOT NULL AND participant_id IS NULL)
+             OR (event_id IS NULL AND status <> 'uploading' AND id NOT IN (
+               SELECT photo_id FROM member_cars WHERE photo_id IS NOT NULL)))`,
         )
         .all()
         .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * An upload session's own event photos, newest first (the upload page's "my uploads").
+     * @param {number} eventId
+     * @param {string} uploadSession
+     * @returns {Photo[]}
+     */
+    listBySession(eventId, uploadSession) {
+      return db
+        .prepare(
+          `${SELECT} WHERE event_id = ? AND kind = 'event' AND upload_session = ?
+           ORDER BY created_at DESC, id DESC`,
+        )
+        .all(eventId, uploadSession)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * Event photos started since a time by one upload session or one device address, for the
+     * hourly limit.
+     * @param {{ eventId: number, since: number, uploadSession?: string, uploadAddress?: string }} args
+     * @returns {number}
+     */
+    countStartedSince({ eventId, since, uploadSession, uploadAddress }) {
+      const by = uploadSession !== undefined ? 'upload_session' : 'upload_address';
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM photos
+           WHERE event_id = ? AND kind = 'event' AND created_at >= ? AND ${by} = ?`,
+        )
+        .get(eventId, since, uploadSession ?? uploadAddress ?? '');
+      return Number(row?.n ?? 0);
+    },
+
+    /**
+     * Bytes of an event's photos that are waiting for approval or still uploading.
+     * @param {number} eventId
+     * @returns {number}
+     */
+    waitingBytes(eventId) {
+      const row = db
+        .prepare(
+          `SELECT COALESCE(SUM(COALESCE(display_bytes, 0) + COALESCE(thumb_bytes, 0)
+             + COALESCE(original_bytes, 0)), 0) AS n
+           FROM photos WHERE event_id = ? AND kind = 'event' AND status IN ('uploading', 'waiting')`,
+        )
+        .get(eventId);
+      return Number(row?.n ?? 0);
+    },
+
+    /**
+     * Tags a photo with entries, replacing its tags.
+     * @param {number} photoId
+     * @param {readonly number[]} participantIds
+     */
+    setCars(photoId, participantIds) {
+      db.prepare('DELETE FROM photo_cars WHERE photo_id = ?').run(photoId);
+      const insert = db.prepare(
+        'INSERT OR IGNORE INTO photo_cars (photo_id, participant_id) VALUES (?, ?)',
+      );
+      for (const id of participantIds) insert.run(photoId, id);
+    },
+
+    /**
+     * The entries each photo is tagged with.
+     * @param {readonly number[]} photoIds
+     * @returns {Map<number, number[]>}
+     */
+    carsOf(photoIds) {
+      /** @type {Map<number, number[]>} */
+      const out = new Map(photoIds.map((id) => [id, []]));
+      if (photoIds.length === 0) return out;
+      // In slices, under SQLite's limit on bound values.
+      for (let i = 0; i < photoIds.length; i += 500) {
+        const slice = photoIds.slice(i, i + 500);
+        const rows = db
+          .prepare(
+            `SELECT photo_id, participant_id FROM photo_cars
+             WHERE photo_id IN (${slice.map(() => '?').join(', ')})
+             ORDER BY photo_id, participant_id`,
+          )
+          .all(...slice);
+        for (const row of rows) out.get(Number(row.photo_id))?.push(Number(row.participant_id));
+      }
+      return out;
+    },
+
+    /**
+     * Whether an upload session or device address is blocked from an event's photos.
+     * @param {number} eventId
+     * @param {{ uploadSession: string | null, uploadAddress: string | null }} who
+     * @returns {boolean}
+     */
+    isBlocked(eventId, { uploadSession, uploadAddress }) {
+      const row = db
+        .prepare(
+          `SELECT 1 FROM photo_blocks WHERE event_id = ?
+             AND ((upload_session IS NOT NULL AND upload_session = ?)
+               OR (upload_address IS NOT NULL AND upload_address = ?))
+           LIMIT 1`,
+        )
+        .get(eventId, uploadSession, uploadAddress);
+      return row !== undefined;
+    },
+
+    /**
+     * Photos of a club's published events whose public files live may not hold yet: finished
+     * and approved (the sender checks the rest). By id, a page at a time from `afterId`.
+     * @param {number} clubId
+     * @param {{ afterId?: number, limit?: number }} [page]
+     * @returns {Photo[]}
+     */
+    listForLiveFiles(clubId, { afterId = 0, limit = 100 } = {}) {
+      return db
+        .prepare(
+          `${SELECT}
+           WHERE event_id IN (SELECT event_id FROM sync_state WHERE enabled = 1 AND club_id = ?)
+             AND id > ? AND live_files_at IS NULL
+             AND display_file IS NOT NULL AND thumb_file IS NOT NULL
+             AND sha256 IS NOT NULL AND thumb_sha256 IS NOT NULL
+             AND status = 'approved'
+           ORDER BY id LIMIT ?`,
+        )
+        .all(clubId, afterId, limit)
+        .map((row) => /** @type {Photo} */ (toPhoto(row)));
+    },
+
+    /**
+     * Whether `listForLiveFiles` has anything for the club (the sender asks live's capabilities
+     * for it).
+     * @param {number} clubId
+     */
+    hasLiveFilesWaiting(clubId) {
+      const row = db
+        .prepare(
+          `SELECT 1 AS found FROM photos
+           WHERE event_id IN (SELECT event_id FROM sync_state WHERE enabled = 1 AND club_id = ?)
+             AND live_files_at IS NULL AND display_file IS NOT NULL AND thumb_file IS NOT NULL
+             AND sha256 IS NOT NULL AND thumb_sha256 IS NOT NULL AND status = 'approved'
+           LIMIT 1`,
+        )
+        .get(clubId);
+      return row !== undefined;
+    },
+
+    /**
+     * Live holds these photos' public files.
+     * @param {readonly number[]} ids
+     * @param {number} at
+     */
+    markLiveFiles(ids, at) {
+      const mark = db.prepare('UPDATE photos SET live_files_at = ? WHERE id = ?');
+      for (const id of ids) mark.run(at, id);
+    },
+
+    /**
+     * Forgets what live holds (a new key may be another club on live, or a resync asks again).
+     * @param {{ clubId?: number, eventId?: number }} which
+     */
+    clearLiveFiles({ clubId, eventId }) {
+      if (eventId !== undefined) {
+        db.prepare('UPDATE photos SET live_files_at = NULL WHERE event_id = ?').run(eventId);
+      } else if (clubId !== undefined) {
+        db.prepare('UPDATE photos SET live_files_at = NULL WHERE club_id = ?').run(clubId);
+      }
     },
 
     /** @param {number} id @returns {boolean} Whether a row was removed. */

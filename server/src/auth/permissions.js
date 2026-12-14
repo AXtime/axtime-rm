@@ -15,7 +15,15 @@ export const ROLES = Object.freeze({
   cone_counter: 'Cone Counter',
   tech_inspector: 'Tech Inspector',
   worker_checkin: 'Worker Check-in',
+  photographer: 'Photographer',
+  photo_uploader: 'Photo uploader',
 });
+
+/**
+ * Roles only an event session has, never a user account: `photo_uploader` is someone at the event
+ * sending photos, signed in by the upload page itself or with the event's Photo PIN (P13.4).
+ */
+export const SESSION_ONLY_ROLES = Object.freeze(['photo_uploader']);
 
 /** @typedef {keyof typeof ROLES} Role */
 
@@ -33,6 +41,22 @@ export const PERMISSIONS = Object.freeze({
   'cones.enter': ['club_admin', 'event_admin', 'time_keeper', 'cone_counter'],
   'results.publish': ['club_admin', 'event_admin', 'time_keeper'],
   'audit.view': ['club_admin', 'event_admin'],
+  // Event photos (phase-13). Every event-day role may send them; anyone at the event gets a
+  // `photo_uploader` session from the upload page (or with the Photo PIN, by the club's setting).
+  'photos.upload': [
+    'club_admin',
+    'event_admin',
+    'time_keeper',
+    'registrar',
+    'car_queuer',
+    'cone_counter',
+    'tech_inspector',
+    'worker_checkin',
+    'photographer',
+    'photo_uploader',
+  ],
+  // Approving, hiding and removing event photos, and seeing every one (Chris, 2026-12-12).
+  'photos.moderate': ['club_admin', 'event_admin', 'photographer'],
   // Creating clubs is only for the owner of the install.
   'clubs.create': [],
   // A backup holds every club's data, members' contact details included, so only the owner of

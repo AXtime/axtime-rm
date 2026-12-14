@@ -11,12 +11,15 @@ import {
   formatReport,
   isLoopbackHost,
   isLoopbackUrl,
+  photosCheck,
   probeHost,
   runDoctor,
 } from '../../src/cli/doctor.js';
 import { migrate } from '../../src/db/migrate.js';
+import { photosRepo } from '../../src/db/repos/photos.js';
 import { DB_FILE_NAME, openDatabase } from '../../src/db/sqlite.js';
-import { aUser } from '../builders.js';
+import { aClub, aUser } from '../builders.js';
+import { testDb } from '../helpers/db.js';
 
 /** @param {import('node:test').TestContext} t */
 function tempDir(t) {
@@ -196,4 +199,25 @@ test('a running AXti.me bound to one address is found there, not on 127.0.0.1', 
     { listPorts: noPorts, groups: () => ['dialout'] },
   );
   assert.match(byLabel(checks).Port.detail, /AXti\.me is already running there/);
+});
+
+test('photos: what they hold, and a warning when event photos would be refused (P13.6)', (t) => {
+  const db = testDb(t);
+  const club = aClub(db);
+  photosRepo(db).create({ clubId: club.id, eventId: null, kind: 'vehicle' });
+  /** @type {{ status: string, label: string, detail: string }[]} */
+  const seen = [];
+  /** @param {any} status @param {string} label @param {string} detail */
+  const add = (status, label, detail) => seen.push({ status, label, detail });
+  photosCheck(db, '/data', add, () => 50 * 2 ** 30);
+  photosCheck(db, '/data', add, () => 2 ** 30);
+  assert.deepEqual(
+    seen.map((c) => [c.status, c.label]),
+    [
+      ['ok', 'Photos'],
+      ['warn', 'Photos'],
+    ],
+  );
+  assert.match(seen[0].detail, /^1 \(0\.0 GB, originals 0\.0 GB\); 50\.0 GB free$/);
+  assert.match(seen[1].detail, /only 1\.0 GB free, so new event photos are refused/);
 });

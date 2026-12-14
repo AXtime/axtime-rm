@@ -1,6 +1,6 @@
 # Backup and restore
 
-A backup is one `.axtbak` file with every club's events, results, members and course maps.
+A backup is one `.axtbak` file with every club's events, results, members and course maps. Photo files are too big for it: the USB live backup copies them (below), and **Check photos** can download an event's photos as a zip.
 
 ## Automatic backups
 AXti.me makes a backup by itself:
@@ -22,7 +22,7 @@ A backup made once a day can't save the runs of the day it fails. The USB live b
 2. On the **Backups** page, under **USB live backup**, choose **Use this drive** next to it.
 3. Leave it plugged in. AXti.me remembers the drive on this computer and carries on whenever it is plugged in.
 
-The drive gets an `AXtime Backup` folder with the copy (`axtime-live.db`), the course maps and a `README.txt`. It holds members' contact details: keep it as safe as the computer.
+The drive gets an `AXtime Backup` folder with the copy (`axtime-live.db`), the course maps, a `photos` folder (event and car photos, the full-size originals too, one folder per event) and a `README.txt`. Photos take room: a busy event with originals is about 2 GB, so use a drive with space for the season. Photos are copied a little at a time between changes to the data, so they never hold the data back, and they always leave room on the drive for the data: a drive too full for the photos says so with the red bar. **Stop and remove safely** makes sure the data is on the drive; photos still waiting are copied the next time it is plugged in. It holds members' contact details: keep it as safe as the computer.
 
 If the drive is pulled out, fills up, stops working or falls behind, a red bar says so on every race-day screen until it is fixed. Plug it back in and it catches up by itself. Before taking it out, choose **Stop and remove safely** so everything is on it. **Turn off** stops copying and leaves the drive as it is. The event home's **USB backup** line and `axtime doctor` show how it is going.
 
@@ -36,7 +36,7 @@ If the computer running the event dies, plug its drive into another computer wit
 - **A computer already in use**: on the **Backups** page, under **USB live backup**, choose **Restore** next to the drive, then type RESTORE. What is there now is saved as a "Before a restore" backup first. Each drive says which computer wrote its backup and when, so check it is the one you mean.
 - **From a command line**, with AXti.me stopped: `axtime restore <drive>` (or the `AXtime Backup` folder, or the `axtime-live.db` in it).
 
-The drive is only read: if it was pulled out in the middle of a write, the copy taken off it is rolled back to the last whole change. After a restore from the page or the setup, the drive carries on as this computer's live backup (with a fresh copy). Runs timed in the last moment before the failure may need a rerun; a notice for them comes in a later release.
+A restore also copies the drive's photos onto the computer, keeping photos already there, so a drive with many photos takes a while longer. The drive is only read: if it was pulled out in the middle of a write, the copy taken off it is rolled back to the last whole change. After a restore from the page or the setup, the drive carries on as this computer's live backup (with a fresh copy). Runs timed in the last moment before the failure may need a rerun; a notice for them comes in a later release.
 
 ## Restore
 On the **Backups** page, choose **Restore** next to a backup, or **Restore from a file…**, then type RESTORE. AXti.me:

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,7 +154,15 @@ export function createApp({
   liveUrl = DEFAULT_LIVE_URL,
   sync = db ? createSync({ db, clock }) : undefined,
   liveClient: live = liveClient({ baseUrl: liveUrl, clock }),
-  syncSender = sync ? createSyncSender({ sync, client: live, clock, log }) : undefined,
+  syncSender = sync
+    ? createSyncSender({
+        sync,
+        client: live,
+        clock,
+        log,
+        readPhotoFile: photoFiles ? (file) => readFile(photoFiles.resolve(file)) : undefined,
+      })
+    : undefined,
   liveEnabled = true,
   install = { id: randomUUID(), name: 'AXti.me RM' },
   liveLink = db && sync && syncSender
@@ -235,8 +244,8 @@ export function createApp({
     api.use(eventsRouter({ db, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing }));
     api.use(exportsRouter({ db, clock }));
-    api.use(participantsRouter({ db, hub, timing }));
-    if (photoFiles) api.use(photosRouter({ db, hub, files: photoFiles }));
+    api.use(participantsRouter({ db, hub, timing, photoFiles }));
+    if (photoFiles) api.use(photosRouter({ db, hub, files: photoFiles, loginLimit }));
     api.use(classRunGroupsRouter({ db, hub, timing }));
     api.use(
       workersRouter({
