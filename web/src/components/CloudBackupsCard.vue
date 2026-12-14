@@ -36,19 +36,25 @@ const when = (/** @type {string} */ iso) =>
 const photoFetch = ref(null);
 /** @type {ReturnType<typeof setTimeout> | null} */
 let photoTimer = null;
+/** Set once the card is gone: an answer still on its way then schedules no more polls. */
+let unmounted = false;
 
 async function loadPhotoFetch() {
   if (photoTimer) clearTimeout(photoTimer);
   photoTimer = null;
+  /** @type {import('../api/cloudBackups.js').PhotoFetchStatus | null} */
+  let status = null;
   try {
-    photoFetch.value = await cloudApi.photoFetchStatus(props.club.id);
+    status = await cloudApi.photoFetchStatus(props.club.id);
   } catch {
     // This server keeps no photos: nothing to show.
-    photoFetch.value = null;
   }
-  if (photoFetch.value?.running) photoTimer = setTimeout(loadPhotoFetch, 2000);
+  if (unmounted) return;
+  photoFetch.value = status;
+  if (status?.running) photoTimer = setTimeout(loadPhotoFetch, 2000);
 }
 onBeforeUnmount(() => {
+  unmounted = true;
   if (photoTimer) clearTimeout(photoTimer);
 });
 

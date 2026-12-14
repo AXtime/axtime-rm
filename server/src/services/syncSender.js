@@ -403,7 +403,7 @@ export function createSyncSender({
   /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   /** What each club's live server said about photos, and when. */
-  /** @type {Map<number, { photos: boolean | null, backups: boolean, at: number }>} */
+  /** @type {Map<number, { key: string, photos: boolean | null, backups: boolean, at: number }>} */
   const capabilities = new Map();
   /** Each club's photo backups (P13.7, live L21): as `photoState`, for the private channel. */
   /** @type {Map<number, { until: number, backoffMs: number, message: string | null }>} */
@@ -440,15 +440,29 @@ export function createSyncSender({
     /** @type {Map<number, LiveError>} */
     const failures = new Map();
     for (const { clubId, key } of sync.keyedClubs()) {
-      const known = capabilities.get(clubId);
+      // An answer for another key (a new key was saved) counts as not known: the new one may be
+      // another club on live, which `hello` must name before photo backups go.
+      const cached = capabilities.get(clubId);
+      const known = cached?.key === key ? cached : undefined;
       // Not known yet: asked again on every pass (passes already wait longer after failures).
       if (known && known.photos !== null && clock() - known.at < CAPABILITIES_TTL_MS) continue;
       if (!sync.needsSend(clubId)) continue;
       try {
         const reply = await client.hello(key);
+        if (typeof reply?.club?.url === 'string') {
+          const noted = sync.notePhotoBackupClub(clubId, reply.club.url);
+          if (noted.changed) {
+            // Those originals stay in the old club's photo backups on live; this one can't get them.
+            log?.warn('The club key is for another club on live: photo backups start again', {
+              clubId,
+              originalsOnlyOnOldClub: noted.originalsOnlyOnOldClub,
+            });
+          }
+        }
         const list = Array.isArray(reply?.capabilities) ? reply.capabilities : [];
         const takes = list.includes('photos');
         capabilities.set(clubId, {
+          key,
           photos: takes,
           backups: list.includes('photo-backups'),
           at: clock(),
@@ -457,6 +471,7 @@ export function createSyncSender({
       } catch (err) {
         // Kept as it was: a known answer stays good until `hello` answers again.
         capabilities.set(clubId, {
+          key,
           photos: known?.photos ?? null,
           backups: known?.backups ?? false,
           at: clock(),
@@ -584,6 +599,8 @@ export function createSyncSender({
           // Already gone from live is what we wanted.
           if (!(err instanceof LiveError && err.status === 404)) throw err;
         }
+        // Gone from live now: a later photo with the same file must send it again.
+        sentBackups.delete(`${clubId}:${key}:${sha256}`);
       }
       sync.photoBackupRemoved(clubId, sha256);
     }

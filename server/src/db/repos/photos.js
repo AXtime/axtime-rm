@@ -517,6 +517,22 @@ export function photosRepo(db) {
     },
 
     /**
+     * How many of the club's photos have an original that is no longer on this computer because
+     * live's photo backups held it.
+     * @param {number} clubId
+     */
+    countClearedOriginals(clubId) {
+      return Number(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM photos WHERE club_id = ? AND original_file IS NULL
+               AND original_sha256 IS NOT NULL AND original_on_live_at IS NOT NULL`,
+          )
+          .get(clubId)?.n ?? 0,
+      );
+    },
+
+    /**
      * Forgets what live's photo backups hold (a new key), and the removals noted for the old one.
      * @param {number} clubId
      */
