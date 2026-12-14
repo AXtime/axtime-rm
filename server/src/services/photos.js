@@ -96,7 +96,10 @@ export function createPhotoFiles({
       if (existsSync(target)) return false;
       mkdirSync(path.dirname(target), { recursive: true });
       const partial = `${target}.partial`;
-      writeFileSync(partial, bytes);
+      // A leftover from a run that stopped halfway goes first; then exclusive, like `write`, so
+      // nothing already at that name is ever written through.
+      rmSync(partial, { force: true });
+      writeFileSync(partial, bytes, { flag: 'wx' });
       renameSync(partial, target);
       return true;
     },

@@ -261,6 +261,14 @@ Status as of 2026-12-06: Phase 0 merged; Phase 1 (#9–#13), Phase 2 (#18–#22)
 | MD-04 | Combined boards on the results page, combined CSV (new) | P14.5 | Done; announcer, event-list grouping, printable page and top-time cards are P14.5b |
 | MD-05 | Season points once from combined places, or each day (new) | P14.6 | Done; race-day Leaderboard combined view is P14.5b |
 | MD-06 | Multi-day events on live.axti.me (new) | P14.7, rm-live L22 | RM sends it; live shows it from L22 |
+| PH-01 | Photo storage, settings, JPEG metadata strip, disk guard (new in RM 3; rm had no photos) | P13.1 | Done |
+| PH-02 | Car photos at registration, check-in and tech; opt-out per entry (new) | P13.2 | Done |
+| PH-03 | Saved car photos on members' cars (new) | P13.3 | Done |
+| PH-04 | Event photo uploads, Photo PIN, Photographer role, photo sign (new) | P13.4 | Done |
+| PH-05 | Check photos (approve, hide, reject, block) and public Photos page (new) | P13.5 | Done |
+| PH-06 | Photo copies: USB live backup, event zip, doctor line (new) | P13.6 | Done; standby fetch waits for P12.7 |
+| PH-07 | Photos to live.axti.me: gallery, private photo backups, originals cleared, fetch from live (new) | P13.7, rm-live L18–L21 | Done |
+| PH-08 | Photos guide `docs/photos.md` with a sample waiver notice (new) | P13.8 | Done |
 
 ---
 

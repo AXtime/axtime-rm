@@ -209,6 +209,7 @@ Trigger-fed `photo` change kind (new migration), `wire.js` photo fields, photo s
 
 ### P13.8 — Docs
 `docs/photos.md` (setting up photos, the QR sign, approving, privacy and a sample notice), in the docs site sidebar and `docs/README.md`; `docs/features.md` Photos section; feature-parity rows (new IDs, rm had none); CHANGELOG.
+*As built:* `docs/photos.md` covers the settings, car photos, uploads (sign, Photo PIN, Photographer), Check photos, where photos are kept, live.axti.me (gallery, private backups, Fetch photos from live) and privacy with a sample waiver notice (not legal advice). `docs/features.md` already described each photo screen where it sits (phases 13.2 to 13.7), so it links the guide rather than adding a separate section. Feature-parity rows PH-01 to PH-08.
 
 ---
 

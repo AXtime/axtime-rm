@@ -13,6 +13,7 @@ Guides for running AXti.me RM at your events. They're published at **[docs.axti.
 - [Features by screen](features.md): what each event-day role sees and does.
 - [Results exports](exports.md): CSV and HTML files of an event's results.
 - [Multi-day events](multi-day-events.md): one competition over two or more days, with combined results.
+- [Photos](photos.md): car photos, event photos from phones, approving them, privacy and live.axti.me.
 - [Backup and restore](backup-restore.md)
 - [Troubleshooting](troubleshooting.md)
 
