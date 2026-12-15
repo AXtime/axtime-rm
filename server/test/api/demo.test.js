@@ -102,12 +102,10 @@ test('GET /demo is public and lists the logins only for the owner', async (t) =>
 
 test('GET /demo on a public demo lists the PINs for everyone, for the Demo guide, but no logins', async (t) => {
   const { url, demo } = await setup(t, { publicDemo: true });
-  const anon = apiClient(url);
-  const before = await anon.get('/demo');
-  assert.equal(before.body.publicDemo, true);
-  assert.equal(before.body.pins, undefined, 'no PINs before there is a demo club');
+  // Added before the first request: a kept-alive connection left idle while the demo is built
+  // (over 5 s on Windows CI) is closed by the server and fails the next request.
   assert.equal((await demo.add({ today: '2026-06-13' })).ok, true);
-  const res = await anon.get('/demo');
+  const res = await apiClient(url).get('/demo');
   assert.equal(res.status, 200);
   assert.equal(res.body.publicDemo, true);
   assert.deepEqual(
@@ -117,6 +115,13 @@ test('GET /demo on a public demo lists the PINs for everyone, for the Demo guide
   assert.equal(res.body.pins.length, 6);
   assert.equal(res.body.logins, undefined);
   assert.equal(res.body.password, undefined);
+});
+
+test('GET /demo on a public demo with no demo club yet lists no PINs', async (t) => {
+  const { url } = await setup(t, { publicDemo: true });
+  const res = await apiClient(url).get('/demo');
+  assert.equal(res.body.publicDemo, true);
+  assert.equal(res.body.pins, undefined);
 });
 
 test('POST /demo: owner only, validated, added once', async (t) => {
