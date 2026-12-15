@@ -18,9 +18,9 @@ const PASSWORD = 'a long test password';
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ backups?: any, pause?: () => Promise<void> }} [options]
+ * @param {{ backups?: any, pause?: () => Promise<void>, publicDemo?: boolean }} [options]
  */
-async function setup(t, { backups, pause = async () => {} } = {}) {
+async function setup(t, { backups, pause = async () => {}, publicDemo = false } = {}) {
   const db = testDb(t, { clock: Date.now });
   const hub = createHub();
   const timing = createTimingService({ db, hub });
@@ -56,6 +56,7 @@ async function setup(t, { backups, pause = async () => {} } = {}) {
     demo,
     demoTimer,
     backups,
+    publicDemo,
   });
   const url = await listen(t, app);
   const real = aClub(db, { shortName: 'real' });
@@ -69,7 +70,7 @@ async function setup(t, { backups, pause = async () => {} } = {}) {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     return api;
   };
-  return { db, url, loginAs, demoTimer };
+  return { db, url, loginAs, demo, demoTimer };
 }
 
 test('GET /demo is public and lists the logins only for the owner', async (t) => {
@@ -86,6 +87,7 @@ test('GET /demo is public and lists the logins only for the owner', async (t) =>
   assert.equal(pub.body.demo.shortName, 'demo');
   assert.equal(pub.body.logins, undefined);
   assert.equal(pub.body.pins, undefined);
+  assert.equal(pub.body.publicDemo, false);
   const mine = await owner.get('/demo');
   assert.equal(mine.body.password, DEMO_PASSWORD);
   assert.ok(mine.body.logins.some((/** @type {any} */ l) => l.username === 'demo-admin'));
@@ -96,6 +98,25 @@ test('GET /demo is public and lists the logins only for the owner', async (t) =>
   // The demo club's own admin does, and can sign in with the demo password.
   const demoAdmin = await loginAs('demo-admin', DEMO_PASSWORD);
   assert.ok((await demoAdmin.get('/demo')).body.logins);
+});
+
+test('GET /demo on a public demo lists the PINs for everyone, for the Demo guide, but no logins', async (t) => {
+  const { url, demo } = await setup(t, { publicDemo: true });
+  const anon = apiClient(url);
+  const before = await anon.get('/demo');
+  assert.equal(before.body.publicDemo, true);
+  assert.equal(before.body.pins, undefined, 'no PINs before there is a demo club');
+  assert.equal((await demo.add({ today: '2026-06-13' })).ok, true);
+  const res = await anon.get('/demo');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.publicDemo, true);
+  assert.deepEqual(
+    res.body.pins.find((/** @type {any} */ p) => p.role === 'car_queuer'),
+    { role: 'car_queuer', pin: '333333' },
+  );
+  assert.equal(res.body.pins.length, 6);
+  assert.equal(res.body.logins, undefined);
+  assert.equal(res.body.password, undefined);
 });
 
 test('POST /demo: owner only, validated, added once', async (t) => {

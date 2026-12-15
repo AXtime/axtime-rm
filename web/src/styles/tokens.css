@@ -52,6 +52,10 @@
   /* Car photo thumbnails on the volunteer lists (P13.2), the size of a tap target. */
   --photo-thumb-size: 44px;
   --photo-view-max-height: 70dvh;
+  /* The Demo guide panel on a public demo: docked beside the page on a laptop, a bottom sheet on
+     a phone. */
+  --demo-guide-width: 22rem;
+  --demo-guide-sheet-height: 55dvh;
 
   /* Overlays. */
   --shadow-2: 0 4px 16px rgb(0 0 0 / 0.15);
