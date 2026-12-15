@@ -38,7 +38,7 @@ Results, run lists and the announcer screens need no PIN.
 A small Linux machine is enough: RM runs on a Raspberry Pi. Any cloud server with 1 GB of memory and Ubuntu or Debian works (for example, the smallest AWS Lightsail plan). Keep it on its own machine, not on a server that runs other services, so nothing a visitor does can reach them.
 
 1. **Point the name at the machine.** Add an `A` record (and `AAAA` for IPv6) for the demo's name, such as `demo.axti.me`, to the machine's address. Allow ports 80 and 443 in the machine's firewall, and nothing else besides SSH. (Using a Cloudflare Tunnel instead, step 4? Skip this step: the tunnel makes the DNS record, and the firewall allows only SSH.)
-2. **Install RM as a service.** Download the Linux executable from the [releases page](https://github.com/AXtime/axtime-rm/releases), unpack it and run `sudo ./axtime install-service`, as in the [quick start](quick-start.md). The data lives in `/var/lib/axtime`.
+2. **Install RM as a service.** On a cloud server's minimal Ubuntu, first run `sudo apt-get install -y libatomic1`: the executable needs it, and it isn't there by default. Download the Linux executable from the [releases page](https://github.com/AXtime/axtime-rm/releases), unpack it and run `sudo ./axtime install-service`, as in the [quick start](quick-start.md). The data lives in `/var/lib/axtime`.
 3. **Turn on the public demo.** Edit `/var/lib/axtime/axtime.config.json` and add:
 
    ```json
