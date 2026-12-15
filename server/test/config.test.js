@@ -188,6 +188,23 @@ test('mdnsName must be a host name label, or empty to turn it off', (t) => {
   }
 });
 
+test('AXTIME_MDNS_NAME overrides the file, and set but empty turns axtime.local off', (t) => {
+  for (const [value, want] of [
+    ['axtime-2', 'axtime-2'],
+    ['', ''],
+    [undefined, 'axtime'],
+  ]) {
+    const dataDir = tempDir(t);
+    const env = { AXTIME_DATA_DIR: dataDir, AXTIME_MDNS_NAME: value };
+    assert.equal(loadConfig({ env }).mdnsName, want, String(value));
+  }
+  const dataDir = tempDir(t);
+  assert.throws(
+    () => loadConfig({ env: { AXTIME_DATA_DIR: dataDir, AXTIME_MDNS_NAME: 'a.local' } }),
+    /AXTIME_MDNS_NAME must be letters/,
+  );
+});
+
 test('a config file that is not JSON fails with the file name', (t) => {
   const dataDir = tempDir(t);
   writeFileSync(path.join(dataDir, CONFIG_FILE_NAME), '{ port: 3000 ');

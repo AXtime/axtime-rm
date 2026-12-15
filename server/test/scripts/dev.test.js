@@ -65,11 +65,15 @@ test('the committed profiles hold only known settings and give each instance its
     [...readFileSync(new URL('example.env', dir), 'utf8').matchAll(/AXTIME_\w+/g)].map((m) => m[0]),
   );
   const ports = new Set(['5181', '5173']);
-  for (const name of readdirSync(dir).filter((f) => f.endsWith('.env') && f !== 'example.env')) {
+  for (const name of readdirSync(dir).filter(
+    (f) => f.endsWith('.env') && !f.endsWith('.local.env') && f !== 'example.env',
+  )) {
     const vars = parseEnv(readFileSync(new URL(name, dir), 'utf8'));
     for (const key of Object.keys(vars))
       assert.ok(known.has(key), `${name}: ${key} is not in example.env`);
     assert.ok(vars.AXTIME_DATA_DIR?.startsWith('data-'), `${name} needs its own data-* folder`);
+    // The usual dev server answers for axtime.local; a second instance must not too.
+    assert.ok(vars.AXTIME_PUBLIC_DEMO === '1' || vars.AXTIME_MDNS_NAME === '', `${name}: mDNS on`);
     for (const port of [vars.AXTIME_PORT, vars.AXTIME_DEV_WEB_PORT]) {
       assert.ok(port && !ports.has(port), `${name}: port ${port} is missing or already used`);
       ports.add(port);
