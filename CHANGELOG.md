@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [3.0.0-alpha.4] - 2026-12-15
+Fourth alpha of RM 3. Still for testing only: keep RM 2 for race day. New since alpha.3: photos. Clubs can turn on car photos at registration, check-in and tech, event photo uploads from anyone at the event (with approval, a Photographer role and a photo sign), public photo galleries, photo copies on the USB live backup, photos sent to live.axti.me with the results, encrypted photo backups on live, and a photos guide.
+
 ### Added
 - **Public demo server:** `"publicDemo": true` (or `AXTIME_PUBLIC_DEMO=1`) runs RM on the internet with only the demo club, for app reviewers and clubs trying RM (demo.axti.me). It adds the demo club by itself, keeps the demo timer running and starts the day again after the last heat and at midnight; password sign-in, the setup wizard, photo uploads, live.axti.me and MotorsportReg are off, and people sign in with the event PINs. `"trustProxy": true` (`AXTIME_TRUST_PROXY=1`) counts each visitor by the address a reverse proxy on the same computer (Caddy) passes on. Guide: [docs/public-demo.md](docs/public-demo.md).
 - **Photo backup fixes (phase 13, P13.7):** RM now tells which club on live its photo backups belong to from live itself, so pasting a key or relinking after a disconnect is handled: the same club keeps what it has, another club gets everything again. A file taken off live's backups is sent again when a later photo has the same bytes, and the Backups page stops checking a photo fetch once you leave it.
