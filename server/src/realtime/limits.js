@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { addressKey } from '../auth/rateLimit.js';
+import { addressKey, clientAddress } from '../auth/rateLimit.js';
 
 const MINUTE = 60_000;
 
@@ -21,13 +21,13 @@ export const RATE_LIMITED = 'rate_limited';
  * network error to socket.io-client, which tries again with its usual backoff, so a phone that
  * was refused gets in once there's room.
  *
- * @param {Pick<import('../auth/rateLimit.js').Limits, 'socketsPerAddress' | 'socketConnectsPerMinute' | 'socketJoinsPerMinute'>} limits
+ * @param {Pick<import('../auth/rateLimit.js').Limits, 'socketsPerAddress' | 'socketConnectsPerMinute' | 'socketJoinsPerMinute' | 'trustProxy'>} limits
  *   0 turns one off.
  * @param {object} [options]
  * @param {() => number} [options.clock]
  */
 export function socketLimits(
-  { socketsPerAddress, socketConnectsPerMinute, socketJoinsPerMinute },
+  { socketsPerAddress, socketConnectsPerMinute, socketJoinsPerMinute, trustProxy = false },
   { clock = Date.now } = {},
 ) {
   /** Connections open now, per address. @type {Map<string, number>} */
@@ -65,7 +65,7 @@ export function socketLimits(
      * @param {import('node:http').IncomingMessage} req The handshake request.
      */
     allow(req) {
-      const key = addressKey(req.socket.remoteAddress);
+      const key = addressKey(clientAddress(req, trustProxy));
       if (socketsPerAddress > 0 && (open.get(key) ?? 0) >= socketsPerAddress) return false;
       if (socketConnectsPerMinute > 0) {
         const window = windowOf(key);
@@ -77,10 +77,13 @@ export function socketLimits(
 
     /**
      * Count an engine connection while it's open (`io.engine.on('connection', …)`).
-     * @param {{ remoteAddress: string, once: (event: 'close', fn: () => void) => unknown }} raw
+     * @param {{ remoteAddress: string, request?: import('node:http').IncomingMessage, once: (event: 'close', fn: () => void) => unknown }} raw
+     *   `request` is the handshake (engine.io keeps it), for the address behind a proxy.
      */
     track(raw) {
-      const key = addressKey(raw.remoteAddress);
+      const key = addressKey(
+        raw.request ? clientAddress(raw.request, trustProxy) : raw.remoteAddress,
+      );
       open.set(key, (open.get(key) ?? 0) + 1);
       raw.once('close', () => {
         const left = (open.get(key) ?? 1) - 1;

@@ -38,6 +38,7 @@ import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createLiveLink } from './services/liveLink.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
+import { createPublicDemo } from './services/publicDemo.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
@@ -156,6 +157,8 @@ export async function startServer({
     db: openDb,
     timing,
     uploadsDir: path.join(config.dataDir, 'uploads'),
+    // A public demo has no owner: the demo club is its only club.
+    requireSetup: !config.publicDemo,
   });
   const demoTimer = createDemoTimer({
     db: openDb,
@@ -163,6 +166,10 @@ export async function startServer({
     demoClubId: () => demo.status()?.clubId ?? null,
     log,
   });
+  // A public demo keeps its demo club fresh and running by itself (docs/public-demo.md).
+  const publicDemo = config.publicDemo
+    ? createPublicDemo({ db: openDb, demo, demoTimer, log })
+    : null;
   const capturesDir = path.join(config.dataDir, 'captures');
   // Live results sync (phase 10): sends only for clubs with a key and events someone published.
   const sync = createSync({ db: openDb });
@@ -307,6 +314,7 @@ export async function startServer({
     version: VERSION,
     sync,
     liveEnabled: config.liveEnabled,
+    publicDemo: config.publicDemo,
   });
   const limits = limitsOf(config);
   const app = createApp({
@@ -338,6 +346,8 @@ export async function startServer({
     msr,
     usbBackup: usb,
     limits,
+    publicDemo: config.publicDemo,
+    trustProxy: config.trustProxy,
     server: {
       dataDir: config.dataDir,
       install: machine,
@@ -386,6 +396,10 @@ export async function startServer({
   // timer problem only shows up on the Hardware page and in the log.
   await hardware.start();
   usb.start();
+  if (publicDemo) {
+    log.info('Public demo: password sign-in, setup and photo uploads are off');
+    void publicDemo.start();
+  }
   // With live.axti.me turned off in the config, nothing is sent (P10.7).
   if (config.liveEnabled) {
     syncSender.start();
@@ -410,6 +424,7 @@ export async function startServer({
       clearInterval(hourly);
       clearInterval(statusTimer);
       responder?.stop();
+      publicDemo?.stop();
       demoTimer.stop();
       updates.stop();
       await syncSender.stop();

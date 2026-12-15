@@ -57,6 +57,7 @@ export const CAPABILITIES = Object.freeze([
  * @property {string} api The API's base path.
  * @property {readonly string[]} capabilities
  * @property {ConnectEvent | null} liveEvent
+ * @property {boolean} publicDemo True on a public demo (demo.axti.me): made-up data, PINs only.
  */
 
 /**
@@ -65,9 +66,10 @@ export const CAPABILITIES = Object.freeze([
  * @param {string} deps.version
  * @param {ReturnType<typeof import('./sync.js').createSync>} [deps.sync]
  * @param {boolean} [deps.liveEnabled] False when live.axti.me is turned off on this computer.
+ * @param {boolean} [deps.publicDemo] A public demo (`config.publicDemo`).
  * @returns {() => ConnectInfo}
  */
-export function createConnectInfo({ db, version, sync, liveEnabled = true }) {
+export function createConnectInfo({ db, version, sync, liveEnabled = true, publicDemo = false }) {
   const events = eventsRepo(db);
   const clubs = clubsRepo(db);
   const runGroups = runGroupsRepo(db);
@@ -112,6 +114,7 @@ export function createConnectInfo({ db, version, sync, liveEnabled = true }) {
       api: '/api/v1',
       capabilities: CAPABILITIES,
       liveEvent,
+      publicDemo,
     };
   };
 }

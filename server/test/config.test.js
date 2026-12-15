@@ -31,6 +31,8 @@ test('first run creates the config file with defaults in ./data', (t) => {
     rateLimit: DEFAULT_REQUESTS_PER_MINUTE,
     sessionRateLimit: DEFAULT_SESSION_REQUESTS_PER_MINUTE,
     socketsPerAddress: DEFAULT_SOCKETS_PER_ADDRESS,
+    publicDemo: false,
+    trustProxy: false,
     dataDir: path.join(cwd, 'data'),
   });
   const written = JSON.parse(readFileSync(path.join(cwd, 'data', CONFIG_FILE_NAME), 'utf8'));
@@ -58,6 +60,8 @@ test('the config file overrides defaults and env vars override the file', (t) =>
     rateLimit: DEFAULT_REQUESTS_PER_MINUTE,
     sessionRateLimit: DEFAULT_SESSION_REQUESTS_PER_MINUTE,
     socketsPerAddress: DEFAULT_SOCKETS_PER_ADDRESS,
+    publicDemo: false,
+    trustProxy: false,
     dataDir,
   });
 
@@ -92,6 +96,8 @@ test('the config file overrides defaults and env vars override the file', (t) =>
     rateLimit: 0,
     sessionRateLimit: 100,
     socketsPerAddress: 5,
+    publicDemo: false,
+    trustProxy: false,
     dataDir,
   });
 });
@@ -188,5 +194,28 @@ test('a config file that is not JSON fails with the file name', (t) => {
   assert.throws(
     () => loadConfig({ env: { AXTIME_DATA_DIR: dataDir } }),
     (err) => err instanceof ConfigError && err.message.includes(CONFIG_FILE_NAME),
+  );
+});
+
+test('a public demo turns off live.axti.me, MotorsportReg, updates and axtime.local', (t) => {
+  const cwd = tempDir(t);
+  const dir = path.join(cwd, 'data');
+  loadConfig({ env: {}, cwd });
+  writeFileSync(
+    path.join(dir, CONFIG_FILE_NAME),
+    JSON.stringify({ liveEnabled: true, msrEnabled: true, updatesEnabled: true }),
+  );
+  const config = loadConfig({ env: { AXTIME_PUBLIC_DEMO: '1', AXTIME_TRUST_PROXY: 'true' }, cwd });
+  assert.equal(config.publicDemo, true);
+  assert.equal(config.trustProxy, true);
+  assert.equal(config.liveEnabled, false);
+  assert.equal(config.msrEnabled, false);
+  assert.equal(config.updatesEnabled, false);
+  assert.equal(config.mdnsName, '');
+
+  assert.throws(
+    () => loadConfig({ env: { AXTIME_PUBLIC_DEMO: 'yes' }, cwd }),
+    (err) =>
+      err instanceof ConfigError && /AXTIME_PUBLIC_DEMO must be true or false/.test(err.message),
   );
 });

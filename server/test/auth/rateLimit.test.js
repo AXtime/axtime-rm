@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
-import { LOGINS_PER_MINUTE } from '../../src/auth/rateLimit.js';
+import { clientAddress, LOGINS_PER_MINUTE } from '../../src/auth/rateLimit.js';
 import { aClub, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
@@ -109,4 +109,21 @@ test('a rate limit of 0 turns every limit off', async (t) => {
   const me = await device.get('/auth/me');
   assert.equal(me.status, 200);
   assert.equal(me.headers.get('ratelimit'), null);
+});
+
+test('clientAddress believes X-Forwarded-For only from a proxy on this computer, when trusted', () => {
+  const via = (remoteAddress, header) => ({
+    socket: { remoteAddress },
+    headers: header === undefined ? {} : { 'x-forwarded-for': header },
+  });
+  // Not trusted: the header is anyone's to send.
+  assert.equal(clientAddress(via('127.0.0.1', '203.0.113.9'), false), '127.0.0.1');
+  // Trusted, from the proxy: the last address, the one the proxy added.
+  assert.equal(clientAddress(via('127.0.0.1', '10.0.0.1, 203.0.113.9'), true), '203.0.113.9');
+  assert.equal(clientAddress(via('::1', '2001:db8::5'), true), '2001:db8::5');
+  assert.equal(clientAddress(via('::ffff:127.0.0.1', '203.0.113.7'), true), '203.0.113.7');
+  // Trusted, but straight from the internet: the header is ignored.
+  assert.equal(clientAddress(via('198.51.100.4', '203.0.113.9'), true), '198.51.100.4');
+  // From the proxy without a header: the proxy's own address.
+  assert.equal(clientAddress(via('127.0.0.1'), true), '127.0.0.1');
 });

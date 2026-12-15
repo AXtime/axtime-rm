@@ -8,6 +8,7 @@ Guides for running AXti.me RM at your events. They're published at **[docs.axti.
 - [Event-day network](event-network.md): the Wi-Fi the timing computer and phones need.
 - [Timing hardware](timing-hardware.md): which timers work and how to connect them.
 - [The demo club](demo.md): a made-up club with a live event, to click through every screen.
+- [Public demo server](public-demo.md): running the demo club on the internet (demo.axti.me) for app reviewers and clubs trying RM.
 
 ## Running events
 - [Features by screen](features.md): what each event-day role sees and does.
