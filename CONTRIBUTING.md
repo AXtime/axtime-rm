@@ -42,6 +42,25 @@ Useful scripts:
 | `npm run check` | lint, SPDX headers, typecheck, tests and dependency licenses (what CI runs) |
 | `npm run build` | Production build of the web app |
 
+### Settings profiles
+To run RM with other settings (another data folder, port, the public demo…), put `AXTIME_*` variables in a file instead of typing them each time:
+
+| Command | Settings from |
+|---|---|
+| `npm run dev` | `.env` in the checkout, if there is one (not committed) |
+| `npm run dev -- --env demo` | `env/demo.env`, with your own `env/demo.local.env` (not committed) over it |
+| `npm run dev -- --env path/to/my.env` | that file |
+
+Committed profiles, each with its own data folder (`data-<name>/`, not committed) and ports, so they run beside your usual `npm run dev`:
+
+| Profile | What it is | Open |
+|---|---|---|
+| `demo` | The public demo (demo.axti.me): only the demo club, no sign-in | http://localhost:5193 |
+| `second-club` | A fresh second install: the setup wizard on first start | http://localhost:5175 |
+| `live-local` | Sends live results to an RM Live dev server on this computer (AXtime/rm-live on port 3000) | http://localhost:5177 |
+
+[`env/example.env`](env/example.env) lists every setting; copy it to `.env` or `env/<name>.local.env` for your own. Variables set in your shell win over the files, and the files win over `axtime.config.json` in the data folder. `AXTIME_DEV_WEB_PORT` moves the Vite dev server (default 5173). To run a built app with a profile, use Node's own flag: `node --env-file=env/demo.env server/src/index.js`. Never put real passwords or club keys in a committed profile.
+
 No timing hardware? Use **replay mode** with the recorded captures in `server/test/fixtures/hardware/` (Phase 5), or the manual timer page.
 
 ## Making a change

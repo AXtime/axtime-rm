@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 data/
+/data-*/
 *.db
 *.db-wal
 *.db-shm
@@ -9,6 +10,7 @@ axtime.config.json
 *.axtbak
 .env
 .env.*
+env/*.local.env
 .DS_Store
 Thumbs.db
 playwright-report/

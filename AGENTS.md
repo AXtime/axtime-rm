@@ -59,7 +59,7 @@ web/test/e2e/  Playwright
 | Task | Command |
 |---|---|
 | Install | `npm ci` |
-| Dev (server + web, watch mode) | `npm run dev` |
+| Dev (server + web, watch mode) | `npm run dev` (settings from `.env`; a profile: `npm run dev -- --env demo` reads `env/demo.env` and `env/demo.local.env`, see CONTRIBUTING) |
 | All unit/integration tests | `npm test` (with coverage into `coverage/lcov.info`, as CI sends to Codecov: `npm run test:coverage`) |
 | One test file | `node --test server/test/domain/scoring/rankings.test.js` |
 | Tests matching a name | `node --test --test-name-pattern="reset finish" server/test` |

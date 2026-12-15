@@ -41,7 +41,8 @@ const target =
 export default defineConfig({
   plugins: [vue(), serviceWorker()],
   server: {
-    port: 5173,
+    // AXTIME_DEV_WEB_PORT lets a second dev instance run beside the first (env/*.env profiles).
+    port: Number(process.env.AXTIME_DEV_WEB_PORT) || 5173,
     strictPort: true,
     proxy: {
       '/api': { target },

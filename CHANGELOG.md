@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- **Settings profiles for development:** `npm run dev` reads `AXTIME_*` settings from a `.env` file in the checkout, and `npm run dev -- --env <name>` from `env/<name>.env` plus your own `env/<name>.local.env` (not committed). Profiles come for the public demo (`demo`), a fresh second install (`second-club`) and sending to an RM Live dev server (`live-local`), each with its own data folder and ports so they run beside your usual dev server; `env/example.env` lists every setting. `AXTIME_DEV_WEB_PORT` moves the Vite dev server. Shell variables win over the files, and the files over `axtime.config.json`. Only for working on RM: the app itself doesn't read these files.
 - **Demo guide on a public demo:** on a public demo server (`publicDemo`), every page has a **Demo guide** panel, docked beside the page on a laptop and a sheet over the bottom on a phone. It says the data is made up and when the day starts again, lists each event-day role with its PIN, a line on what to do there and a **Sign in** button, suggests a short tour (live results in a new tab, queue a car, watch it finish, add a cone), and tips how to see two roles update live. Closing it is remembered on the device; a **Demo guide** button brings it back. `GET /demo` says `publicDemo` and, there, lists the event PINs for everyone. Never shown on a club's own RM.
 
 ## [3.0.0-alpha.4] - 2026-12-15
