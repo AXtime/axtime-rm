@@ -22,6 +22,9 @@ const toasts = useToastsStore();
 /** The role being signed in, while it is. */
 const signingIn = ref('');
 
+/** How often the guide reads the demo again on a public demo. */
+const DEMO_GUIDE_REFRESH_MS = 60_000;
+
 /** @type {Storage | null} */
 let storage = null;
 try {
@@ -57,10 +60,14 @@ const nameOf = (role) => roles.value.find((r) => r.role === role)?.name ?? role;
  * @param {{ role: string, pin: string, name: string }} r
  */
 async function signIn(r) {
-  const eventId = club.value?.todayEventId;
-  if (!eventId || signingIn.value) return;
+  if (signingIn.value) return;
   signingIn.value = r.role;
   try {
+    // The demo starts the day again after the last heat, often with a new event: sign in to
+    // today's event as it is now, not as it was when the page opened.
+    await demo.load({ force: true });
+    const eventId = club.value?.todayEventId;
+    if (!eventId) throw new Error('The demo is starting again. Try again in a moment.');
     await auth.workerLogin(eventId, { role: r.role, pin: r.pin });
     const home = ROLE_HOME[/** @type {keyof typeof ROLE_HOME} */ (r.role)];
     await router.push(home ? `${eventPath.value}/${home}` : eventPath.value);
@@ -83,11 +90,21 @@ async function setOpen(value) {
 function onStorage(e) {
   if (e.key === DEMO_GUIDE_KEY || e.key === null) open.value = demoGuideOpen(storage);
 }
+/** @type {ReturnType<typeof setInterval> | undefined} */
+let poll;
 onMounted(() => {
   demo.load().catch(() => {});
   window.addEventListener('storage', onStorage);
+  // On a public demo, look again now and then, so the links follow the day when it starts again
+  // (and the guide appears if the page opened while the demo was being made).
+  poll = setInterval(() => {
+    if (demo.info?.publicDemo && !signingIn.value) demo.load({ force: true }).catch(() => {});
+  }, DEMO_GUIDE_REFRESH_MS);
 });
-onBeforeUnmount(() => window.removeEventListener('storage', onStorage));
+onBeforeUnmount(() => {
+  window.removeEventListener('storage', onStorage);
+  clearInterval(poll);
+});
 </script>
 
 <template>
