@@ -137,6 +137,7 @@ export default defineConfig({
           { text: 'Event-day network', link: '/event-network' },
           { text: 'Timing hardware', link: '/timing-hardware' },
           { text: 'The demo club', link: '/demo' },
+          { text: 'Public demo server', link: '/public-demo' },
         ],
       },
       {

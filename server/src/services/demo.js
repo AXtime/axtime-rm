@@ -106,6 +106,8 @@ const PAUSE_EVERY = 20;
  * @param {number} [deps.members] How many members (a smaller club makes tests quicker).
  * @param {() => Promise<void>} [deps.pause] Called every few runs while adding, so a server
  *   keeps answering other requests (the whole season takes several seconds, longer on a Pi).
+ * @param {boolean} [deps.requireSetup] False lets the demo be added before the setup wizard: a
+ *   public demo (`config.publicDemo`) has no owner and never shows the wizard.
  */
 export function createDemoService({
   db,
@@ -115,6 +117,7 @@ export function createDemoService({
   uploadsDir,
   members: memberCount = DEMO_MEMBERS,
   pause = () => new Promise((resolve) => setImmediate(resolve)),
+  requireSetup = true,
 }) {
   const settings = settingsRepo(db);
   const clubs = clubsRepo(db);
@@ -155,7 +158,7 @@ export function createDemoService({
      * @returns {Promise<{ ok: boolean, added: boolean, message: string, status: DemoStatus | null }>}
      */
     async add({ today }) {
-      if (usersRepo(db).count() === 0) {
+      if (requireSetup && usersRepo(db).count() === 0) {
         return {
           ok: false,
           added: false,

@@ -17,6 +17,8 @@ import { authOf } from './middleware.js';
  * @property {number} socketsPerAddress Realtime connections open at once per address.
  * @property {number} socketConnectsPerMinute New realtime connections a minute per address.
  * @property {number} socketJoinsPerMinute Stream joins a minute one realtime connection may send.
+ * @property {boolean} [trustProxy] Realtime connections from this computer are counted by their
+ *   X-Forwarded-For address (a reverse proxy in front of RM, `config.trustProxy`).
  */
 
 /**
@@ -39,16 +41,18 @@ export const SOCKET_JOINS_PER_MINUTE = 120;
 /**
  * The limits for a config. `rateLimit: 0` is the one switch that turns every limit off (the
  * load-test bench and the e2e server, whose traffic all comes from one address).
- * @param {{ rateLimit?: number, sessionRateLimit?: number, socketsPerAddress?: number }} [config]
+ * @param {{ rateLimit?: number, sessionRateLimit?: number, socketsPerAddress?: number, trustProxy?: boolean }} [config]
  * @returns {Limits}
  */
 export function limitsOf({
   rateLimit = DEFAULT_REQUESTS_PER_MINUTE,
   sessionRateLimit = DEFAULT_SESSION_REQUESTS_PER_MINUTE,
   socketsPerAddress = DEFAULT_SOCKETS_PER_ADDRESS,
+  trustProxy = false,
 } = {}) {
   const on = rateLimit > 0;
   return {
+    trustProxy,
     anonymous: rateLimit,
     session: on ? sessionRateLimit : 0,
     logins: on ? LOGINS_PER_MINUTE : 0,
@@ -72,9 +76,32 @@ export function addressKey(ip) {
   return ipKeyGenerator(ip ?? '', false);
 }
 
+const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
+
 /**
- * Settings both limiters share. RM is reached directly, never through a proxy, so a client's
- * X-Forwarded-For header is ignored (`trust proxy` is off) and not worth a warning in the log.
+ * The address a request comes from. Behind a reverse proxy on this computer (`trustProxy`, the
+ * public demo behind Caddy), a request from this computer is the proxy's, and the visitor's address
+ * is the last one in X-Forwarded-For (the one the proxy added), as Express's `trust proxy`
+ * 'loopback' works out `req.ip`. Otherwise the header is ignored: anyone can send it.
+ * @param {{ socket?: { remoteAddress?: string }, headers?: Record<string, string | string[] | undefined> }} req
+ * @param {boolean} [trustProxy]
+ * @returns {string | undefined}
+ */
+export function clientAddress(req, trustProxy = false) {
+  const remote = req.socket?.remoteAddress;
+  if (!trustProxy || !remote || !LOOPBACK.test(remote)) return remote;
+  const header = req.headers?.['x-forwarded-for'];
+  const list = (Array.isArray(header) ? header.join(',') : (header ?? ''))
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return list.at(-1) ?? remote;
+}
+
+/**
+ * Settings both limiters share. RM is usually reached directly, so a client's
+ * X-Forwarded-For header is ignored (`trust proxy` is off unless `config.trustProxy`) and not worth
+ * a warning in the log.
  * @param {string} message
  * @param {import('../api/errors.js').ErrorCode} code
  */

@@ -25,6 +25,8 @@ export const DEMO_TIMER_CONE_DELAY_MS = 3_000;
 /** Runs per driver per heat when the event sets no limit. */
 const RUNS_WITHOUT_LIMIT = 4;
 export const DEMO_TIMER_SPEEDS = Object.freeze([1, 2, 5]);
+/** The timer's note once every heat of the event has had its runs. */
+export const DEMO_TIMER_EVENT_OVER = 'Today’s event is over: every heat has had its runs.';
 
 const WHO = Object.freeze({ actor: 'demo-timer', source: /** @type {const} */ ('replay') });
 
@@ -206,7 +208,7 @@ export function createDemoTimer({
       startCar(event.id, entries, eventRuns, onCourse);
     } else if (queued.length === 0 && onCourse === 0 && conesDue === 0) {
       // The heat is done once its last car is in and its cones are called.
-      if (!nextHeat(event)) return stop('Today’s event is over: every heat has had its runs.');
+      if (!nextHeat(event)) return stop(DEMO_TIMER_EVENT_OVER);
     }
     later(tick, DEMO_TIMER_START_GAP_MS / status.speed);
   }

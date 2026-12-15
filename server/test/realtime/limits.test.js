@@ -118,3 +118,24 @@ test('a rate limit of 0 turns the realtime limits off too', async (t) => {
   });
   for (let i = 0; i < 3; i++) assert.equal(await outcome(client(t, url)), true);
 });
+
+test('behind a trusted proxy, each visitor’s connections are counted by their own address', () => {
+  const limiter = socketLimits({
+    socketsPerAddress: 1,
+    socketConnectsPerMinute: 0,
+    socketJoinsPerMinute: 0,
+    trustProxy: true,
+  });
+  /** @param {string} visitor */
+  const viaProxy = (visitor) =>
+    /** @type {import('node:http').IncomingMessage} */ (
+      /** @type {unknown} */ ({
+        socket: { remoteAddress: '127.0.0.1' },
+        headers: { 'x-forwarded-for': visitor },
+      })
+    );
+  assert.equal(limiter.allow(viaProxy('203.0.113.1')), true);
+  limiter.track({ ...engineSocket('127.0.0.1'), request: viaProxy('203.0.113.1') });
+  assert.equal(limiter.allow(viaProxy('203.0.113.1')), false, 'that visitor is at the limit');
+  assert.equal(limiter.allow(viaProxy('203.0.113.2')), true, 'another visitor still gets in');
+});

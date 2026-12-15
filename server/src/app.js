@@ -25,6 +25,7 @@ import { msrRouter } from './api/msr.js';
 import { multiDayRouter } from './api/multiDay.js';
 import { participantsRouter } from './api/participants.js';
 import { photosRouter } from './api/photos.js';
+import { publicDemoGuard } from './api/publicDemo.js';
 import { rmImportRouter } from './api/rmImport.js';
 import { seasonsRouter } from './api/seasons.js';
 import { serverRouter } from './api/server.js';
@@ -126,6 +127,10 @@ const CONTENT_SECURITY_POLICY = [
  *   not given (`auth/rateLimit.js`).
  * @param {import('./services/photos.js').PhotoFiles} [deps.photoFiles] Where photos are kept
  *   (phase-13); `index.js` passes the data folder's. Without it the photo routes aren't mounted.
+ * @param {boolean} [deps.publicDemo] A public demo on the internet (`config.publicDemo`): password
+ *   sign-in, setup, photo uploads and the demo controls are refused (`api/publicDemo.js`).
+ * @param {boolean} [deps.trustProxy] Behind a reverse proxy on this computer (`config.trustProxy`):
+ *   `req.ip` is the visitor's address from X-Forwarded-For.
  * @param {(api: import('express').Router) => void} [deps.mountApi] Hook for later chunks and tests
  *   to add routes under `/api/v1`.
  * @returns {import('express').Express}
@@ -184,11 +189,14 @@ export function createApp({
   limits = limitsOf(),
   mountApi,
   connectInfo,
+  publicDemo = false,
+  trustProxy = false,
 }) {
   const startedAt = clock();
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', false);
+  // Only a proxy on this computer is believed (Caddy in front of a public demo).
+  app.set('trust proxy', trustProxy ? 'loopback' : false);
 
   app.use(securityHeaders);
   app.use(compression());
@@ -208,7 +216,7 @@ export function createApp({
   api.use(healthRouter({ version, clock, startedAt, getDbInfo }));
   api.use(lanRouter({ getLanUrls, getMdnsUrl }));
   const connect =
-    connectInfo ?? (db ? createConnectInfo({ db, version, sync, liveEnabled }) : null);
+    connectInfo ?? (db ? createConnectInfo({ db, version, sync, liveEnabled, publicDemo }) : null);
   if (connect) api.use(connectRouter({ connectInfo: connect }));
   // While a restore swaps the database, everything else waits (health still answers). Requests
   // that change data are counted, so a restore waits for those already running instead of
@@ -233,6 +241,7 @@ export function createApp({
   }
   api.use(express.json({ limit: '1mb' }));
   api.use(requireJsonWrites);
+  if (publicDemo) api.use(publicDemoGuard());
   if (db) {
     // One budget for both kinds of login, so switching between them doesn't double it.
     const loginLimit = loginRateLimit(limits);

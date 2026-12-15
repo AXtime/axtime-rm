@@ -35,6 +35,13 @@ export const LOG_LEVELS = /** @type {const} */ (['debug', 'info', 'warn', 'error
  *   volunteer; 0 turns it off (`AXTIME_SESSION_RATE_LIMIT` or `"sessionRateLimit"`).
  * @property {number} socketsPerAddress Realtime connections open at once from one address; 0
  *   turns it off (`AXTIME_SOCKETS_PER_ADDRESS` or `"socketsPerAddress"`).
+ * @property {boolean} publicDemo Runs this RM as a public demo on the internet (demo.axti.me, for
+ *   app reviewers and clubs trying RM): only the demo club, kept running and fresh by itself; no
+ *   password sign-in, setup wizard or photo uploads; live.axti.me, MotorsportReg, updates and
+ *   axtime.local off (`AXTIME_PUBLIC_DEMO=1` or `"publicDemo": true`). See docs/public-demo.md.
+ * @property {boolean} trustProxy RM is reached through a reverse proxy on this computer (Caddy for
+ *   HTTPS): a request from this computer is counted by the address in its X-Forwarded-For header,
+ *   so rate limits see each visitor (`AXTIME_TRUST_PROXY=1` or `"trustProxy": true`).
  */
 
 /** The live results server, unless the config file or `AXTIME_LIVE_URL` names another (a test one). */
@@ -145,6 +152,8 @@ const FileSchema = v.object({
       v.minValue(0, 'must be 0 (off) or more'),
     ),
   ),
+  publicDemo: v.optional(v.boolean('must be true or false')),
+  trustProxy: v.optional(v.boolean('must be true or false')),
 });
 
 /** Thrown for any config problem; the message is written for the person running the server. */
@@ -201,6 +210,8 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
   if (env.AXTIME_LIVE_ENABLED) fromEnv.liveEnabled = flagOf(env.AXTIME_LIVE_ENABLED);
   if (env.AXTIME_UPDATES_URL) fromEnv.updatesUrl = env.AXTIME_UPDATES_URL;
   if (env.AXTIME_UPDATES_ENABLED) fromEnv.updatesEnabled = flagOf(env.AXTIME_UPDATES_ENABLED);
+  if (env.AXTIME_PUBLIC_DEMO) fromEnv.publicDemo = flagOf(env.AXTIME_PUBLIC_DEMO);
+  if (env.AXTIME_TRUST_PROXY) fromEnv.trustProxy = flagOf(env.AXTIME_TRUST_PROXY);
   for (const [key, name] of /** @type {const} */ ([
     ['rateLimit', 'AXTIME_RATE_LIMIT'],
     ['sessionRateLimit', 'AXTIME_SESSION_RATE_LIMIT'],
@@ -224,11 +235,14 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
       rateLimit: 'AXTIME_RATE_LIMIT',
       sessionRateLimit: 'AXTIME_SESSION_RATE_LIMIT',
       socketsPerAddress: 'AXTIME_SOCKETS_PER_ADDRESS',
+      publicDemo: 'AXTIME_PUBLIC_DEMO',
+      trustProxy: 'AXTIME_TRUST_PROXY',
     });
     throw new ConfigError(`Invalid environment variables:\n${issues}`);
   }
 
-  return /** @type {Config} */ ({
+  /** @type {Config} */
+  const config = {
     ...DEFAULTS,
     liveUrl: DEFAULT_LIVE_URL,
     liveEnabled: true,
@@ -239,10 +253,21 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
     rateLimit: DEFAULT_REQUESTS_PER_MINUTE,
     sessionRateLimit: DEFAULT_SESSION_REQUESTS_PER_MINUTE,
     socketsPerAddress: DEFAULT_SOCKETS_PER_ADDRESS,
+    publicDemo: false,
+    trustProxy: false,
     ...parsedFile.output,
     ...parsedEnv.output,
     dataDir,
-  });
+  };
+  // A public demo holds made-up data only and never talks to outside services, whatever the
+  // file says: nothing from it may reach a club's live.axti.me page or MotorsportReg.
+  if (config.publicDemo) {
+    config.liveEnabled = false;
+    config.msrEnabled = false;
+    config.updatesEnabled = false;
+    config.mdnsName = '';
+  }
+  return config;
 }
 
 /**
