@@ -85,8 +85,11 @@ function main() {
   const root = path.resolve(import.meta.dirname, '..');
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, AXTIME_DEV: '1' };
+  /** @type {string | undefined} */
+  let profile;
   try {
     const { values } = parseArgs({ options: { env: { type: 'string' } } });
+    profile = values.env;
     const used = applyEnvFiles(env, envFilesFor(values.env, root), { required: !!values.env });
     for (const file of used) console.log(`[dev] settings from ${path.relative(root, file)}`);
   } catch (err) {
@@ -111,7 +114,11 @@ function main() {
     },
   ];
   if (webPackage.scripts?.dev) {
-    tasks.push({ name: 'web', command: 'npm', args: ['run', 'dev', '--workspace', 'web'] });
+    const args = ['run', 'dev', '--workspace', 'web'];
+    // Vite 8 refuses a second dev server per checkout. A profile has its own port, so let it
+    // run beside the usual one (strictPort still stops two on the same port).
+    if (profile) args.push('--', '--bypass-lock');
+    tasks.push({ name: 'web', command: 'npm', args });
   }
 
   /** @type {import('node:child_process').ChildProcess[]} */
