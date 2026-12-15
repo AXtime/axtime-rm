@@ -18,7 +18,7 @@ Turn it on with `"publicDemo": true` in the config file (or `AXTIME_PUBLIC_DEMO=
 - turns off live.axti.me, MotorsportReg, the update check and `axtime.local`, whatever the config file says;
 - says `"publicDemo": true` in `GET /api/v1/connect`, so the app can show that it's made-up data.
 
-When the demo is put back as new, everyone signed in with a PIN is signed out and sees the PIN page again. Today's event gets a new number then, so a page left open on the old event says it can't be found.
+When the demo is put back as new, everyone signed in with a PIN is signed out and sees the PIN page again. Today's event is made again, often with the same number, so an app should watch for a lost sign-in rather than a new event id.
 
 ## Event PINs
 

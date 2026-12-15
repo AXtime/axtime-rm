@@ -39,7 +39,7 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
 
 - `capabilities` only grows: a name is added when an app-visible feature lands and is never renamed or removed. Hide a feature when its name is missing, since that RM is older.
 - `liveEvent` is `null` when no event is live.
-- `publicDemo` is `true` on a public demo server such as demo.axti.me ([public-demo.md](public-demo.md)): made-up data, sign-in with the event PINs only (password sign-in and photo uploads are refused), and the demo starts over after its last heat and at midnight, which signs everyone out. Show that it's a demo. Older RMs leave it out.
+- `publicDemo` is `true` on a public demo server such as demo.axti.me ([public-demo.md](public-demo.md)): made-up data, sign-in with the event PINs only (password sign-in and photo uploads are refused), and the demo starts over after its last heat and at midnight, which signs everyone out (the event is made again, often with the same id). Show that it's a demo. Older RMs leave it out.
 - `liveSync.status` says whether the event's results go to live.axti.me: `off` (not published, or live.axti.me is turned off on this computer), `paused`, `no_key` (the club isn't connected to live.axti.me yet), `waiting` (changes are queued and going out), `up_to_date`, `offline` (no internet) or `error` (live.axti.me refused them). `liveUrl` is the event's live.axti.me page once it's published, otherwise `null`.
 
 An app following a driver can use `liveSync` to pick where notifications come from: live.axti.me while the event is `up_to_date` or `waiting`, and RM's own `runs` stream otherwise.
