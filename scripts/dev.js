@@ -35,8 +35,8 @@ export function envFilesFor(profile, root) {
 }
 
 /**
- * Adds the variables of the env files to `env`, without replacing any that are already set: the
- * shell wins, then the files in the order given. Missing files are skipped, unless none of a
+ * Adds the variables of the env files to `env`, without replacing any that are already set (to
+ * something other than empty): the shell wins, then the files in the order given. Missing files are skipped, unless none of a
  * named profile's files exist.
  * @param {NodeJS.ProcessEnv} env Changed in place.
  * @param {string[]} files Most important first, from `envFilesFor`.
@@ -50,7 +50,8 @@ export function applyEnvFiles(env, files, { required = false, read = readIfExist
     if (text === undefined) continue;
     used.push(file);
     for (const [key, value] of Object.entries(parseEnv(text))) {
-      if (env[key] === undefined) env[key] = value;
+      // Empty counts as unset, as it does for the server's settings.
+      if (env[key] === undefined || env[key] === '') env[key] = value;
     }
   }
   if (required && used.length === 0) {
