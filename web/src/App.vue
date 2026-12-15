@@ -3,6 +3,7 @@
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import ConfirmHost from './components/ConfirmHost.vue';
+import DemoGuide from './components/DemoGuide.vue';
 import ToastHost from './components/ToastHost.vue';
 import AdminLayout from './layouts/AdminLayout.vue';
 import OperatorLayout from './layouts/OperatorLayout.vue';
@@ -14,9 +15,12 @@ const layout = computed(() => layouts[route.meta.layout] ?? PublicLayout);
 </script>
 
 <template>
-  <component :is="layout">
-    <RouterView />
-  </component>
+  <div class="app-frame">
+    <component :is="layout">
+      <RouterView />
+    </component>
+    <DemoGuide />
+  </div>
   <ToastHost />
   <ConfirmHost />
 </template>

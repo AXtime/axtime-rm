@@ -6,9 +6,11 @@ import { del, get, post, put } from './client.js';
  * @property {{ clubId: number, shortName: string, name: string, todayEventId: number | null, seasonYear: number | null } | null} demo
  * @property {boolean} adding
  * @property {{ running: boolean, eventId: number | null, speed: number, note: string }} timer
+ * @property {boolean} publicDemo A public demo on the internet (demo.axti.me): the Demo guide shows.
  * @property {string} [password] The demo logins' password (owner and demo admins only).
  * @property {{ username: string, role: string, displayName: string }[]} [logins]
- * @property {{ role: string, pin: string }[]} [pins] Today's event PINs.
+ * @property {{ role: string, pin: string }[]} [pins] Today's event PINs (owner and demo admins,
+ *   and everyone on a public demo).
  * @property {string} [message] What adding did.
  */
 
