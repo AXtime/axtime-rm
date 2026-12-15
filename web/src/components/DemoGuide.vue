@@ -98,7 +98,9 @@ onMounted(() => {
   // On a public demo, look again now and then, so the links follow the day when it starts again
   // (and the guide appears if the page opened while the demo was being made).
   poll = setInterval(() => {
-    if (demo.info?.publicDemo && !signingIn.value) demo.load({ force: true }).catch(() => {});
+    // Unknown yet (the first read failed): try again, so the guide still appears.
+    const maybePublic = demo.info === null || demo.info.publicDemo;
+    if (maybePublic && !signingIn.value) demo.load({ force: true }).catch(() => {});
   }, DEMO_GUIDE_REFRESH_MS);
 });
 onBeforeUnmount(() => {
@@ -229,7 +231,7 @@ onBeforeUnmount(() => {
 .demo-guide-head h2 svg {
   color: var(--color-accent);
 }
-.demo-guide-head h2:focus {
+.demo-guide-head h2:focus:not(:focus-visible) {
   outline: none;
 }
 .demo-guide-body {

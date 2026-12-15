@@ -76,7 +76,7 @@ a {
 
 /* The page, and on a public demo the Demo guide docked beside it on a laptop
    (components/DemoGuide.vue). */
-@media (min-width: 60rem) {
+@media screen and (min-width: 60rem) {
   .app-frame:has(> .demo-guide[data-open]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--demo-guide-width);
@@ -85,7 +85,7 @@ a {
 }
 /* A phone: the guide is a sheet over the bottom of the page, so the page can scroll out from
    under it. */
-@media (max-width: 59.99rem) {
+@media screen and (max-width: 59.99rem) {
   .app-frame:has(> .demo-guide[data-open]) > .layout {
     padding-bottom: var(--demo-guide-sheet-height);
   }
