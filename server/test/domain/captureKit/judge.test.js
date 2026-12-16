@@ -150,6 +150,17 @@ test('a catalogue button expects what the catalogue says for the console mode', 
     stepExpectation({ script: 'buttons', step: 'record', device: null, splits: 0 }),
     null,
   );
+  // Only the catalogue's own modes count.
+  assert.equal(
+    stepExpectation({
+      script: 'buttons',
+      step: 'clear-time',
+      device: 'jacircuits-chrono',
+      splits: 0,
+      console: { id: 'farmtek-polaris', modeId: '__proto__' },
+    }),
+    null,
+  );
 });
 
 // A JaCircuits Chrono session: idle, one car (45.223 s) with its display time frame, a display
@@ -260,4 +271,26 @@ test('with no timer type there is nothing to decode, but the report counts the l
   const report = buildReport(c, timeline, judgeCapture(c, timeline));
   assert.equal(report.line.bytes, 7);
   assert.equal(report.line.portClosed, 1);
+});
+
+test('a display reading goes with the run it was typed after, not a later one', () => {
+  const c = capture(
+    {},
+    [
+      [2_000, 'A100000\r\n'],
+      [47_000, 'B145000\r\n'],
+      [52_000, 'A200000\r\n'],
+      [93_000, 'B241000\r\n'],
+    ],
+    [
+      [1_000, begin('display', 'run-1')],
+      [48_000, end('display', 'run-1')],
+      [49_000, { kind: 'display', script: 'display', step: 'run-1', ms: 45_000 }],
+      [51_000, begin('display', 'run-1')],
+      [94_000, end('display', 'run-1')],
+    ],
+  );
+  const steps = judgeCapture(c, decodeTimeline(c));
+  assert.deepEqual(steps[0].display, { displayMs: 45_000, rmMs: 45_000, diffMs: 0 });
+  assert.equal(steps[1].display, undefined);
 });

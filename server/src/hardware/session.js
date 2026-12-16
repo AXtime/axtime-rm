@@ -493,7 +493,13 @@ export function createCaptureSessions({
       s.port = null;
       if (port) await port.close();
       summary.files = writeSideFiles(s);
-      lastResults = judgeLive(s);
+      try {
+        lastResults = judgeLive(s);
+      } catch (err) {
+        // Judging must never keep the session open or timing paused.
+        log?.warn(`capture: could not judge the steps of ${s.info.file}: ${err}`);
+        lastResults = [];
+      }
       current = null;
       last = summary;
       log?.info(`capture: stopped, ${summary.counts.bytes} bytes in ${s.info.file}`);

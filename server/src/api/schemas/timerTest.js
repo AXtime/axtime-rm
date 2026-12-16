@@ -34,7 +34,7 @@ export const StartSessionSchema = v.strictObject({
     v.strictObject({
       // The console from the catalogue (domain/captureKit/consoles.js) and its interface mode.
       id: v.optional(v.picklist(CONSOLE_IDS, 'Choose a console from the list')),
-      modeId: v.optional(Text(40, 'The interface mode')),
+      modeId: v.optional(Id('the interface mode')),
       brand: v.optional(Text(80, 'The brand')),
       model: v.optional(Text(80, 'The model')),
       mode: v.optional(Text(80, 'The interface mode')),

@@ -71,6 +71,17 @@ test('a run becomes a start, its splits and a finish, fitted to the timer', () =
     { type: 'resetFinish' },
   ]);
   assert.equal(expectedFor(null, { device: 'tlink-direct', splits: 0 }), null);
+  // Going around split eye 1: with one split there's no split at all.
+  const missed = findStep('splits', 'missed-split')?.expect ?? null;
+  assert.deepEqual(expectedFor(missed, { device: 'jacircuits-chrono', splits: 1 }), [
+    { type: 'start' },
+    { type: 'finish' },
+  ]);
+  assert.deepEqual(expectedFor(missed, { device: 'jacircuits-chrono', splits: 2 }), [
+    { type: 'start' },
+    { type: 'split', index: 2 },
+    { type: 'finish' },
+  ]);
 });
 
 test('the console catalogue maps modes to timer types', () => {

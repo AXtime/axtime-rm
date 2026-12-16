@@ -17,8 +17,9 @@
 
 /**
  * What a step expects, before it is fitted to a timer. `run` is one car through every eye: a
- * start, a split per split eye (JaCircuits Chrono only) and a finish.
- * @typedef {{ type: 'run' }
+ * start, a split per split eye (JaCircuits Chrono only) and a finish; `around` is a split eye the car
+ * goes around, so it sends no split.
+ * @typedef {{ type: 'run', around?: number }
  *   | { type: 'start' | 'finish' | 'resetStart' | 'resetFinish' | 'disconnected' }
  *   | { type: 'split', index: 1 | 2 }
  *   | { type: 'warning', code: string }} StepPattern
@@ -132,7 +133,7 @@ export const SCRIPTS = [
       },
       {
         id: 'left-course',
-        text: 'Start a car and have it leave the course without crossing the finish. Then run one more car start to finish.',
+        text: 'Start a car and have it leave the course without crossing the finish. Then run one more car start to finish. Go around any split eyes.',
         // The timer can't know the first car left, so it pairs the finish with its start. The
         // capture shows exactly that; RM's Left course fixes it on event day.
         expect: [START, START, FINISH],
@@ -151,7 +152,7 @@ export const SCRIPTS = [
       {
         id: 'missed-split',
         text: 'Run one car, but go around split eye 1.',
-        expect: [START, { type: 'split', index: 2 }, FINISH],
+        expect: [{ type: 'run', around: 1 }],
       },
       {
         id: 'split-no-car',
@@ -257,7 +258,9 @@ export function expectedFor(patterns, { device, splits }) {
       out.push({ type: 'start' });
       // Only JaCircuits Chrono sends splits (fixtures README, assumption 8).
       if (family === 'chrono') {
-        for (let index = 1; index <= splits; index += 1) out.push({ type: 'split', index });
+        for (let index = 1; index <= splits; index += 1) {
+          if (index !== pattern.around) out.push({ type: 'split', index });
+        }
       }
       out.push({ type: 'finish' });
     } else {

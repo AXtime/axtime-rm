@@ -189,6 +189,16 @@ test('a guided step: begin, end with a verdict, and the draft truth and report t
     ).status,
     400,
   );
+  assert.equal(
+    (
+      await api.post('/timer-test/start', {
+        port: 'COM3',
+        device: null,
+        console: { id: 'farmtek-polaris', modeId: '__proto__' },
+      })
+    ).status,
+    400,
+  );
 
   const stopped = await api.post('/timer-test/stop');
   const { truth, report } = stopped.body.session.files;

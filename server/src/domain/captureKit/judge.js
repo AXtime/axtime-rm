@@ -117,7 +117,11 @@ export function eventsMatch(expected, events) {
 export function stepExpectation({ script, step, device, splits, console: info }) {
   if (script === BUTTON_SCRIPT) {
     const button = findConsole(info?.id)?.buttons.find((b) => b.id === step);
-    const patterns = info?.modeId ? button?.expect?.[info.modeId] : undefined;
+    const expect = button?.expect;
+    const patterns =
+      info?.modeId && expect && Object.hasOwn(expect, info.modeId)
+        ? expect[info.modeId]
+        : undefined;
     return patterns ? expectedFor(patterns, { device, splits }) : null;
   }
   const found = findStep(script, step);
@@ -187,8 +191,6 @@ export function judgeCapture(capture, timeline) {
   const results = [];
   /** @type {{ script: string, step: string, t: number, button?: ButtonInfo } | null} */
   let open = null;
-  /** @type {{ script: string, step: string, ms: number }[]} */
-  const displays = [];
 
   /**
    * @param {number} end
@@ -239,9 +241,16 @@ export function judgeCapture(capture, timeline) {
         close(t, outcome, text(marker.note));
       }
     } else if (marker.kind === 'display' && typeof marker.ms === 'number') {
-      const script = text(marker.script);
-      const step = text(marker.step);
-      if (script && step) displays.push({ script, step, ms: marker.ms });
+      // A reading belongs to the latest run of its step so far: compare it with that run's time.
+      const result = lastOf(results, (r) => r.script === marker.script && r.step === marker.step);
+      if (!result) continue;
+      const finish = lastOf(result.got, (e) => e.type === 'finish');
+      const rmMs = typeof finish?.rawMs === 'number' ? finish.rawMs : null;
+      result.display = {
+        displayMs: marker.ms,
+        rmMs,
+        diffMs: rmMs === null ? null : rmMs - marker.ms,
+      };
     }
   }
   const lastT = Math.max(
@@ -252,18 +261,6 @@ export function judgeCapture(capture, timeline) {
   );
   close(lastT, 'unfinished');
 
-  // A display reading belongs to the latest run of its step: compare it with that run's time.
-  for (const reading of displays) {
-    const result = lastOf(results, (r) => r.script === reading.script && r.step === reading.step);
-    if (!result) continue;
-    const finish = lastOf(result.got, (e) => e.type === 'finish');
-    const rmMs = typeof finish?.rawMs === 'number' ? finish.rawMs : null;
-    result.display = {
-      displayMs: reading.ms,
-      rmMs,
-      diffMs: rmMs === null ? null : rmMs - reading.ms,
-    };
-  }
   return results;
 }
 
