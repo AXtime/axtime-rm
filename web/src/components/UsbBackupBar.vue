@@ -33,7 +33,7 @@ const text = computed(() => (usb.status && usb.warning ? usbWarningText(usb.stat
     <HardDrive :size="16" aria-hidden="true" />
     <span>
       {{ text }}
-      <RouterLink v-if="auth.can('backups.manage')" to="/backups">Backups</RouterLink>
+      <RouterLink v-if="auth.can('backups.manage')" to="/server/backups">Backups</RouterLink>
     </span>
   </p>
 </template>

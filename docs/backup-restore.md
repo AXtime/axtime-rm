@@ -11,7 +11,7 @@ AXti.me makes a backup by itself:
 The newest 14 of those are kept in the `backups` folder of the data folder. Backups you make yourself are never deleted.
 
 ## Make one and keep it safe
-Sign in as the install owner and open **Backups** (on the club list or the club page). **Make a backup now**, then **Download** it, and copy it to a USB stick or another computer after each event. From a command line: `axtime backup --out <file>`.
+Sign in as the install owner and open **Server settings → Backups** (Server settings is on the club list and at the bottom of the club home; its Overview also has **Make a backup now**). **Make a backup now**, then **Download** it, and copy it to a USB stick or another computer after each event. From a command line: `axtime backup --out <file>`.
 
 Backups hold members' contact details, so only the install owner can make, download or restore them. Keep the files as private as the computer.
 

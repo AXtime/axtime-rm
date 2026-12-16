@@ -11,9 +11,9 @@ AXti.me reads timers over a serial port (a USB-to-serial cable on modern compute
 ## Connect
 1. Plug in the timer's USB-serial cable before starting AXti.me (it also finds cables plugged in later).
 2. Make the event **live** (the event's page → **Go live**). Times only go to the live event.
-3. Open **Timing hardware** (club admin menu, or the Time Keeper's timer badge), choose the **interface** and the **port**, and switch **Use timing hardware** on. Leave **Speed (baud)** at 9600 unless the timer itself was set to another speed.
+3. Open **Timing hardware** (club admin menu, or the Time Keeper's timer badge), turn it **On**, and choose the **interface** and the **port** (Off hides them). Leave **Speed (baud)** at 9600 unless the timer itself was set to another speed.
 
-The same connection settings are on **Server settings** (owner and club admins), so you can set the timer up before race day, with no event live. While an event is live, only that club's staff change them, on the event's Hardware page.
+The same connection settings are on **Server settings → Timer** (owner and club admins), so you can set the timer up before race day, with no event live. While an event is live, only that club's staff change them, on the event's Hardware page.
 4. The page shows the connection in plain words and the last 50 things the timer sent. Unplugged cables reconnect by themselves.
 
 Ports look like `COM3` on Windows, `/dev/cu.usbserial-…` on a Mac and `/dev/ttyUSB0` on a Pi. `axtime doctor` lists them.

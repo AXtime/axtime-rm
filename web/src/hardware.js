@@ -182,6 +182,13 @@ export function setupSteps(status, live) {
       detail: live ? live.name : 'Times only go to the live event: Go live on the event’s page.',
     },
     {
+      // First, since Off hides the interface and port choices.
+      key: 'on',
+      label: 'Turn timing hardware On',
+      done: settings.enabled,
+      detail: settings.enabled ? 'On' : 'The interface and port show once it is on.',
+    },
+    {
       key: 'interface',
       label: 'Choose the timer’s interface',
       done: Boolean(settings.interface),
@@ -195,9 +202,9 @@ export function setupSteps(status, live) {
     },
     {
       key: 'connect',
-      label: 'Switch on Use timing hardware and press Save and connect',
+      label: 'Press Save and connect',
       done: status.state === 'connected' || status.state === 'replaying',
-      detail: settings.enabled ? stateLabel(status.state).label : 'Not switched on yet',
+      detail: settings.enabled ? stateLabel(status.state).label : 'Not saved on yet',
     },
   ];
 }

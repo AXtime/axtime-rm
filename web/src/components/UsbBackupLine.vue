@@ -27,7 +27,7 @@ const text = computed(() =>
   <section v-if="shown" class="card usb-line" aria-labelledby="usb-line-title" data-testid="usb-backup-line">
     <h3 id="usb-line-title"><Usb :size="18" aria-hidden="true" /> USB backup</h3>
     <p :class="{ alert: usb.warning }">{{ text }}</p>
-    <p v-if="manage"><RouterLink to="/backups">Backups</RouterLink></p>
+    <p v-if="manage"><RouterLink to="/server/backups">Backups</RouterLink></p>
   </section>
 </template>
 

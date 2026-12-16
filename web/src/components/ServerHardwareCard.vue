@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Timing hardware on Server settings: the serial port, speed and interface are this computer's,
+<!-- Timing hardware on Server settings (its Timer page): the serial port, speed and interface are this computer's,
      so they can be set up here before race day. The live status, the timer log, the course fixes
      and the recordings stay on the event's Hardware page. -->
 <script setup>
@@ -61,7 +61,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section v-if="notAllowed" class="card stack" data-testid="server-hardware">
-    <h2 class="card-title">Timing hardware</h2>
+    <h2 class="card-title">Connection</h2>
     <p class="muted" data-testid="server-hardware-locked">
       An event is live, so the timer belongs to that event's club right now: its staff change the
       timer on the event's Hardware page.
@@ -77,11 +77,12 @@ onBeforeUnmount(() => {
     data-testid="server-hardware"
     @saved="(next) => (reply = next)"
   >
-    <template #title>Timing hardware</template>
+    <template #title>Connection</template>
     <p v-if="problem" class="alert" role="alert" data-testid="server-hardware-problem">
       The timer's state can't be read right now, so what shows below may be out of date: {{ problem }}
     </p>
-    <p class="hw-state" aria-live="polite">
+    <!-- Off needs no pill: the On/Off switch below already says so. -->
+    <p v-if="status.state !== 'disabled'" class="hw-state" aria-live="polite">
       <span class="state-pill" :class="`tone-${state.tone}`" data-testid="server-hardware-state">{{ state.label }}</span>
       <span v-if="status.error">{{ status.error }}</span>
       <span v-else-if="status.garbled">
