@@ -1,6 +1,6 @@
 {
   "name": "axtimerm",
-  "version": "3.0.0-alpha.4",
+  "version": "3.0.0-alpha.5",
   "private": true,
   "description": "AXti.me RM: offline registration, timing and live results for autocross",
   "license": "AGPL-3.0-only",

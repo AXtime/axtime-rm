@@ -47,7 +47,12 @@ test('a role sign-in warns before it ends, signs in again in place, then ends on
   await expect(tk).toHaveURL(`${base}/time-keeper`);
   const banner = tk.getByTestId('sign-in-ending');
   await expect(banner).toBeHidden();
+  // The page works out the end time from /auth/me's "ends in" when the answer arrives, so wait
+  // for it before moving the clock: an answer that came after the jump would start the 24 hours
+  // from there, and no warning would show.
+  const meLoaded = tk.waitForResponse((r) => r.url().endsWith('/api/v1/auth/me'));
   await tk.goto(`${base}/raw-times`);
+  await meLoaded;
 
   // 23 hours later: the Time Keeper gets an hour's notice.
   await tk.clock.fastForward('23:10:00');
