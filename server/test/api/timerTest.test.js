@@ -203,6 +203,14 @@ test('a guided step: begin, end with a verdict, and the draft truth and report t
     ).status,
     400,
   );
+  // Another console's mode.
+  const mixed = await api.post('/timer-test/start', {
+    port: 'COM3',
+    device: null,
+    console: { id: 'race-america-ac4', modeId: 'jac-chrono' },
+  });
+  assert.equal(mixed.status, 400);
+  assert.ok(mixed.body.error.fields['console.modeId']);
 
   const stopped = await api.post('/timer-test/stop');
   const { truth, report } = stopped.body.session.files;

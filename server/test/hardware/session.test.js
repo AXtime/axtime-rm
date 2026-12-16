@@ -324,6 +324,11 @@ test('a guided step is judged when it ends, and stop writes the draft truth and 
     () => sessions.mark({ kind: 'step', phase: 'begin', script: 'basics', step: 'nope' }),
     (err) => /** @type {any} */ (err).code === 'validation',
   );
+  // A step the timer can't do: this one has no split eyes.
+  assert.throws(
+    () => sessions.mark({ kind: 'step', phase: 'begin', script: 'splits', step: 'every-split' }),
+    (err) => /** @type {any} */ (err).code === 'validation',
+  );
   assert.throws(
     () => sessions.mark({ kind: 'step', phase: 'begin', script: 'buttons', step: 'not-a-key' }),
     (err) => /** @type {any} */ (err).code === 'validation',

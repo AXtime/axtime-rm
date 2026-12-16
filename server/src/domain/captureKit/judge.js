@@ -60,7 +60,8 @@ export const RECORD_BUTTON = 'record';
  * @property {number} reads serial reads during the step
  * @property {string} [note]
  * @property {ButtonInfo & { outcome: ButtonOutcome }} [button]
- * @property {{ displayMs: number, rmMs: number | null, diffMs: number | null }} [display]
+ * @property {{ displayMs: number | null, rmMs: number | null, diffMs: number | null }} [display]
+ *   `displayMs` null: the volunteer said the display showed no time
  */
 
 /**
@@ -240,16 +241,17 @@ export function judgeCapture(capture, timeline) {
         const outcome = /** @type {StepOutcome} */ (marker.outcome ?? 'done');
         close(t, outcome, text(marker.note));
       }
-    } else if (marker.kind === 'display' && typeof marker.ms === 'number') {
+    } else if (marker.kind === 'display' && (typeof marker.ms === 'number' || marker.ms === null)) {
       // A reading belongs to the latest run of its step so far: compare it with that run's time.
       const result = lastOf(results, (r) => r.script === marker.script && r.step === marker.step);
       if (!result) continue;
       const finish = lastOf(result.got, (e) => e.type === 'finish');
       const rmMs = typeof finish?.rawMs === 'number' ? finish.rawMs : null;
+      const displayMs = typeof marker.ms === 'number' ? marker.ms : null;
       result.display = {
-        displayMs: marker.ms,
+        displayMs,
         rmMs,
-        diffMs: rmMs === null ? null : rmMs - marker.ms,
+        diffMs: rmMs === null || displayMs === null ? null : rmMs - displayMs,
       };
     }
   }
@@ -379,6 +381,7 @@ export function buildReport(capture, timeline, steps) {
     steps: tally,
     display: {
       readings: displays.length,
+      noTime: displays.filter((d) => d.displayMs === null).length,
       agree: diffs.filter((d) => d === 0).length,
       maxDiffMs: diffs.length ? Math.max(...diffs) : null,
     },

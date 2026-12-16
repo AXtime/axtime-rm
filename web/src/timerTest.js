@@ -186,7 +186,9 @@ export function markerText(m) {
     const how = { done: 'done', skipped: 'skipped', other: 'something else happened' };
     return `Step ${how[/** @type {'done' | 'skipped' | 'other'} */ (m.outcome)] ?? m.outcome}${m.note ? `: ${m.note}` : ''}`;
   }
-  if (m.kind === 'display') return `Display showed ${seconds(m.ms)}`;
+  if (m.kind === 'display') {
+    return typeof m.ms === 'number' ? `Display showed ${seconds(m.ms)}` : 'Display showed no time';
+  }
   return m.kind;
 }
 
@@ -296,7 +298,7 @@ export function sizeText(bytes) {
 
 /**
  * The report saved beside a recording, as a few lines a person can read.
- * @param {{ durationMs?: number, line?: { bytes: number, unreadable: number, portClosed: number, endings: { crlf: number, cr: number, lf: number } }, steps?: Record<string, number>, display?: { readings: number, agree: number, maxDiffMs: number | null }, timeFrames?: { count: number, agree: number }, clock?: { runs: number, driftPpm: number | null } }} report
+ * @param {{ durationMs?: number, line?: { bytes: number, unreadable: number, portClosed: number, endings: { crlf: number, cr: number, lf: number } }, steps?: Record<string, number>, display?: { readings: number, noTime?: number, agree: number, maxDiffMs: number | null }, timeFrames?: { count: number, agree: number }, clock?: { runs: number, driftPpm: number | null } }} report
  * @returns {{ label: string, text: string, tone: 'ok' | 'warn' | 'muted' }[]}
  */
 export function reportLines(report) {
@@ -333,7 +335,7 @@ export function reportLines(report) {
   if (display?.readings) {
     out.push({
       label: 'Display',
-      text: `${display.agree} of ${display.readings} readings agree with RM${display.maxDiffMs ? ` (up to ${display.maxDiffMs} ms apart)` : ''}`,
+      text: `${display.agree} of ${display.readings} readings agree with RM${display.maxDiffMs ? ` (up to ${display.maxDiffMs} ms apart)` : ''}${display.noTime ? `; the display showed no time ${display.noTime === 1 ? 'once' : `${display.noTime} times`}` : ''}`,
       tone: display.agree === display.readings ? 'ok' : 'warn',
     });
   }

@@ -19,7 +19,7 @@ import {
   judgeCapture,
   RECORD_BUTTON,
 } from '../domain/captureKit/judge.js';
-import { findStep } from '../domain/captureKit/scripts.js';
+import { scriptsFor } from '../domain/captureKit/scripts.js';
 import { CAPTURE_FORMAT, captureLine, parseCapture } from './capture.js';
 import { emptyFramer } from './framing.js';
 import { decodeChunk } from './parsers/index.js';
@@ -302,8 +302,10 @@ export function createCaptureSessions({
   function lost(s, why) {
     s.port = null;
     s.generation += 1;
-    // A frame cut short by the unplug must not run into the first bytes after the replug.
+    // A frame cut short by the unplug must not run into the first bytes after the replug, and
+    // cars on course before it are forgotten, as the hardware manager does on reconnect.
     s.framer = emptyFramer();
+    if (s.timer) s.timer = createTimer({ device: s.timer.device, splitCount: s.info.splits });
     const t = clock() - s.info.startedAt;
     append({ t, m: { kind: 'port', state: 'closed' } });
     push({ kind: 'port', t, state: 'closed', error: why });
@@ -338,7 +340,11 @@ export function createCaptureSessions({
       script === BUTTON_SCRIPT
         ? step === RECORD_BUTTON ||
           Boolean(findConsole(s.header.console?.id)?.buttons.some((b) => b.id === step))
-        : Boolean(findStep(script, step));
+        : // Only steps this timer can do, as the page lists them (no reset start on a Normal
+          // timer, no split steps without split eyes).
+          scriptsFor({ device: s.info.device, splits: s.info.splits }).some(
+            (sc) => sc.id === script && sc.steps.some((st) => st.id === step),
+          );
     if (!known) throw codeError('validation', 'The timer test has no such step.');
   }
 
