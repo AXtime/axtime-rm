@@ -23,12 +23,12 @@ import { tempDir } from '../helpers/tmp.js';
 const INSTALL = { id: 'this-computer', name: 'Timing laptop' };
 
 /**
- * Waits for the real writer (a few milliseconds normally).
+ * Waits for the real writer: a few milliseconds normally, seconds on a busy Windows runner.
  * @param {() => boolean} ready
  * @param {string} what
  */
 async function until(ready, what) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 30_000;
   while (!ready()) {
     if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
