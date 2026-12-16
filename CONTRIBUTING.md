@@ -27,7 +27,7 @@ Requirements: Node.js (version in `.node-version`; use [fnm](https://github.com/
 git clone https://github.com/AXtime/axtime-rm.git
 cd axtime-rm
 npm ci
-npm run dev      # server on :5181 and the Vite dev server with hot reload
+npm run dev      # API on :5181, Vite dev server with hot reload on :5180
 ```
 
 Useful scripts:
@@ -59,7 +59,7 @@ Committed profiles, each with its own data folder (`data-<name>/`, not committed
 | `second-club` | A fresh second install: the setup wizard on first start | http://localhost:5175 |
 | `live-local` | Sends live results to an RM Live dev server on this computer (AXtime/rm-live on port 3000) | http://localhost:5177 |
 
-[`env/example.env`](env/example.env) lists every setting; copy it to `.env` or `env/<name>.local.env` for your own. Variables set in your shell win over the files, and the files win over `axtime.config.json` in the data folder. `AXTIME_DEV_WEB_PORT` moves the Vite dev server (default 5173). The profiles turn off axtime.local (`AXTIME_MDNS_NAME=`), so only your usual dev server answers for it. To run a built app with a profile, use Node's own flag: `node --env-file=env/demo.env server/src/index.js`. Never put real passwords or club keys in a committed profile.
+[`env/example.env`](env/example.env) lists every setting; copy it to `.env` or `env/<name>.local.env` for your own. Variables set in your shell win over the files, and the files win over `axtime.config.json` in the data folder. `AXTIME_DEV_WEB_PORT` moves the Vite dev server (default 5180). The profiles turn off axtime.local (`AXTIME_MDNS_NAME=`), so only your usual dev server answers for it. To run a built app with a profile, use Node's own flag: `node --env-file=env/demo.env server/src/index.js`. Never put real passwords or club keys in a committed profile.
 
 No timing hardware? Use **replay mode** with the recorded captures in `server/test/fixtures/hardware/` (Phase 5), or the manual timer page.
 
