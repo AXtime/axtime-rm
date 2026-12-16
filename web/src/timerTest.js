@@ -25,6 +25,7 @@ import { lastOf } from '../../server/src/domain/captureKit/judge.js';
  * @property {{ reads: number, bytes: number, messages: number, unreadable: number, markers: number }} counts
  * @property {{ truth?: string, report?: string }} [files]
  * @property {{ id?: string, modeId?: string, brand?: string, model?: string, mode?: string, firmware?: string, adapter?: string }} [console]
+ * @property {string} [error]
  *
  * @typedef {import('../../server/src/domain/captureKit/judge.js').StepResult} StepResult
  *

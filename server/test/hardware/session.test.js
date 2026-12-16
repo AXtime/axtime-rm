@@ -58,9 +58,10 @@ const bytes = (/** @type {string} */ s) => new Uint8Array(Buffer.from(s, 'latin1
  * @param {object} [options]
  * @param {(path: string, options?: { baudRate?: number }) => Promise<any>} [options.openPort]
  * @param {any} [options.hardware]
+ * @param {(dir: string) => string} [options.folder] the captures folder, from a fresh temp folder
  */
-function setup(t, { openPort, hardware } = {}) {
-  const dir = tempDir(t);
+function setup(t, { openPort, hardware, folder = (d) => d } = {}) {
+  const dir = folder(tempDir(t));
   let now = Date.UTC(2026, 11, 16, 1, 2, 3);
   const timers = fakeTimers();
   /** @type {ReturnType<typeof fakePort>[]} */
@@ -371,4 +372,67 @@ test('without a timer type only the report is written', async (t) => {
   const summary = await sessions.stop();
   assert.deepEqual(summary?.files, { report: started.file.replace(/\.axtcap$/, '.report.json') });
   assert.ok(!existsSync(path.join(dir, started.file.replace(/\.axtcap$/, '.truth.json'))));
+});
+
+/** A fake hardware manager that has the port, and the calls made to it. */
+function fakeHardware() {
+  /** @type {string[]} */
+  const calls = [];
+  let state = 'connected';
+  return {
+    calls,
+    status: () => /** @type {any} */ ({ state, onCourse: 0, settings: { enabled: true } }),
+    stop: async () => {
+      calls.push('stop');
+      state = 'stopped';
+    },
+    start: async () => {
+      calls.push('start');
+      state = 'connected';
+    },
+  };
+}
+
+test('a second start while the first is still opening the port is refused', async (t) => {
+  const hardware = fakeHardware();
+  const { sessions } = setup(t, { hardware });
+  const first = sessions.start({ port: 'COM3', device: null });
+  assert.equal(sessions.active, true);
+  await assert.rejects(sessions.start({ port: 'COM4', device: null }), /already running/);
+  await first;
+  await sessions.stop();
+  assert.deepEqual(hardware.calls, ['stop', 'start']);
+});
+
+test('a start that fails after timing stopped gives timing its port back', async (t) => {
+  const hardware = fakeHardware();
+  // The captures folder can't be made: a file has its name.
+  const { sessions } = setup(t, {
+    hardware,
+    folder: (d) => {
+      writeFileSync(path.join(d, 'captures'), '');
+      return path.join(d, 'captures');
+    },
+  });
+  await assert.rejects(sessions.start({ port: 'COM3', device: null }), /Can’t record/);
+  assert.equal(sessions.active, false);
+  assert.deepEqual(hardware.calls, ['stop', 'start']);
+});
+
+test('when the file can no longer be written, the recording ends and timing comes back', async (t) => {
+  const hardware = fakeHardware();
+  const { dir, sessions, opened } = setup(t, { hardware });
+  const started = await sessions.start({ port: 'COM3', device: null });
+  // The disk goes away: the file becomes a folder.
+  const { rmSync, mkdirSync } = await import('node:fs');
+  rmSync(path.join(dir, started.file));
+  mkdirSync(path.join(dir, started.file));
+  assert.doesNotThrow(() => opened[0].emit('data', Buffer.from('A1\r\n', 'latin1')));
+  await new Promise((resolve) => setImmediate(resolve));
+  const status = sessions.status();
+  assert.equal(status.active, false);
+  assert.match(status.session?.error ?? '', /can’t be written/);
+  assert.deepEqual(hardware.calls, ['stop', 'start']);
+  // What came in before the end is still there for the page's last poll.
+  assert.ok(status.entries.some((e) => e.kind === 'port' && e.state === 'closed'));
 });

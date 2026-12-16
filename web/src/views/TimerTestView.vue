@@ -104,9 +104,13 @@ let stopped = false;
 async function refresh() {
   try {
     const since = entries.value.length ? entries.value[entries.value.length - 1].seq : 0;
-    const next = await api.getStatus(since);
-    // A new recording counts from 1 again: start the list over.
-    if (next.lastSeq < since) entries.value = [];
+    let next = await api.getStatus(since);
+    // Another recording (started from another tab, say) counts from 1 again: start the list over
+    // with everything it has kept.
+    if (since && (next.session?.file !== status.value?.session?.file || next.lastSeq < since)) {
+      entries.value = [];
+      next = await api.getStatus(0);
+    }
     entries.value = mergeEntries(entries.value, next.entries);
     status.value = next;
     loadError.value = '';
@@ -231,6 +235,7 @@ async function addNote() {
       computer can open this page until it is.
     </p>
     <p v-if="loadError" class="alert" role="alert">{{ loadError }}</p>
+    <p v-if="!active && session?.error" class="alert" role="alert">{{ session.error }}</p>
 
     <div v-if="status" class="tt-grid">
       <div class="tt-main stack">

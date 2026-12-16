@@ -75,6 +75,7 @@ const NO_BYTES = new Uint8Array(0);
  *   about their timer (the guided test's console buttons come from it)
  * @property {{ truth?: string, report?: string }} [files] the draft truth and report written
  *   beside the capture when it stopped
+ * @property {string} [error] why the recording stopped by itself (the file couldn't be written)
  */
 
 /** Two-digit hex of each byte, for the live view. @param {Uint8Array} bytes */
@@ -151,6 +152,7 @@ export function createCaptureSessions({
    *   markers: { t: number, marker: CaptureMarker }[], readTimes: number[],
    *   timeline: TimelineEntry[], step: { script: string, step: string, t: number } | null,
    *   results: StepResult[], clock: { stamp: string, t: number } | null,
+   *   failed?: string,
    * }}
    */
   let current = null;
@@ -162,6 +164,39 @@ export function createCaptureSessions({
   let last = null;
   /** @type {StepResult[] | null} */
   let lastResults = null;
+  /** A start is under way (it awaits the hardware and the port): a second one must wait. */
+  let starting = false;
+
+  /** Ends the session, closes the port and gives timing its port back. */
+  async function stopSession() {
+    const s = current;
+    if (!s || s.stopping) return last;
+    s.stopping = true;
+    clearTimer(s.retry);
+    const summary = /** @type {SessionInfo} */ (info());
+    summary.connected = false;
+    if (s.failed) summary.error = s.failed;
+    const port = s.port;
+    s.port = null;
+    try {
+      if (port) await port.close();
+    } catch (err) {
+      log?.warn(`capture: closing ${s.info.port}: ${err}`);
+    }
+    summary.files = writeSideFiles(s);
+    try {
+      lastResults = judgeLive(s);
+    } catch (err) {
+      // Judging must never keep the session open or timing paused.
+      log?.warn(`capture: could not judge the steps of ${s.info.file}: ${err}`);
+      lastResults = [];
+    }
+    current = null;
+    last = summary;
+    log?.info(`capture: stopped, ${summary.counts.bytes} bytes in ${s.info.file}`);
+    if (s.info.pausedTiming) await hardware?.start();
+    return summary;
+  }
 
   /** @param {EntryBody & { t?: number }} entry */
   function push(entry) {
@@ -174,9 +209,34 @@ export function createCaptureSessions({
 
   /** @param {Parameters<typeof captureLine>[0]} line */
   function append(line) {
-    if (!current) return;
-    appendFileSync(current.filePath, captureLine(line));
-    if (line.m) current.markers.push({ t: line.t, marker: line.m });
+    const s = current;
+    if (!s) return false;
+    try {
+      appendFileSync(s.filePath, captureLine(line));
+      if (line.m) s.markers.push({ t: line.t, marker: line.m });
+      return true;
+    } catch (err) {
+      // A full or unplugged disk: this runs from the port's listeners too, so it must not
+      // throw. The recording ends, and timing gets its port back.
+      fail(
+        s,
+        `Recording stopped: the file can’t be written (${/** @type {Error} */ (err).message}).`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Ends a session that can't go on, from wherever the problem was found.
+   * @param {NonNullable<typeof current>} s
+   * @param {string} why
+   */
+  function fail(s, why) {
+    if (current !== s || s.stopping) return;
+    log?.warn(`capture: ${why}`);
+    push({ kind: 'port', state: 'closed', error: why });
+    s.failed = why;
+    stopSession().catch((err) => log?.warn(`capture: stopping after a failure: ${err}`));
   }
 
   /** @param {Uint8Array} bytes */
@@ -184,7 +244,7 @@ export function createCaptureSessions({
     const s = current;
     if (!s) return;
     const t = clock() - s.info.startedAt;
-    append({ t, b: bytes });
+    if (!append({ t, b: bytes })) return;
     s.info.counts.reads += 1;
     s.info.counts.bytes += bytes.length;
     push({ kind: 'read', t, hex: toHex(bytes), text: toText(bytes) });
@@ -327,41 +387,28 @@ export function createCaptureSessions({
     return written;
   }
 
-  /** @returns {SessionInfo | null} */
-  function info() {
-    if (!current) return null;
-    return {
-      ...current.info,
-      counts: { ...current.info.counts },
-      elapsedMs: clock() - current.info.startedAt,
-      connected: current.port !== null,
-    };
-  }
-
-  return {
-    /**
-     * Starts a session. Throws an Error with `code` 'conflict' (one is running, or the timer has
-     * cars on course) or 'port' (the port can't be opened; the message says why).
-     * @param {StartOptions} options
-     * @returns {Promise<SessionInfo>}
-     */
-    async start(options) {
-      if (current) throw codeError('conflict', 'A recording is already running. Stop it first.');
-      const hw = hardware?.status();
-      let pausedTiming = false;
-      if (hw && hw.state !== 'disabled' && hw.state !== 'stopped') {
-        if (hw.onCourse > 0) {
-          throw codeError(
-            'conflict',
-            'The timer has cars on course. Finish them, or clear the course, before recording.',
-          );
-        }
-        if (hw.state === 'replaying') {
-          throw codeError('conflict', 'A replay is running. Wait for it to end first.');
-        }
-        await hardware?.stop();
-        pausedTiming = hw.settings.enabled;
+  /**
+   * The start itself, once it holds the reservation.
+   * @param {StartOptions} options
+   * @returns {Promise<SessionInfo>}
+   */
+  async function begin(options) {
+    const hw = hardware?.status();
+    let pausedTiming = false;
+    if (hw && hw.state !== 'disabled' && hw.state !== 'stopped') {
+      if (hw.onCourse > 0) {
+        throw codeError(
+          'conflict',
+          'The timer has cars on course. Finish them, or clear the course, before recording.',
+        );
       }
+      if (hw.state === 'replaying') {
+        throw codeError('conflict', 'A replay is running. Wait for it to end first.');
+      }
+      await hardware?.stop();
+      pausedTiming = hw.settings.enabled;
+    }
+    try {
       mkdirSync(dir, { recursive: true });
       const startedAt = clock();
       const file = sessionFileName(dir, startedAt, options.device);
@@ -427,17 +474,61 @@ export function createCaptureSessions({
       entries = [];
       seq = 0;
       const error = await connect(s, 0);
-      if (error) {
-        current = null;
-        if (pausedTiming) await hardware?.start();
-        throw codeError('port', error);
-      }
+      if (error) throw codeError('port', error);
       // The header is written once the port is open, so a port that fails leaves no empty file.
       // 'wx' creates the file only if no file has that name, so nothing else's file is overwritten.
       writeFileSync(filePath, `${JSON.stringify(header)}\n`, { flag: 'wx', mode: 0o600 });
       append({ t: 0, m: { kind: 'port', state: 'open' } });
       log?.info(`capture: recording ${options.port} to ${file}`);
       return /** @type {SessionInfo} */ (info());
+    } catch (err) {
+      // Undo whatever was done: the port, the session and the paused timing.
+      const s = current;
+      if (s && !s.stopping) {
+        s.stopping = true;
+        clearTimer(s.retry);
+        try {
+          await s.port?.close();
+        } catch {
+          // The port may never have opened.
+        }
+        current = null;
+      }
+      if (pausedTiming) await hardware?.start();
+      const code = /** @type {{ code?: string }} */ (err)?.code;
+      if (code === 'conflict' || code === 'port') throw err;
+      throw codeError('port', `Can’t record: ${/** @type {Error} */ (err).message}`);
+    }
+  }
+
+  /** @returns {SessionInfo | null} */
+  function info() {
+    if (!current) return null;
+    return {
+      ...current.info,
+      counts: { ...current.info.counts },
+      elapsedMs: clock() - current.info.startedAt,
+      connected: current.port !== null,
+    };
+  }
+
+  return {
+    /**
+     * Starts a session. Throws an Error with `code` 'conflict' (one is running, or the timer has
+     * cars on course) or 'port' (the port can't be opened; the message says why).
+     * @param {StartOptions} options
+     * @returns {Promise<SessionInfo>}
+     */
+    async start(options) {
+      if (current || starting) {
+        throw codeError('conflict', 'A recording is already running. Stop it first.');
+      }
+      starting = true;
+      try {
+        return await begin(options);
+      } finally {
+        starting = false;
+      }
     },
 
     /**
@@ -449,7 +540,7 @@ export function createCaptureSessions({
       if (!s) throw codeError('conflict', 'No recording is running.');
       if (marker.kind === 'step') checkStep(s, marker);
       const t = clock() - s.info.startedAt;
-      append({ t, m: marker });
+      if (!append({ t, m: marker })) throw codeError('conflict', 'The recording stopped.');
       s.info.counts.markers += 1;
       push({ kind: 'marker', t, marker });
       if (marker.kind === 'step' && marker.phase === 'begin') {
@@ -483,28 +574,7 @@ export function createCaptureSessions({
 
     /** Ends the session, closes the port and gives timing its port back. */
     async stop() {
-      const s = current;
-      if (!s) return last;
-      s.stopping = true;
-      clearTimer(s.retry);
-      const summary = /** @type {SessionInfo} */ (info());
-      summary.connected = false;
-      const port = s.port;
-      s.port = null;
-      if (port) await port.close();
-      summary.files = writeSideFiles(s);
-      try {
-        lastResults = judgeLive(s);
-      } catch (err) {
-        // Judging must never keep the session open or timing paused.
-        log?.warn(`capture: could not judge the steps of ${s.info.file}: ${err}`);
-        lastResults = [];
-      }
-      current = null;
-      last = summary;
-      log?.info(`capture: stopped, ${summary.counts.bytes} bytes in ${s.info.file}`);
-      if (s.info.pausedTiming) await hardware?.start();
-      return summary;
+      return stopSession();
     },
 
     /**
@@ -517,7 +587,8 @@ export function createCaptureSessions({
       return {
         active: running !== null,
         session: running ?? last,
-        entries: running ? entries.filter((e) => e.seq > since) : [],
+        // Kept after a stop until the next start, so the page sees what came after its last poll.
+        entries: entries.filter((e) => e.seq > since),
         lastSeq: seq,
         // The guided test: the step under way, the steps judged so far, and the last clock
         // stamp the timer sent (the clock wrap step counts down from it).
@@ -529,7 +600,7 @@ export function createCaptureSessions({
 
     /** Whether a session is running (the hardware routes refuse to start timing meanwhile). */
     get active() {
-      return current !== null;
+      return current !== null || starting;
     },
   };
 }
