@@ -100,6 +100,7 @@ const CONTENT_SECURITY_POLICY = [
  *   Timing hardware (P5.4); the hardware API is only mounted with it.
  * @param {string} [deps.capturesDir] Hardware recordings and files to replay.
  * @param {ReturnType<typeof import('./hardware/session.js').createCaptureSessions>} [deps.captureSessions]
+ * @param {ReturnType<typeof import('./services/captureSend.js').createCaptureSender>} [deps.captureSender]
  *   The timer test's recordings (P5.9); its API is only mounted with it.
  * @param {string} [deps.importsDir] RM 2 backups waiting to be imported, and import reports (P9.4).
  * @param {ReturnType<typeof import('./services/backup.js').createBackupService>} [deps.backups]
@@ -154,6 +155,7 @@ export function createApp({
   timing = db ? createTimingService({ db, hub, clock }) : undefined,
   hardware,
   captureSessions,
+  captureSender,
   capturesDir = path.join(tmpdir(), 'axtime-captures'),
   importsDir = path.join(tmpdir(), 'axtime-imports'),
   backups,
@@ -290,6 +292,7 @@ export function createApp({
         timerTestRouter({
           db,
           sessions: captureSessions,
+          sender: captureSender,
           listPorts: hardware ? () => hardware.listPorts() : listSerialPorts,
           capturesDir,
           trustProxy,

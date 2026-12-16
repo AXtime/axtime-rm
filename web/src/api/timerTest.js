@@ -29,8 +29,23 @@ export const stop = () => post('/timer-test/stop', {});
  */
 export const mark = (marker) => post('/timer-test/mark', marker);
 
-/** @returns {Promise<{ items: { name: string, size: number, modifiedAt: number }[] }>} */
+/**
+ * @typedef {{ name: string, size: number, modifiedAt: number, truth: string | null, report: string | null, sent: { id: string, sentAt: string } | null }} Recording
+ * @returns {Promise<{ items: Recording[], canSend: boolean }>}
+ */
 export const listRecordings = () => get('/timer-test/recordings');
+
+/** @param {string} name */
+export const zipUrl = (name) => `/api/v1/timer-test/recordings/${encodeURIComponent(name)}/zip`;
+
+/**
+ * Sends a recording to live.axti.me (private there), with the club's agreement.
+ * @param {string} name
+ * @param {{ consent: true, club?: string, note?: string }} body
+ * @returns {Promise<{ id: string, sentAt: string }>}
+ */
+export const send = (name, body) =>
+  post(`/timer-test/recordings/${encodeURIComponent(name)}/send`, body);
 
 /** @param {string} name */
 export const recordingUrl = (name) => `/api/v1/timer-test/recordings/${encodeURIComponent(name)}`;

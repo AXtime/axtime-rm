@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -278,4 +279,73 @@ test('after setup it takes timing.manage, scoped like the hardware page', async 
     403,
   );
   assert.equal((await (await loginAs('away')).get('/timer-test/recordings')).status, 403);
+});
+
+test('a recording zips, and sends to live.axti.me only with the box ticked', async (t) => {
+  /** @type {{ headers: import('node:http').IncomingHttpHeaders, size: number }[]} */
+  const received = [];
+  const live = createServer((req, res) => {
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+    });
+    req.on('end', () => {
+      received.push({ headers: req.headers, size });
+      res.writeHead(req.url === '/api/v1/captures' ? 201 : 404, {
+        'content-type': 'application/json',
+      });
+      res.end(JSON.stringify({ receipt: 'CAP-7K3Q-M9XA', receivedAt: 'now', size }));
+    });
+  });
+  await new Promise((resolve) => live.listen(0, '127.0.0.1', () => resolve(undefined)));
+  t.after(() => live.close());
+  const address = /** @type {import('node:net').AddressInfo} */ (live.address());
+  const { url, ports } = await start(t, { AXTIME_LIVE_URL: `http://127.0.0.1:${address.port}` });
+  const api = apiClient(url);
+  const started = await api.post('/timer-test/start', { port: 'COM3', device: 'tlink-direct' });
+  const file = started.body.session.file;
+  ports[0].emit('data', Buffer.from('A000010000\r', 'latin1'));
+  // Not while it records.
+  assert.equal(
+    (await api.post(`/timer-test/recordings/${file}/send`, { consent: true })).status,
+    409,
+  );
+  assert.equal((await fetch(`${url}/api/v1/timer-test/recordings/${file}/zip`)).status, 409);
+  await api.post('/timer-test/stop');
+
+  const zip = await fetch(`${url}/api/v1/timer-test/recordings/${file}/zip`);
+  assert.equal(zip.status, 200);
+  assert.equal(zip.headers.get('content-type'), 'application/zip');
+  assert.match(zip.headers.get('content-disposition') ?? '', /\.zip/);
+  assert.equal(
+    Buffer.from(await zip.arrayBuffer())
+      .subarray(0, 2)
+      .toString(),
+    'PK',
+  );
+
+  assert.equal((await api.post(`/timer-test/recordings/${file}/send`, {})).status, 400);
+  assert.equal(
+    (await api.post(`/timer-test/recordings/${file}/send`, { consent: false })).status,
+    400,
+  );
+  assert.equal(
+    (await api.post('/timer-test/recordings/cap-nope.axtcap/send', { consent: true })).status,
+    404,
+  );
+  assert.equal(received.length, 0);
+  const sent = await api.post(`/timer-test/recordings/${file}/send`, {
+    consent: true,
+    club: 'Bay Solo',
+  });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.id, 'CAP-7K3Q-M9XA');
+  assert.equal(received[0].headers['x-capture-consent'], 'test-data');
+  // A plain recording, as its header says.
+  assert.equal(received[0].headers['x-capture-mode'], 'live');
+  assert.equal(received[0].headers['x-capture-club'], 'Bay%20Solo');
+  assert.equal(received[0].headers['x-capture-timer'], 'tlink-direct');
+  const list = await api.get('/timer-test/recordings');
+  assert.equal(list.body.canSend, true);
+  assert.equal(list.body.items[0].sent.id, 'CAP-7K3Q-M9XA');
 });

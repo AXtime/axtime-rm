@@ -182,7 +182,7 @@ The parts of the test plan above that P5.1–P5.5 didn't build, tracked in issue
 Lets a club record what its timer really sends, labeled, and send it to us, so real captures can replace the derived fixtures (master plan §8). Plan, with the reasoning and Chris's additions (console buttons, no club needed, a plain live view): [Timer capture kit plan](https://claude.ai/artifact/Aq9d5Z8mtCJ4iXwQq74Krb). Built in parts:
 1. **Live view and recording, capture format 2, `axtime timer-test`** (this part).
 2. Guided test: scripts of steps per timer, the console button catalogue and "Record a button", display readings, a draft `.truth.json` and a report.
-3. Review screen, zip download, Send to AXti.me (private upload to live.axti.me), event-day mode, a club guide.
+3. Review screen, zip download, Send to AXti.me (private upload to live.axti.me); then event-day mode and a club guide.
 4. `scripts/import-capture.js` and `scripts/slice-capture.js`, a test that runs every real capture against its truth, the RA6X80 scoreboard script.
 
 Chris's answers to the plan's open decisions (2026-12-16):
@@ -206,6 +206,13 @@ Chris's answers to the plan's open decisions (2026-12-16):
 - On stop the session reads its own file back, decodes it (`hardware/timeline.js` `decodeTimeline`, the same framing, parsers and timer) and writes `cap-….truth.json` (with a timer type) and `cap-….report.json` beside it, created only if no file has that name. The recordings list and download include them.
 - **Changed from the plan:** the draft truth's `events` are everything RM decoded from the whole capture, not only the matched steps' expected events, because that is what the fixture test compares; `steps` says which parts still need a developer's decision. The report adds frame endings (assumption 4), the Chrono display time frames against RM's times (assumption 2) and clock drift in ppm against the computer's clock (runs of 10 s or more).
 - Page: the start form asks guided or just watch, the console and its interface mode (which sets the timer type), firmware and USB adapter. `GuidedTimerTest.vue` lists the scripts with Begin / Again and each step's verdict, shows the step under way with Done, Skip and Something else happened (with a note), asks for the display's time after a display step, counts down to the clock wrap, and has the console's buttons and Record a button. A plain recording can show the guided steps too.
+
+*As built (part 3, review and send):*
+- `server/src/services/captureSend.js`: `packCapture` zips the capture, its draft truth and report and a README with the terms (`domain/captureKit/terms.js` `CONSENT_TEXT`, also shown on the page); `createCaptureSender` uploads it to `<liveUrl>/api/v1/captures` with rm-live's contract (raw zip, `X-Capture-Consent: test-data`, `X-Capture-Mode`, optional `X-Capture-Timer` from the capture's header, `X-Capture-Club`, `X-Capture-Note`, `X-RM-Version`, URL-encoded; 201 with a `receipt`) and keeps the receipt in `cap-….sent.json`. 404 (an older live), 413, 429, 503 and no connection each say so and point to the zip. Off when `liveEnabled` is false.
+- `GET /timer-test/recordings/:name/zip`, `POST /timer-test/recordings/:name/send` (`{ consent: true, club?, note? }`; not while that recording runs); the list says `sent` per recording and `canSend`.
+- Page: stopping a recording opens **Review and send** (`TimerTestReview.vue`): the report in a few lines, the steps with their verdicts, Download the zip, and Send to AXti.me behind the agreement box, then the receipt.
+- `axtime timer-test` keeps live sync off in its throwaway server, but Send follows the real install's live.axti.me settings (its config file and variables, read without writing: `sendSettings`). The mode sent is the recording's (`guided` or `live`; `event-day` comes with event-day mode). The contract is copied into `sync-protocol.md` (Timer captures).
+- **Changed from the plan:** no prefilled GitHub issue (readings aren't public, Chris), and the keypad photo is left for later.
 
 ---
 

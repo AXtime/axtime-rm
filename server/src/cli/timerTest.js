@@ -9,12 +9,14 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DEFAULT_LIVE_URL, loadConfig } from '../config.js';
 
 export const DEFAULT_OUT = 'axtime-captures';
 
 /**
  * The environment for the throwaway server: the caller's, minus every AXTIME_ setting (a data
- * folder, port or address meant for the real install must not apply here), plus ours.
+ * folder, port or address meant for the real install must not apply here), plus ours. Live sync
+ * is off; Send to AXti.me follows the real install's settings (`sendSettings`).
  * @param {Record<string, string | undefined>} env
  * @param {string} dataDir
  * @returns {Record<string, string | undefined>}
@@ -33,6 +35,23 @@ export function timerTestEnv(env, dataDir) {
     AXTIME_LIVE_ENABLED: '0',
     AXTIME_UPDATES_ENABLED: '0',
   };
+}
+
+/**
+ * Where Send to AXti.me goes, and whether it may: the real install's live.axti.me settings (its
+ * config file and AXTIME_ variables), read without writing anything. Defaults if there is none;
+ * off if they can't be read, so a broken file never overrides `liveEnabled: false`.
+ * @param {Record<string, string | undefined>} env
+ * @param {string} cwd
+ * @returns {{ liveUrl: string, enabled: boolean }}
+ */
+export function sendSettings(env, cwd) {
+  try {
+    const real = loadConfig({ env, cwd, write: false });
+    return { liveUrl: real.liveUrl, enabled: real.liveEnabled };
+  } catch {
+    return { liveUrl: DEFAULT_LIVE_URL, enabled: false };
+  }
 }
 
 /**
@@ -69,6 +88,7 @@ export async function startTimerTest({ env, cwd, out = DEFAULT_OUT, browser = tr
       stdout: null,
       capturesDir,
       openPort,
+      captureSend: sendSettings(env, cwd),
     });
   } catch (err) {
     rmSync(dataDir, { recursive: true, force: true });

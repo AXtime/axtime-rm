@@ -57,6 +57,13 @@ export const StartSessionSchema = v.strictObject({
   ),
 });
 
+/** Sending a recording to live.axti.me: only with the box ticked. */
+export const SendSchema = v.strictObject({
+  consent: v.literal(true, 'Tick the box to agree before sending'),
+  club: v.optional(Text(100, 'The club name')),
+  note: v.optional(Text(500, 'The note')),
+});
+
 /** What a person can add to a recording. */
 export const MarkerSchema = v.variant('kind', [
   v.strictObject({

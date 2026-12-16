@@ -135,6 +135,13 @@ An Admin makes a connect code on the club admin page (`POST /api/v1/club/link-co
 ### Disconnecting
 `DELETE /api/v1/link/install` with the club key and `{ installId }` → `{ ok: true }`: takes the computer off the club's list. The key keeps working on the club's other computers; RM forgets it locally.
 
+## Timer captures (RM P5.9, live L33)
+RM's timer test ("Send to AXti.me") uploads a recording with **no key and no account**. RM's server sends it, not the browser (live allows no cross-site calls).
+- `POST /api/v1/captures` on `live.axti.me`: the raw zip as the body (`Content-Type: application/zip`; the capture kit packs `README.txt`, `cap-*.axtcap` and, when made, `*.truth.json` and `*.report.json`), at most 5 MB. Headers, each URL-encoded: `X-Capture-Consent: test-data` (required: the person agreed the capture may be used, anonymized, as test data), `X-Capture-Mode: guided`, `live` (a plain recording) or `event-day` (required), and optional `X-Capture-Timer` (at most 100 characters), `X-Capture-Club` (100), `X-Capture-Note` (500, line breaks allowed), `X-RM-Version` (40).
+- → `201 { receipt, receivedAt, size }`: `receipt` such as `CAP-7K3Q-M9XA` (always matches `^[A-Za-z0-9_-]{1,64}$`), `receivedAt` an ISO time, `size` the bytes received. RM keeps the receipt beside the recording so the club can quote it.
+- Errors: `400` a header is missing or wrong (`fields` names it); `413` over 5 MB; `415` not a zip, a damaged one, or one with no `.axtcap`; `429` with `Retry-After` (seconds) after 10 sends an hour from one address, or when live has taken 200 today; `503` while live's space for captures is full; `408` when the body takes over 2 minutes to arrive. RM treats these, a `404` (a live without captures) and a network failure alike: say so briefly and offer the zip download.
+- Captures are private: encrypted in live's private storage, seen only by site admins, never published or pushed anywhere (Chris, 2026-12-16). Only a capture a developer picks by hand becomes a test fixture, with names taken out.
+
 ## The RM side
 - Migration `010_live_sync.sql`: `sync_clubs` (key per club), `sync_state` (one row per published event: liveId, on or paused, whole event needed, public URL, last send and error) and `sync_outbox`.
 - Triggers note each change to a published event in `sync_outbox`, in the same transaction as the change, so a rollback leaves nothing and every writer is caught (timing, registration, points, imports, cascades). An event that isn't published fires none of them.

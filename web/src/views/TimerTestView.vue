@@ -8,6 +8,7 @@ import FormField from '../components/FormField.vue';
 import GuidedTimerTest from '../components/GuidedTimerTest.vue';
 import PageHeader from '../components/PageHeader.vue';
 import SelectField from '../components/SelectField.vue';
+import TimerTestReview from '../components/TimerTestReview.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { useToastsStore } from '../stores/toasts.js';
 import {
@@ -81,8 +82,12 @@ const showGuided = ref(false);
 const note = ref('');
 const showHex = ref(false);
 
-/** @type {import('vue').Ref<{ name: string, size: number, modifiedAt: number, truth?: string | null, report?: string | null }[]>} */
+/** @type {import('vue').Ref<import('../api/timerTest.js').Recording[]>} */
 const recordings = ref([]);
+const canSend = ref(false);
+/** The recording being reviewed before it's sent. */
+const reviewing = ref('');
+const reviewed = computed(() => recordings.value.find((r) => r.name === reviewing.value) ?? null);
 
 const active = computed(() => status.value?.active ?? false);
 const session = computed(() => status.value?.session ?? null);
@@ -146,7 +151,9 @@ async function loadPorts() {
 
 async function loadRecordings() {
   try {
-    recordings.value = (await api.listRecordings()).items;
+    const list = await api.listRecordings();
+    recordings.value = list.items;
+    canSend.value = list.canSend;
   } catch {
     recordings.value = [];
   }
@@ -206,7 +213,11 @@ async function stop() {
   try {
     status.value = await api.stop();
     await loadRecordings();
-    if (status.value.session) toasts.success(`Saved ${status.value.session.file}`);
+    if (status.value.session) {
+      toasts.success(`Saved ${status.value.session.file}`);
+      // Straight on to what was recorded, and sending it.
+      reviewing.value = status.value.session.file;
+    }
   } catch (err) {
     toasts.error(err instanceof Error ? err.message : String(err));
   } finally {
@@ -323,6 +334,14 @@ async function addNote() {
           </form>
         </div>
 
+        <TimerTestReview
+          v-if="!active && reviewed"
+          :recording="reviewed"
+          :can-send="canSend"
+          @sent="loadRecordings"
+          @close="reviewing = ''"
+        />
+
         <GuidedTimerTest v-if="active && session && (showGuided || !session.device)" :status="status" @changed="refresh" />
 
         <div class="card stack tt-live">
@@ -348,13 +367,16 @@ async function addNote() {
 
       <div class="card stack tt-recordings">
         <h2>Recordings</h2>
-        <p class="muted">Download one to send to the AXti.me developers. They stay here until you delete them.</p>
+        <p class="muted">Review one to download it as a zip or send it to the AXti.me developers. They stay here until you delete them.</p>
         <p v-if="!recordings.length" class="muted">None yet.</p>
         <ul v-else class="recs">
           <li v-for="r in recordings" :key="r.name">
             <a :href="api.recordingUrl(r.name)" download class="mono">{{ r.name }}</a>
             <span class="muted">{{ sizeText(r.size) }}</span>
-            <span v-if="r.truth || r.report" class="side">
+            <span class="side">
+              <button class="btn-link" type="button" :disabled="active" :data-testid="`timer-test-review-${r.name}`" @click="reviewing = r.name">
+                {{ r.sent ? 'Sent' : 'Review and send' }}
+              </button>
               <a v-if="r.truth" :href="api.recordingUrl(r.truth)" download>draft truth</a>
               <a v-if="r.report" :href="api.recordingUrl(r.report)" download>report</a>
             </span>

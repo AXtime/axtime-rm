@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { ADMIN, CLUB } from './accounts.js';
 import { expect, test } from './fixtures.js';
 
@@ -38,4 +40,48 @@ test('timer test: the Hardware page links to it, and a port that is missing says
   await expect(page.getByRole('alert')).toContainText('/dev/axtime-e2e-none was not found');
   await expect(page.getByTestId('timer-test-form')).toBeVisible();
   expect(outsideRequests).toEqual([]);
+});
+
+test('timer test: review a recording, download its zip, and send needs the box ticked', async ({
+  page,
+}) => {
+  // A recording as the guided test leaves it.
+  const dir = path.join(/** @type {string} */ (process.env.AXTIME_E2E_DATA_DIR), 'captures');
+  mkdirSync(dir, { recursive: true });
+  const name = 'cap-20261216-010203-jacircuits-chrono.axtcap';
+  writeFileSync(
+    path.join(dir, name),
+    `${JSON.stringify({ format: 2, device: 'jacircuits-chrono', baud: 9600, splits: 0, capturedAt: '2026-12-16T01:02:03.000Z' })}\n{"t":5,"b":"QTEwMDAwMA0K"}\n`,
+  );
+  writeFileSync(
+    path.join(dir, name.replace('.axtcap', '.report.json')),
+    JSON.stringify({
+      durationMs: 5,
+      line: { bytes: 9, unreadable: 0, portClosed: 0, endings: { crlf: 1, cr: 0, lf: 0 } },
+      steps: { matched: 2, mismatch: 1, recorded: 0, skipped: 0 },
+      display: { readings: 1, agree: 1, maxDiffMs: 0 },
+    }),
+  );
+
+  await page.goto('/login');
+  await page.getByLabel('Username').fill(ADMIN.username);
+  await page.getByLabel('Password').fill(ADMIN.password);
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
+  await page.goto('/timer-test');
+  await page.getByTestId(`timer-test-review-${name}`).click();
+  const review = page.getByTestId('timer-test-review');
+  await expect(review.getByTestId('timer-test-review-report')).toContainText(
+    '2 as expected, 1 not',
+  );
+  const zip = await page.request.get(
+    `/api/v1/timer-test/recordings/${encodeURIComponent(name)}/zip`,
+  );
+  expect(zip.headers()['content-type']).toBe('application/zip');
+  await expect(review.getByTestId('timer-test-send')).toBeDisabled();
+  await review.getByTestId('timer-test-consent').check();
+  // e2e's live.axti.me is a closed port: the page says so and offers the zip.
+  await review.getByTestId('timer-test-send').click();
+  await expect(review.getByRole('alert')).toContainText('can’t be reached');
+  await expect(review.getByTestId('timer-test-zip')).toBeVisible();
 });
