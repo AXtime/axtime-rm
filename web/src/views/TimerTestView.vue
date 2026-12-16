@@ -257,7 +257,7 @@ async function addNote() {
 
       <div class="card stack tt-recordings">
         <h2>Recordings</h2>
-        <p class="muted">Download one to send with a GitHub issue or by email. They stay here until you delete them.</p>
+        <p class="muted">Download one to send to the AXti.me developers. They stay here until you delete them.</p>
         <p v-if="!recordings.length" class="muted">None yet.</p>
         <ul v-else class="recs">
           <li v-for="r in recordings" :key="r.name">
@@ -369,7 +369,7 @@ async function addNote() {
   font-weight: 600;
 }
 .tone-note .what {
-  color: var(--color-accent-text);
+  color: var(--color-accent);
   font-style: italic;
 }
 .tone-port .what {
