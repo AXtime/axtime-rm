@@ -15,7 +15,7 @@
 // The script prints every note typed during the test: make sure none holds a name or other
 // personal detail before committing (AGENTS.md §2.10).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -95,15 +95,16 @@ export function readInput(input) {
   if (stat.isDirectory()) {
     for (const name of readdirSync(input).sort()) {
       if (name.endsWith('.axtcap')) {
-        if (statSync(path.join(input, name)).size > MAX_INPUT_BYTES) {
+        // Read, then check what was read: a size checked first could change before the read.
+        const bytes = readFileSync(path.join(input, name));
+        if (bytes.length > MAX_INPUT_BYTES)
           throw new Error(`${name} is too big to be a recording.`);
-        }
-        found.push({ name, text: readFileSync(path.join(input, name), 'utf8') });
+        found.push({ name, text: bytes.toString('utf8') });
       }
     }
   } else {
-    if (stat.size > MAX_INPUT_BYTES) throw new Error(`${input} is too big to be a recording.`);
     const bytes = readFileSync(input);
+    if (bytes.length > MAX_INPUT_BYTES) throw new Error(`${input} is too big to be a recording.`);
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
       const files = unzipSync(bytes, {
         filter: (f) => {
@@ -171,6 +172,24 @@ export function makeFixture(text, { device } = {}) {
 }
 
 /**
+ * Writes a file, refusing to replace one unless `force` (checked by the write itself, so nothing
+ * can slip in between a check and the write).
+ * @param {string} file
+ * @param {string} text
+ * @param {boolean} force
+ */
+function writeNew(file, text, force) {
+  try {
+    writeFileSync(file, text, { flag: force ? 'w' : 'wx' });
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === 'EEXIST') {
+      throw new Error(`${file} exists. Choose another --name, or --force to replace it.`);
+    }
+    throw err;
+  }
+}
+
+/**
  * Writes the fixtures for every recording given. Refuses to replace a fixture unless `force`.
  * @param {ImportCommand} command
  * @param {{ log?: (line: string) => void }} [io]
@@ -184,11 +203,6 @@ export function importCapture(command, { log = console.log } = {}) {
     const base = `${CAPTURED_PREFIX}${command.name}${recordings.length > 1 ? `-${i + 1}` : ''}`;
     const dir = path.join(command.out, fixture.header.device);
     const files = [path.join(dir, `${base}.axtcap`), path.join(dir, `${base}.truth.json`)];
-    for (const file of files) {
-      if (existsSync(file) && !command.force) {
-        throw new Error(`${file} exists. Choose another --name, or --force to replace it.`);
-      }
-    }
     const mismatched = fixture.steps.filter((s) => s.verdict === 'mismatch');
     log(`${recording.name} → ${path.join(fixture.header.device, base)}.axtcap`);
     log(
@@ -201,8 +215,8 @@ export function importCapture(command, { log = console.log } = {}) {
     }
     if (!command.dryRun) {
       mkdirSync(dir, { recursive: true });
-      writeFileSync(files[0], fixture.axtcap);
-      writeFileSync(files[1], `${JSON.stringify(fixture.truth, null, 2)}\n`);
+      writeNew(files[0], fixture.axtcap, command.force);
+      writeNew(files[1], `${JSON.stringify(fixture.truth, null, 2)}\n`, command.force);
     }
     written.push(...files);
   }

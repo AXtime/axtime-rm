@@ -8,7 +8,7 @@
 // with a date (2026-12-16T09:30:00Z). The slice goes to <file>-slice.axtcap unless --out says
 // otherwise. Then: node scripts/import-capture.js <slice> --name <scenario>.
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { sliceCapture } from '../server/src/hardware/capture.js';
@@ -70,11 +70,16 @@ export function slice(command) {
   const from = parseTime(command.from, startMs);
   const to = parseTime(command.to, startMs);
   if (to <= from) throw new Error('--to must come after --from.');
-  if (existsSync(command.out) && !command.force) {
-    throw new Error(`${command.out} exists. Give another --out, or --force to replace it.`);
-  }
   const out = sliceCapture(text, path.basename(command.file), { from, to });
-  writeFileSync(command.out, out);
+  try {
+    // 'wx' refuses a file that exists in the write itself, with no gap after a check.
+    writeFileSync(command.out, out, { flag: command.force ? 'w' : 'wx' });
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === 'EEXIST') {
+      throw new Error(`${command.out} exists. Give another --out, or --force to replace it.`);
+    }
+    throw err;
+  }
   return { out: command.out, from, to, lines: out.trimEnd().split('\n').length - 1 };
 }
 
