@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { CONSOLES, findConsole } from '../../../server/src/domain/captureKit/consoles.js';
 import { ApiError } from '../api/client.js';
 import * as api from '../api/timerTest.js';
 import FormField from '../components/FormField.vue';
+import GuidedTimerTest from '../components/GuidedTimerTest.vue';
 import PageHeader from '../components/PageHeader.vue';
 import SelectField from '../components/SelectField.vue';
 import { useAuthStore } from '../stores/auth.js';
@@ -39,11 +41,47 @@ const fields = ref({});
 /** @type {import('vue').Ref<{ path: string, manufacturer?: string }[]>} */
 const ports = ref([]);
 const portsNote = ref('');
-const form = ref({ port: '', device: 'jacircuits-chrono', baud: '9600', splits: '0', notes: '' });
+const form = ref({
+  mode: 'guided',
+  port: '',
+  device: 'jacircuits-chrono',
+  baud: '9600',
+  splits: '0',
+  notes: '',
+  console: '',
+  consoleMode: '',
+  firmware: '',
+  adapter: '',
+});
+const MODE_OPTIONS = [
+  { value: 'guided', label: 'Guided test: RM asks for one thing at a time (about 20 minutes)' },
+  { value: 'live', label: 'Just watch and record the port' },
+];
+const consoleOptions = [
+  { value: '', label: 'Other, or I’m not sure' },
+  ...CONSOLES.map((c) => ({ value: c.id, label: `${c.brand} ${c.model}`.trim() })),
+];
+const chosenConsole = computed(() => findConsole(form.value.console));
+const consoleModeOptions = computed(() => [
+  { value: '', label: 'Not sure' },
+  ...(chosenConsole.value?.modes ?? []).map((m) => ({ value: m.id, label: m.label })),
+]);
+// The console's interface mode says how RM reads it; a mode RM can't read yet is recorded raw.
+watch(
+  () => [form.value.console, form.value.consoleMode],
+  () => {
+    const mode = chosenConsole.value?.modes.find((m) => m.id === form.value.consoleMode);
+    // A console with its mode left at "Not sure" is recorded raw, not read as whatever timer
+    // type the form had before.
+    if (mode) form.value.device = mode.device ?? '';
+    else if (chosenConsole.value) form.value.device = '';
+  },
+);
+const showGuided = ref(false);
 const note = ref('');
 const showHex = ref(false);
 
-/** @type {import('vue').Ref<{ name: string, size: number, modifiedAt: number }[]>} */
+/** @type {import('vue').Ref<{ name: string, size: number, modifiedAt: number, truth?: string | null, report?: string | null }[]>} */
 const recordings = ref([]);
 
 const active = computed(() => status.value?.active ?? false);
@@ -129,13 +167,31 @@ async function start() {
   busy.value = true;
   try {
     entries.value = [];
+    const picked = chosenConsole.value;
+    const mode = picked?.modes.find((m) => m.id === form.value.consoleMode);
+    /** @type {Record<string, string>} */
+    const timerConsole = {};
+    if (picked) {
+      timerConsole.id = picked.id;
+      timerConsole.brand = picked.brand;
+      if (picked.model) timerConsole.model = picked.model;
+    }
+    if (mode) {
+      timerConsole.modeId = mode.id;
+      timerConsole.mode = mode.label;
+    }
+    if (form.value.firmware.trim()) timerConsole.firmware = form.value.firmware.trim();
+    if (form.value.adapter.trim()) timerConsole.adapter = form.value.adapter.trim();
     status.value = await api.start({
       port: form.value.port,
       device: form.value.device || null,
       baud: Number(form.value.baud),
       splits: form.value.device === 'jacircuits-chrono' ? Number(form.value.splits) : 0,
       notes: form.value.notes,
+      mode: /** @type {'live' | 'guided'} */ (form.value.mode),
+      ...(Object.keys(timerConsole).length ? { console: timerConsole } : {}),
     });
+    showGuided.value = form.value.mode === 'guided';
     entries.value = mergeEntries([], status.value.entries);
   } catch (err) {
     if (err instanceof ApiError && err.fields) fields.value = err.fields;
@@ -187,12 +243,26 @@ async function addNote() {
     <div v-if="status" class="tt-grid">
       <div class="tt-main stack">
         <form v-if="!active" class="form card" novalidate data-testid="timer-test-form" @submit.prevent="start">
-          <h2>Watch a port</h2>
+          <h2>Test a timer</h2>
+          <SelectField v-model="form.mode" label="What to do" :options="MODE_OPTIONS" :error="fields.mode" />
           <div class="port-row">
             <SelectField v-model="form.port" label="Serial port" :options="portChoices" :error="fields.port" />
             <button class="btn" type="button" @click="loadPorts">Refresh ports</button>
           </div>
           <p v-if="portsNote" class="muted">{{ portsNote }}</p>
+          <SelectField
+            v-model="form.console"
+            label="Timer console"
+            :options="consoleOptions"
+            hint="The box the eyes plug into. RM asks about its buttons."
+          />
+          <SelectField
+            v-if="chosenConsole"
+            v-model="form.consoleMode"
+            label="Interface mode it's set to"
+            :options="consoleModeOptions"
+            hint="In the console's setup menu. It decides what the console sends."
+          />
           <SelectField
             v-model="form.device"
             label="Timer"
@@ -208,10 +278,19 @@ async function addNote() {
             :options="SPLIT_OPTIONS"
             :error="fields.splits"
           />
+          <div class="two-up">
+            <FormField v-model="form.firmware" label="Firmware version (optional)" :error="fields['console.firmware']" />
+            <FormField
+              v-model="form.adapter"
+              label="USB adapter (optional)"
+              hint="Make and model of the serial-to-USB cable, if you use one."
+              :error="fields['console.adapter']"
+            />
+          </div>
           <FormField
             v-model="form.notes"
             label="Notes (optional)"
-            hint="The timer's make and model, its settings, the cable or adapter. No names, please: the recording may be published as test data."
+            hint="The timer's make and model, its settings, the cable or adapter. No names, please: the recording may be used, anonymized, as test data."
             :error="fields.notes"
           />
           <p class="muted">If timing is using this port, it pauses while you record and picks up again after.</p>
@@ -233,11 +312,18 @@ async function addNote() {
             </button>
           </div>
           <p class="muted small">Saving to <span class="mono">{{ session.file }}</span><template v-if="session.pausedTiming">. Timing is paused until you stop.</template></p>
+          <div v-if="session.device" class="form-actions">
+            <button class="btn" type="button" data-testid="timer-test-guided-toggle" @click="showGuided = !showGuided">
+              {{ showGuided ? 'Hide the guided steps' : 'Show the guided steps' }}
+            </button>
+          </div>
           <form class="note-row" novalidate @submit.prevent="addNote">
             <FormField v-model="note" label="Add a note at this moment" hint="What you just did: “broke the start eye”, “pressed Reset on the console”." />
             <button class="btn" type="submit" :disabled="!note.trim()">Add note</button>
           </form>
         </div>
+
+        <GuidedTimerTest v-if="active && session && (showGuided || !session.device)" :status="status" @changed="refresh" />
 
         <div class="card stack tt-live">
           <div class="live-head">
@@ -268,6 +354,10 @@ async function addNote() {
           <li v-for="r in recordings" :key="r.name">
             <a :href="api.recordingUrl(r.name)" download class="mono">{{ r.name }}</a>
             <span class="muted">{{ sizeText(r.size) }}</span>
+            <span v-if="r.truth || r.report" class="side">
+              <a v-if="r.truth" :href="api.recordingUrl(r.truth)" download>draft truth</a>
+              <a v-if="r.report" :href="api.recordingUrl(r.report)" download>report</a>
+            </span>
           </li>
         </ul>
       </div>
@@ -386,6 +476,17 @@ async function addNote() {
   padding: 0;
   display: grid;
   gap: var(--space-2);
+}
+.recs .side {
+  display: flex;
+  gap: var(--space-3);
+  flex-basis: 100%;
+  font-size: var(--font-size-1);
+}
+.two-up {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
 }
 .recs li {
   display: flex;

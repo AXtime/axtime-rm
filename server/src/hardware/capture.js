@@ -29,8 +29,8 @@ export const CAPTURE_FORMAT = 2;
  * @property {string} [arch]
  * @property {{ path?: string, vendorId?: string, productId?: string, manufacturer?: string }} [usb]
  *   the port it was read from (never a serial number)
- * @property {{ brand?: string, model?: string, mode?: string, firmware?: string, adapter?: string }} [console]
- *   what the person said about their timer
+ * @property {{ id?: string, modeId?: string, brand?: string, model?: string, mode?: string, firmware?: string, adapter?: string }} [console]
+ *   what the person said about their timer (`id` and `modeId` from the console catalogue)
  *
  * @typedef {{ kind: string, [key: string]: unknown }} CaptureMarker
  *

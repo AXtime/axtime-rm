@@ -182,10 +182,14 @@ The parts of the test plan above that P5.1–P5.5 didn't build, tracked in issue
 Lets a club record what its timer really sends, labeled, and send it to us, so real captures can replace the derived fixtures (master plan §8). Plan, with the reasoning and Chris's additions (console buttons, no club needed, a plain live view): [Timer capture kit plan](https://claude.ai/artifact/Aq9d5Z8mtCJ4iXwQq74Krb). Built in parts:
 1. **Live view and recording, capture format 2, `axtime timer-test`** (this part).
 2. Guided test: scripts of steps per timer, the console button catalogue and "Record a button", display readings, a draft `.truth.json` and a report.
-3. Review screen, zip, a prefilled GitHub issue, event-day mode, a club guide.
+3. Review screen, zip download, Send to AXti.me (private upload to live.axti.me), event-day mode, a club guide.
 4. `scripts/import-capture.js` and `scripts/slice-capture.js`, a test that runs every real capture against its truth, the RA6X80 scoreboard script.
 
-The open decisions in the plan are taken as recommended there until Chris says otherwise: zip and GitHub issue first (live.axti.me upload later), clubs agree to publish captures as test data, event-day mode included, recording only with no car on course.
+Chris's answers to the plan's open decisions (2026-12-16):
+- **Sending:** both a zip download and "Send to AXti.me", an upload to live.axti.me with no account. Uploads stay private on live and never go to GitHub: readings are not public. No prefilled GitHub issue.
+- **Terms:** a club agrees its recording may be used, anonymized, as test data; only a capture a developer picks becomes a fixture in this repository.
+- Event-day mode is in; recording only with no car on course; built now, before the beta; display readings are asked for (for now).
+- The main point is hardware RM doesn't read yet (a console mode like FarmTek's TAG Heuer): it's recorded raw, with the volunteer's labels, so a parser can be written from it.
 
 *As built (part 1):*
 - `server/src/hardware/session.js` `createCaptureSessions`: one session at a time opens a port (at the chosen baud), writes a format 2 file `cap-<time>-<device or raw>.axtcap` in the captures folder, decodes what arrives with the same framing, parsers and timer as timing (when a timer type is chosen), and keeps the last 500 entries (reads as hex and text, decoded messages with the timer's events, markers, writes, port open/closed) for the page. If the hardware manager has the port, the session stops it and starts it again after; it refuses while the timer has cars on course or a replay runs. An unplugged port is opened again every second and the file marks when. `cap-` files are never pruned (the raw recorder only prunes `hw-`).
@@ -194,6 +198,14 @@ The open decisions in the plan are taken as recommended there until Chris says o
 - `axtime timer-test [--out <folder>] [--no-browser]` (`server/src/cli/timerTest.js`): RM from a throwaway data folder on 127.0.0.1 and a free port, no mDNS, live sync or update checks, recordings in `./axtime-captures`; Ctrl+C stops it and deletes the throwaway folder.
 - **Changed from the plan:** the plan said the command needs no database. It uses a throwaway one instead, so the same server code and page serve both, and nothing is left behind.
 - The chosen baud reaches `openPort(path, { baudRate })`; the hardware settings work adds that option to `ports.js` (until then ports open at 9600).
+
+*As built (part 2, the guided test):*
+- `server/src/domain/captureKit/` (pure): `scripts.js` (Basics, Display check, Cars on course, Splits, Faults, Clock wrap; `scriptsFor({ device, splits })` keeps the ones a timer can do, `expectedFor` turns a `run` into start, splits and finish and keeps only finishes and reset finishes on a Normal timer), `consoles.js` (the button catalogue: FarmTek Polaris with its modes JAC Chrono, JAC Normal and TAG Heuer, which RM can't read yet; Race America AC4, JA Circuits and TLink with modes but no known buttons; `BUTTON_FUNCTIONS` for Record a button), `judge.js` (`judgeCapture` judges every step from the markers and what RM decoded, `buildTruth`, `buildReport`).
+- Markers: `{ kind: 'step', phase: 'begin', script, step, button? }`, `{ kind: 'step', phase: 'end', script, step, outcome: done | skipped | other, note? }`, `{ kind: 'display', script, step, ms }`. Button steps use script `buttons` and the catalogue button's id, or `record` for one the volunteer describes. The session refuses a step the test doesn't have and an end that isn't the step under way; `POST /timer-test/mark` answers an end or display with the step's verdict. `GET /timer-test` adds `step` (under way), `steps` (judged so far) and `clock` (the last stamp, for the clock wrap countdown).
+- Verdicts: `matched` (same events in order, by type, split index and warning code; battery reports never count), `mismatch`, `recorded` (steps that expect nothing in particular: faults, buttons), `skipped`. A button's outcome is `bytes`, `none` or `unreadable`.
+- On stop the session reads its own file back, decodes it (`hardware/timeline.js` `decodeTimeline`, the same framing, parsers and timer) and writes `cap-….truth.json` (with a timer type) and `cap-….report.json` beside it, created only if no file has that name. The recordings list and download include them.
+- **Changed from the plan:** the draft truth's `events` are everything RM decoded from the whole capture, not only the matched steps' expected events, because that is what the fixture test compares; `steps` says which parts still need a developer's decision. The report adds frame endings (assumption 4), the Chrono display time frames against RM's times (assumption 2) and clock drift in ppm against the computer's clock (runs of 10 s or more).
+- Page: the start form asks guided or just watch, the console and its interface mode (which sets the timer type), firmware and USB adapter. `GuidedTimerTest.vue` lists the scripts with Begin / Again and each step's verdict, shows the step under way with Done, Skip and Something else happened (with a note), asks for the display's time after a display step, counts down to the clock wrap, and has the console's buttons and Record a button. A plain recording can show the guided steps too.
 
 ---
 

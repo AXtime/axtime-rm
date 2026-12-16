@@ -4,9 +4,15 @@ import { test } from 'node:test';
 import {
   clockText,
   entryLine,
+  eventsText,
   eventText,
+  latestResult,
+  markerText,
   mergeEntries,
   messageText,
+  msToWrap,
+  parseDisplayTime,
+  verdictText,
 } from '../../../web/src/timerTest.js';
 
 /** @param {number} seq */
@@ -53,4 +59,90 @@ test('what a frame and its timing event mean, in words', () => {
     entryLine({ seq: 3, t: 0, kind: 'port', state: 'closed', error: 'gone' }).tone,
     'port',
   );
+});
+
+test('a time typed off the display becomes whole ms', () => {
+  assert.equal(parseDisplayTime('45.223'), 45_223);
+  assert.equal(parseDisplayTime(' 45,2 '), 45_200);
+  assert.equal(parseDisplayTime('45'), 45_000);
+  assert.equal(parseDisplayTime('1:05.4'), 65_400);
+  assert.equal(parseDisplayTime('1:75.4'), null);
+  assert.equal(parseDisplayTime('fast'), null);
+  assert.equal(parseDisplayTime('45.2234'), null);
+});
+
+test('the clock wrap countdown runs on from the last stamp', () => {
+  assert.equal(msToWrap(null, 5000, 1_000_000), null);
+  assert.equal(msToWrap({ stamp: '990000', t: 1000 }, 3000, 1_000_000), 8000);
+  // Past the wrap, it counts to the next one.
+  assert.equal(msToWrap({ stamp: '999000', t: 0 }, 2000, 1_000_000), 999_000);
+});
+
+test('steps and their verdicts in words', () => {
+  assert.equal(eventsText([]), 'nothing');
+  assert.equal(
+    eventsText([
+      { type: 'start' },
+      { type: 'split', index: 1 },
+      { type: 'finish', rawMs: 45_223 },
+      { type: 'warning', code: 'split_without_car' },
+    ]),
+    'start, split 1, finish 45.223 s, warning (split without car)',
+  );
+  const base = { script: 'basics', step: 'one-car', outcome: 'done', reads: 2 };
+  assert.equal(
+    verdictText(/** @type {any} */ ({ ...base, verdict: 'matched', expected: [], got: [] })).tone,
+    'ok',
+  );
+  assert.match(
+    verdictText(
+      /** @type {any} */ ({
+        ...base,
+        verdict: 'mismatch',
+        expected: [{ type: 'start' }],
+        got: [],
+      }),
+    ).detail,
+    /Expected start; the timer sent nothing/,
+  );
+  assert.match(
+    verdictText(
+      /** @type {any} */ ({
+        ...base,
+        verdict: 'recorded',
+        expected: null,
+        got: [],
+        button: { label: 'Horn', outcome: 'none' },
+      }),
+    ).detail,
+    /Nothing reached/,
+  );
+  const steps = /** @type {any} */ ([
+    { ...base, verdict: 'mismatch' },
+    { ...base, verdict: 'matched' },
+  ]);
+  assert.equal(latestResult(steps, 'basics', 'one-car')?.verdict, 'matched');
+  assert.equal(latestResult(steps, 'basics', 'idle'), null);
+});
+
+test('guided markers in the live view', () => {
+  assert.equal(
+    markerText({ kind: 'step', phase: 'begin', script: 'basics', step: 'idle' }),
+    'Step: basics / idle',
+  );
+  assert.equal(
+    markerText({
+      kind: 'step',
+      phase: 'begin',
+      script: 'buttons',
+      step: 'record',
+      button: { label: 'Shift+3' },
+    }),
+    'Button: Shift+3',
+  );
+  assert.equal(
+    markerText({ kind: 'step', phase: 'end', outcome: 'other', note: 'beeped' }),
+    'Step something else happened: beeped',
+  );
+  assert.equal(markerText({ kind: 'display', ms: 45_220 }), 'Display showed 45.220 s');
 });

@@ -2,6 +2,8 @@
 
 // Pure helpers for the timer test page (P5.9): the live view of a serial port and its recording.
 
+import { lastOf } from '../../server/src/domain/captureKit/judge.js';
+
 /**
  * @typedef {{ seq: number, t: number, kind: 'read', hex: string, text: string }
  *   | { seq: number, t: number, kind: 'message', message: { kind: string, [key: string]: any }, events: { type: string, [key: string]: any }[] }
@@ -21,9 +23,20 @@
  * @property {boolean} connected
  * @property {boolean} pausedTiming
  * @property {{ reads: number, bytes: number, messages: number, unreadable: number, markers: number }} counts
+ * @property {{ truth?: string, report?: string }} [files]
+ * @property {{ id?: string, modeId?: string, brand?: string, model?: string, mode?: string, firmware?: string, adapter?: string }} [console]
  * @property {string} [error]
  *
- * @typedef {{ active: boolean, session: SessionInfo | null, entries: SessionEntry[], lastSeq: number }} TimerTestStatus
+ * @typedef {import('../../server/src/domain/captureKit/judge.js').StepResult} StepResult
+ *
+ * @typedef {object} TimerTestStatus
+ * @property {boolean} active
+ * @property {SessionInfo | null} session
+ * @property {SessionEntry[]} entries
+ * @property {number} lastSeq
+ * @property {{ script: string, step: string, t: number } | null} step the guided step under way
+ * @property {StepResult[]} steps the guided steps judged so far
+ * @property {{ stamp: string, t: number } | null} clock the timer's last clock stamp
  */
 
 /** How to decode what arrives. "Don't decode" still records every byte. */
@@ -164,7 +177,114 @@ export function entryLine(entry) {
 /** @param {{ kind: string, [key: string]: any }} m */
 export function markerText(m) {
   if (m.kind === 'note') return `Note: ${m.text}`;
+  if (m.kind === 'step' && m.phase === 'begin') {
+    return m.button ? `Button: ${m.button.label}` : `Step: ${m.script} / ${m.step}`;
+  }
+  if (m.kind === 'step') {
+    const how = { done: 'done', skipped: 'skipped', other: 'something else happened' };
+    return `Step ${how[/** @type {'done' | 'skipped' | 'other'} */ (m.outcome)] ?? m.outcome}${m.note ? `: ${m.note}` : ''}`;
+  }
+  if (m.kind === 'display') {
+    return typeof m.ms === 'number' ? `Display showed ${seconds(m.ms)}` : 'Display showed no time';
+  }
   return m.kind;
+}
+
+/** Names of the events a step expects or got, for a person. @type {Record<string, string>} */
+const EVENT_NAMES = {
+  start: 'start',
+  finish: 'finish',
+  split: 'split',
+  resetStart: 'reset start',
+  resetFinish: 'reset finish',
+  disconnected: 'disconnected',
+  cleared: 'cleared',
+  battery: 'battery',
+  warning: 'warning',
+};
+
+/**
+ * A list of events in words: "start, split 1, finish".
+ * @param {{ type: string, [key: string]: any }[]} events
+ */
+export function eventsText(events) {
+  if (events.length === 0) return 'nothing';
+  return events
+    .map((e) => {
+      const name = EVENT_NAMES[e.type] ?? e.type;
+      if (e.type === 'split' && e.index) return `${name} ${e.index}`;
+      if (e.type === 'warning' && e.code) return `warning (${String(e.code).replaceAll('_', ' ')})`;
+      if (e.type === 'finish' && typeof e.rawMs === 'number') return `finish ${seconds(e.rawMs)}`;
+      return name;
+    })
+    .join(', ');
+}
+
+/**
+ * How a judged step went, in words, with a tone for its chip.
+ * @param {StepResult} result
+ * @returns {{ tone: 'ok' | 'warn' | 'muted', label: string, detail: string }}
+ */
+export function verdictText(result) {
+  switch (result.verdict) {
+    case 'matched':
+      return { tone: 'ok', label: 'As expected', detail: eventsText(result.got) };
+    case 'mismatch':
+      return {
+        tone: 'warn',
+        label: 'Not what RM expected',
+        detail: `Expected ${eventsText(result.expected ?? [])}; the timer sent ${eventsText(result.got)}.`,
+      };
+    case 'recorded': {
+      const outcome = result.button?.outcome;
+      if (outcome === 'none')
+        return { tone: 'muted', label: 'Recorded', detail: 'Nothing reached the computer.' };
+      if (outcome === 'unreadable') {
+        return { tone: 'warn', label: 'Recorded', detail: 'Bytes arrived that RM can’t read.' };
+      }
+      return { tone: 'muted', label: 'Recorded', detail: eventsText(result.got) };
+    }
+    default:
+      return { tone: 'muted', label: 'Skipped', detail: '' };
+  }
+}
+
+/**
+ * The last result for a step, if it has been done.
+ * @param {StepResult[]} steps
+ * @param {string} script
+ * @param {string} step
+ */
+export function latestResult(steps, script, step) {
+  return lastOf(steps, (r) => r.script === script && r.step === step) ?? null;
+}
+
+/**
+ * A time typed off the timer's display, as whole ms: "45.223", "45,223" or "1:05.4". Null when
+ * it isn't a time.
+ * @param {string} text
+ */
+export function parseDisplayTime(text) {
+  const match = /^\s*(?:(\d{1,3}):)?(\d{1,4})(?:[.,](\d{1,3}))?\s*$/.exec(text);
+  if (!match) return null;
+  const minutes = Number(match[1] ?? 0);
+  const secs = Number(match[2]);
+  if (match[1] !== undefined && secs >= 60) return null;
+  const ms = Number((match[3] ?? '').padEnd(3, '0'));
+  return minutes * 60_000 + secs * 1000 + ms;
+}
+
+/**
+ * How long until the timer's clock wraps back to zero, from the last stamp it sent: that stamp
+ * plus the time since, against the clock's width. Null before any stamp.
+ * @param {{ stamp: string, t: number } | null} clock
+ * @param {number} elapsedMs the recording's elapsed time now
+ * @param {number} wrapMs
+ */
+export function msToWrap(clock, elapsedMs, wrapMs) {
+  if (!clock) return null;
+  const now = (Number(clock.stamp) + Math.max(0, elapsedMs - clock.t)) % wrapMs;
+  return wrapMs - now;
 }
 
 /** @param {number} bytes */
