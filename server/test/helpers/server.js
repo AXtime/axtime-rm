@@ -3,11 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startServer } from '../../src/index.js';
+import { keepIdleConnections } from './http.js';
+import { removeWhenFree } from './tmp.js';
 
 /**
  * Start the real server on a random localhost port with a temp data folder. One cleanup hook
  * stops the server and then deletes the folder, in that order: Windows can't delete the open
- * database and log files.
+ * database and log files. A file Windows still holds a moment after that (a helper process on
+ * its way out) leaves the folder to be deleted once the test file is done.
  *
  * @param {import('node:test').TestContext} t
  * @param {{ env?: Record<string, string> }} [options] More environment (e.g. AXTIME_LIVE_URL).
@@ -26,9 +29,10 @@ export async function startTestServer(t, { env = {} } = {}) {
     throw err;
   }
   const server = running;
+  keepIdleConnections(server.server);
   t.after(async () => {
     await server.stop();
-    rmSync(dataDir, { recursive: true, force: true });
+    removeWhenFree(dataDir);
   });
   return { running: server, url: `http://127.0.0.1:${server.port}`, dataDir };
 }

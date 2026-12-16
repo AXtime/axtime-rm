@@ -7,6 +7,7 @@
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import { keepIdleConnections } from './http.js';
 
 /** @param {string} name */
 export function msrFixture(name) {
@@ -65,6 +66,7 @@ export async function startFakeMsr(t) {
     if (answer === undefined) return send(404, { response: { error: 'Not found' } });
     send(200, answer);
   });
+  keepIdleConnections(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {

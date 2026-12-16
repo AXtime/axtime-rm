@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import http from 'node:http';
+import { keepIdleConnections } from './http.js';
 
 /**
  * @typedef {object} FakeRelease
@@ -116,6 +117,7 @@ export async function startFakeGitHub(t) {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
   });
+  keepIdleConnections(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {

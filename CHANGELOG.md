@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Changed
+- **CI:** checks run on Node 26 on every OS and on Node 24 (the minimum) only on Linux: 5 jobs instead of 8, so fewer runs wait on scarce macOS runners. Test servers keep idle connections open and wait longer for the USB backup writer, which made some tests fail at random on slow Windows runners.
 - **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
 
 ## [3.0.0-alpha.5] - 2026-12-16

@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import http from 'node:http';
 import { gunzipSync } from 'node:zlib';
+import { keepIdleConnections } from './http.js';
 
 /**
  * @typedef {{ id: number, data: unknown }} StoredRow
@@ -443,6 +444,7 @@ export async function startFakeLive(
       }),
     });
   });
+  keepIdleConnections(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => {
