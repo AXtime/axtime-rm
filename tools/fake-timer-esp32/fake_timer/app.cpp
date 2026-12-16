@@ -308,8 +308,9 @@ static void startWifi() {
     // The name for the router's DHCP list has to be set before the station starts.
     WiFi.setHostname(HOST_NAME);
     WiFi.mode(WIFI_STA);
-    // Older routers (WPA/TKIP, or open) too; the core's default refuses anything below WPA2.
-    WiFi.setMinSecurity(WIFI_AUTH_OPEN);
+    // Older routers (WPA/TKIP) too; the core's default refuses anything below WPA2. An open
+    // network only when no password is saved, so a look-alike open network can't take its place.
+    WiFi.setMinSecurity(settings.password.length() ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN);
     WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
     const uint32_t until = millis() + 30000;
     while (WiFi.status() != WL_CONNECTED && static_cast<int32_t>(millis() - until) < 0) delay(100);
