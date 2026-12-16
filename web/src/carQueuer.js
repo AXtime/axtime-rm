@@ -19,6 +19,8 @@ import { byCarNumber } from './registration.js';
  * @property {string} [carModel]
  * @property {string} [carColor]
  * @property {boolean} [isPlaceholder]
+ * @property {boolean} [checkedIn] Sent to the queue roles, for the event's queue check.
+ * @property {boolean} [teched]
  * @property {string} [entryCode]
  * @property {number | null} [vehiclePhotoId] The car photo (P13.2), when the viewer may see it.
  */

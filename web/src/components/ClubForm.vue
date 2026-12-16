@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- The club fields, shared by "Add a club" and club settings. -->
+<!-- The club fields, shared by "Add a club" and club settings. The default slot adds fields only
+     club settings has (who may be queued at new events). -->
 <script setup>
 import FormField from './FormField.vue';
 
@@ -43,6 +44,7 @@ const model = defineModel({
         <span class="muted">(otherwise every car number is unique in an event)</span>
       </span>
     </label>
+    <slot />
     <div class="form-actions">
       <slot name="actions" />
       <button class="btn btn-primary" type="submit" :disabled="busy">{{ submitLabel }}</button>

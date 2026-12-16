@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
+import { can } from '../auth/permissions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { runsRepo } from '../db/repos/runs.js';
@@ -86,7 +87,9 @@ export function timingRouter({ db, timing }) {
    */
   function apply(req, eventId, name, args, more = {}) {
     const result = timing.apply(eventId, name, args, { actor: actorOf(req), ...more });
-    if (result.ok === false) throw new HttpError(result.code, result.message);
+    if (result.ok === false) {
+      throw new HttpError(result.code, result.message, { reason: result.reason });
+    }
     return result;
   }
 
@@ -125,7 +128,16 @@ export function timingRouter({ db, timing }) {
   router.post('/events/:id/queue', onEvent('queue.manage'), (req, res) => {
     const body = parseBody(QueueAddSchema, req.body);
     const event = eventById(Number(req.params.id));
-    const at = { session: event.currentSession, afterRunId: body.afterRunId };
+    // Queuing a car the event's check refuses is the Time Keeper's call, not the Car Queuer's.
+    const scope = { clubId: event.clubId, eventId: event.id };
+    if (body.override && !can(authOf(req), 'timing.manage', scope)) {
+      throw new HttpError('forbidden', 'Only the Time Keeper can queue a car that isn’t ready');
+    }
+    const at = {
+      session: event.currentSession,
+      afterRunId: body.afterRunId,
+      ...(body.override ? { override: true } : {}),
+    };
     const result =
       'unknown' in body
         ? apply(req, event.id, 'queueAddUnknown', { ...at, runGroupId: event.currentRunGroupId })

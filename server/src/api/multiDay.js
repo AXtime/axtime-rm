@@ -112,6 +112,7 @@ export function multiDayRouter({ db, timing }) {
           numberOfSplits: event.numberOfSplits,
           coneCounterMode: event.coneCounterMode,
           uniqueNumberPerClass: event.uniqueNumberPerClass,
+          queueCheck: event.queueCheck,
           courseDesigner: event.courseDesigner,
         },
         runGroups.list(event.id).map((g) => ({ name: g.name, color: g.color, label: g.label })),

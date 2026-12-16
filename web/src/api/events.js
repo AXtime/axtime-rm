@@ -28,6 +28,7 @@ import { del, get, patch, post, put, upload } from './client.js';
  * @property {number} numberOfSplits
  * @property {'basic' | 'advanced'} coneCounterMode
  * @property {boolean} uniqueNumberPerClass
+ * @property {import('../queueCheck.js').QueueCheck} queueCheck Who may be queued.
  * @property {boolean} isLive
  * @property {boolean} hasCourseMap
  * @property {boolean} courseMapIsPdf

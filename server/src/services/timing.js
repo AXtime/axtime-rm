@@ -147,6 +147,8 @@ const toQueueParticipant = (p) => ({
   className: p.className,
   runGroupId: p.runGroupId,
   isPlaceholder: p.isPlaceholder,
+  checkedIn: p.checkedIn,
+  teched: p.teched,
 });
 
 /** @param {Run} r @returns {QueueRun} */
@@ -396,6 +398,10 @@ export function createTimingService({ db, hub, clock = Date.now }) {
     let opArgs = args;
     // Reset finish undoes a real finish, never a car that left the course.
     if (name === 'resetFinish') opArgs = { ...args, exclude: chrono.leftCourseRunIds(eventId) };
+    // Who may be queued is the event's setting, read in the same transaction as the add.
+    if (name === 'queueAdd' || name === 'queueAddUnknown') {
+      opArgs = { ...args, check: event.queueCheck };
+    }
     if (name === 'finishNext' && args.rawMs === undefined) {
       const start = chrono.get(eventId).onCourse[0];
       if (!start) return { refusal: refuse('validation', 'No time given and no car on course.') };

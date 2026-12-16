@@ -25,11 +25,13 @@ import AppDialog from '../../components/AppDialog.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import OutOfGroupTag from '../../components/OutOfGroupTag.vue';
 import PhotoThumb from '../../components/PhotoThumb.vue';
+import QueueBlockTag from '../../components/QueueBlockTag.vue';
 import RunningClock from '../../components/RunningClock.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
 import { useEventEntries } from '../../composables/useEventEntries.js';
 import { timerBadge } from '../../hardware.js';
+import { isQueueRefusal, queueBlock } from '../../queueCheck.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
 import { entryCarText, searchEntries } from '../../registration.js';
@@ -449,14 +451,39 @@ const addMatches = computed(() => {
     (m) => /** @type {Participant} */ (/** @type {unknown} */ (m)),
   );
 });
+/** @param {Participant | null} entry */
+const blockOf = (entry) => queueBlock(event.value?.queueCheck, entry);
+/**
+ * The Time Keeper may queue a car the event's queue check refuses, once they say so.
+ * @param {Participant | null} entry
+ * @param {string} message
+ */
+const queueAnyway = (entry, message) =>
+  confirm.ask({
+    title: entry ? `Queue #${entry.carNumber} anyway?` : 'Queue an unknown car anyway?',
+    message,
+    confirmLabel: 'Queue anyway',
+  });
+
 /** @param {Participant | null} entry `null` queues an unknown car. */
 async function addToQueue(entry) {
   const current = event.value;
   if (!current) return;
+  const body = entry ? { participantId: entry.id } : { unknown: /** @type {const} */ (true) };
+  const block = blockOf(entry);
+  if (block && !(await queueAnyway(entry, block.message))) return;
   // No toast: the car appears in the queue right away.
-  const ok = await run(() =>
-    timingApi.queueAdd(current.id, entry ? { participantId: entry.id } : { unknown: true }),
-  );
+  const ok = await run(async () => {
+    try {
+      await timingApi.queueAdd(current.id, block ? { ...body, override: true } : body);
+    } catch (err) {
+      // Checked in or out since the list loaded: the server's answer is the one that counts.
+      if (block || !isQueueRefusal(err) || !(await queueAnyway(entry, String(/** @type {Error} */ (err).message)))) {
+        throw err;
+      }
+      await timingApi.queueAdd(current.id, { ...body, override: true });
+    }
+  });
   if (ok) addText.value = '';
 }
 
@@ -1048,7 +1075,7 @@ function saveKeys() {
                   <span class="stripe" :style="{ background: groupOf(p.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                   <strong class="num">{{ p.carNumber }}</strong>
                   <span class="who">
-                    <span class="name">{{ p.firstName }} {{ p.lastName }}</span>
+                    <span class="name">{{ p.firstName }} {{ p.lastName }} <QueueBlockTag v-if="blockOf(p)" :block="blockOf(p)" /></span>
                     <span class="meta">{{ p.className }}<template v-if="entryCarText(p)"> · {{ entryCarText(p) }}</template> · {{ counted.get(p.id) ?? 0 }} counted</span>
                   </span>
                 </button>

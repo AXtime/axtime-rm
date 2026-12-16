@@ -67,6 +67,19 @@ export const publicEntry = (p, showPhoto = false) => ({
   vehiclePhotoId: showPhoto ? p.vehiclePhotoId : null,
 });
 
+/**
+ * The entry a viewer may see: the full one for registration, check-in and tech; otherwise the
+ * public one, plus check-in and tech for whoever queues cars, so the Car Queuer can say who the
+ * event's queue check will refuse before it is tapped.
+ * @param {import('../db/repos/participants.js').Participant} p
+ * @param {{ full: boolean, queues: boolean, showPhoto: boolean }} view
+ */
+const entryFor = (p, { full, queues, showPhoto }) => {
+  if (full) return p;
+  const shown = publicEntry(p, showPhoto);
+  return queues ? { ...shown, checkedIn: p.checkedIn, teched: p.teched } : shown;
+};
+
 const VALIDATION = 'Please check the highlighted fields';
 
 /** The most data rows one import takes. */
@@ -348,8 +361,12 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
     const auth = authOf(req);
     const items = participants.listByEvent(event.id);
     const full = FULL_VIEW.some((perm) => can(auth, perm, scope));
+    const queues = can(auth, 'queue.manage', scope);
     const shown = carPhotoShown({ auth, scope, club: clubs.getById(event.clubId) });
-    res.json({ full, items: full ? items : items.map((p) => publicEntry(p, shown(p))) });
+    res.json({
+      full,
+      items: items.map((p) => entryFor(p, { full, queues, showPhoto: shown(p) })),
+    });
   });
 
   // Find the entry behind a scanned label code (issue #157), for the Car Queuer and check-in in
@@ -382,11 +399,12 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
     const scope = { clubId: event.clubId, eventId: event.id };
     const auth = authOf(req);
     const full = FULL_VIEW.some((perm) => can(auth, perm, scope));
+    const queues = can(auth, 'queue.manage', scope);
     const shown = carPhotoShown({ auth, scope, club: clubs.getById(event.clubId) });
     res.json({
       code: entry.entryCode,
       full,
-      entry: full ? entry : publicEntry(entry, shown(entry)),
+      entry: entryFor(entry, { full, queues, showPhoto: shown(entry) }),
       queuedRunId: runs.queuedId(entry.id),
     });
   });
