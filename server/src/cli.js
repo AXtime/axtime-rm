@@ -11,6 +11,7 @@
 //   axtime backup [--out <file>] | restore <file>   (P8.5)
 //   axtime import-rm <backup> [--club <short name>] [--dry-run] [--cone-penalty scored|setting]  (P9.4)
 //   axtime install-service | uninstall-service   start with the computer (P8.3, ADR 004)
+//   axtime timer-test [--out <folder>] [--no-browser]   record a timer, no setup needed (P5.9)
 //   axtime --version | --help
 //
 // Options for every command: --data-dir <folder> (or AXTIME_DATA_DIR), and --service, which the
@@ -49,6 +50,10 @@ Commands:
   install-service          Start AXti.me whenever the computer starts (and after a crash).
                            Linux: run with sudo. Windows: run as administrator.
   uninstall-service        Stop that again. Your data stays where it is.
+  timer-test               Watch and record what a timer sends, without setting anything up.
+                           Opens the timer test page on this computer only; recordings go
+                           to ./axtime-captures (or --out <folder>). Ctrl+C ends it.
+                           --no-browser prints the address instead of opening it.
 
 Options:
   --data-dir <folder>      Where the database, settings, logs and uploads live
@@ -88,6 +93,7 @@ export async function runCli(argv, io) {
         out: { type: 'string' },
         'dry-run': { type: 'boolean', default: false },
         'cone-penalty': { type: 'string' },
+        'no-browser': { type: 'boolean', default: false },
         version: { type: 'boolean', short: 'v', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -139,6 +145,28 @@ export async function runCli(argv, io) {
       const { main } = await import('./index.js');
       await main({ env, cwd: io.cwd });
       return Number(process.exitCode ?? 0);
+    }
+    case 'timer-test': {
+      if (rest.length > 0) return usage(io, 'timer-test takes no arguments');
+      const { startTimerTest } = await import('./cli/timerTest.js');
+      const test = await startTimerTest({
+        env: io.env,
+        cwd: io.cwd,
+        out: values.out,
+        browser: !values['no-browser'],
+      });
+      io.out(
+        `Timer test running. Open ${test.url} on this computer.\nRecordings are saved in ${test.capturesDir}\nPress Ctrl+C to stop.`,
+      );
+      const onSignal = () => {
+        test.stop().then(
+          () => process.exit(0),
+          () => process.exit(1),
+        );
+      };
+      process.once('SIGINT', onSignal);
+      process.once('SIGTERM', onSignal);
+      return 0;
     }
     case 'doctor': {
       if (rest.length > 0) return usage(io, 'doctor takes no arguments');

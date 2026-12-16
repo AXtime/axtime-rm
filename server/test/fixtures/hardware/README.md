@@ -33,6 +33,9 @@ A derived stream only proves that our code reads what rm read. If the real devic
 | | `errors-and-duplicates` | Error then resent start, a duplicate start, an error from the finish sensor while a car is on course, an all-zero start, an error from another sensor |
 | | `clock-wraparound` | The 9-digit clock wraps while a car is on course |
 
+## Real captures
+The timer test (`/timer-test` in the app, or `axtime timer-test`, phase 5 P5.9) records format 2 `.axtcap` files (`cap-*.axtcap`): the same reads, plus markers for the port opening and closing and the person's notes, and bytes RM sent to the port. Format 2 is described in [phase 5](../../../../conversion/phase-05-hardware.md#capture-file-format-axtcap). Tools to turn a club's capture into a fixture here come in a later part of P5.9.
+
 ## How they're made
 
 [`scenarios.js`](scenarios.js) lists each scenario: what the device sends and when (`steps`), and what should come out (`truth`, written by hand from the step times). [`scripts/derive-hardware-fixtures.js`](../../../../scripts/derive-hardware-fixtures.js) turns them into the files:

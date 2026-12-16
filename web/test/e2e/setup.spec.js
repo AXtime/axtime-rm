@@ -10,6 +10,17 @@ test('a fresh install runs the setup wizard, then logs out and back in', async (
   await page.goto('/');
   await expect(page).toHaveURL(/\/setup$/);
 
+  // The timer test (P5.9) needs no club: it opens from the wizard on this computer, then back.
+  await page
+    .getByTestId('setup-timer-test')
+    .getByRole('link', { name: 'Record a timer test' })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Timer test', level: 1 })).toBeVisible();
+  await expect(page.getByTestId('timer-test-before-setup')).toBeVisible();
+  await expect(page.getByTestId('timer-test-form')).toBeVisible();
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/setup$/);
+
   await page.getByLabel('Club name').fill(CLUB.name);
   await expect(page.getByLabel('Short name')).toHaveValue(CLUB.shortName);
   await page.getByRole('button', { name: 'Next' }).click();

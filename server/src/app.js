@@ -32,6 +32,7 @@ import { serverRouter } from './api/server.js';
 import { setupRouter } from './api/setup.js';
 import { standingsRouter } from './api/standings.js';
 import { syncRouter } from './api/sync.js';
+import { timerTestRouter } from './api/timerTest.js';
 import { timingRouter } from './api/timing.js';
 import { usbBackupRouter } from './api/usbBackup.js';
 import { usersRouter } from './api/users.js';
@@ -41,6 +42,7 @@ import { loadSession } from './auth/middleware.js';
 import { apiRateLimit, limitsOf, loginRateLimit } from './auth/rateLimit.js';
 import { createLoginThrottle } from './auth/throttle.js';
 import { DEFAULT_LIVE_URL, DEFAULT_MSR_URL } from './config.js';
+import { listPorts as listSerialPorts } from './hardware/ports.js';
 import { msrClient } from './integrations/msr/client.js';
 import { createMsrIntegration } from './integrations/msr/index.js';
 import { secretBox } from './integrations/secretBox.js';
@@ -97,6 +99,8 @@ const CONTENT_SECURITY_POLICY = [
  * @param {ReturnType<typeof import('./hardware/manager.js').createHardwareManager>} [deps.hardware]
  *   Timing hardware (P5.4); the hardware API is only mounted with it.
  * @param {string} [deps.capturesDir] Hardware recordings and files to replay.
+ * @param {ReturnType<typeof import('./hardware/session.js').createCaptureSessions>} [deps.captureSessions]
+ *   The timer test's recordings (P5.9); its API is only mounted with it.
  * @param {string} [deps.importsDir] RM 2 backups waiting to be imported, and import reports (P9.4).
  * @param {ReturnType<typeof import('./services/backup.js').createBackupService>} [deps.backups]
  * @param {ReturnType<typeof import('./services/usbBackup.js').createUsbBackupService>} [deps.usbBackup]
@@ -149,6 +153,7 @@ export function createApp({
   hub = createHub({ clock }),
   timing = db ? createTimingService({ db, hub, clock }) : undefined,
   hardware,
+  captureSessions,
   capturesDir = path.join(tmpdir(), 'axtime-captures'),
   importsDir = path.join(tmpdir(), 'axtime-imports'),
   backups,
@@ -269,7 +274,28 @@ export function createApp({
       }),
     );
     if (timing) api.use(timingRouter({ db, timing }));
-    if (hardware) api.use(hardwareRouter({ db, hardware, capturesDir, installId: install.id }));
+    if (hardware) {
+      api.use(
+        hardwareRouter({
+          db,
+          hardware,
+          capturesDir,
+          installId: install.id,
+          portBusy: () => captureSessions?.active ?? false,
+        }),
+      );
+    }
+    if (captureSessions) {
+      api.use(
+        timerTestRouter({
+          db,
+          sessions: captureSessions,
+          listPorts: hardware ? () => hardware.listPorts() : listSerialPorts,
+          capturesDir,
+          trustProxy,
+        }),
+      );
+    }
     if (backups) api.use(backupsRouter({ db, backups }));
     if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));

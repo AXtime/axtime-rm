@@ -27,9 +27,10 @@ import { parseBody } from './validate.js';
  * @param {ReturnType<typeof import('../hardware/manager.js').createHardwareManager>} deps.hardware
  * @param {string} deps.capturesDir recordings and files to replay
  * @param {string} deps.installId This computer: the timer settings are its own (phase 12).
+ * @param {() => boolean} [deps.portBusy] a timer test (P5.9) has the port: timing can't take it
  * @returns {import('express').Router}
  */
-export function hardwareRouter({ db, hardware, capturesDir, installId }) {
+export function hardwareRouter({ db, hardware, capturesDir, installId, portBusy = () => false }) {
   const router = Router();
   const events = eventsRepo(db);
   const settings = settingsRepo(db);
@@ -127,8 +128,19 @@ export function hardwareRouter({ db, hardware, capturesDir, installId }) {
     res.json('error' in result ? { ports: [], error: result.error } : { ports: result.ports });
   });
 
+  // While a timer test records, timing stays off the port: anything that would open it waits.
+  function refuseWhileTesting() {
+    if (portBusy()) {
+      throw new HttpError(
+        'conflict',
+        'A timer test is recording. Stop it on the Timer test page first.',
+      );
+    }
+  }
+
   router.put('/hardware', configure, async (req, res) => {
     const body = parseBody(HardwareSettingsSchema, req.body);
+    refuseWhileTesting();
     machineSettings.set(SETTINGS_KEY, body);
     record(req, 'settings', body);
     // Apply right away: a new port or interface means a new connection.
@@ -147,6 +159,7 @@ export function hardwareRouter({ db, hardware, capturesDir, installId }) {
   ])) {
     router.post(`/hardware/${route}`, manage, async (req, res) => {
       parseBody(NoBodySchema, req.body ?? {});
+      if (route === 'start' || route === 'restart') refuseWhileTesting();
       record(req, route);
       await action();
       sendStatus(res);
@@ -176,6 +189,7 @@ export function hardwareRouter({ db, hardware, capturesDir, installId }) {
     }
     if (!events.getLive())
       throw new HttpError('conflict', 'Make an event live before replaying into it.');
+    refuseWhileTesting();
     record(req, 'replay', body);
     // Plays in the background; the status says when it ends.
     hardware.replay(capture, { name: body.file, speed: body.speed });
