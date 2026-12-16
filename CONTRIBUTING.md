@@ -68,8 +68,9 @@ No timing hardware? Use **replay mode** with the recorded captures in `server/te
 2. Write tests with your change. Scoring, parsers and queue logic need thorough tests (see conventions §8).
 3. Run `npm run check` locally.
 4. Commit with clear messages. We use [Conventional Commits](https://www.conventionalcommits.org/) style: `feat(timing): add reset-finish endpoint (P4B.3)`, `fix(scoring): truncate PAX to ms`, `docs: …`, `test: …`, `chore: …`.
-5. Open a pull request using the template. Link the issue (`Closes #123`) and include "how to try it" steps and screenshots for UI changes.
-6. CI must pass on all platforms. A maintainer reviews; expect questions, and please don't take them personally.
+5. If people would notice the change, add a changelog entry: a new file `changelog.d/<short-name>.<type>.md` (type `added`, `changed`, `fixed`…) with one list item, as [changelog.d/README.md](changelog.d/README.md) explains. Don't edit `CHANGELOG.md` itself; the release PR gathers the files into it, so PRs don't conflict there.
+6. Open a pull request using the template. Link the issue (`Closes #123`) and include "how to try it" steps and screenshots for UI changes.
+7. CI must pass on all platforms. A maintainer reviews; expect questions, and please don't take them personally.
 
 ## Ground rules (summary of [conventions.md](conversion/conventions.md))
 - **Nothing is copied from the old rm repo.** Read it for behaviour, then write fresh code here.
