@@ -5,7 +5,7 @@
 /**
  * @typedef {'jacircuits-chrono' | 'jacircuits-normal' | 'tlink-direct'} Device
  * @typedef {'' | 'ra6x80'} Display
- * @typedef {{ enabled: boolean, port: string, interface: Device | '', recordRaw: boolean, display: Display }} HardwareSettings
+ * @typedef {{ enabled: boolean, port: string, interface: Device | '', recordRaw: boolean, display: Display, baud: number }} HardwareSettings
  * @typedef {'disabled' | 'stopped' | 'connecting' | 'connected' | 'reconnecting' | 'replaying' | 'error'} HardwareState
  * @typedef {{ at: number, level: 'info' | 'warn' | 'error', text: string }} LogLine
  * @typedef {object} HardwareStatus
@@ -31,6 +31,16 @@ export const DISPLAY_OPTIONS = [
   { value: '', label: 'None' },
   { value: 'ra6x80', label: 'Race America RA6X80 (through an AC4 or TLink Direct)' },
 ];
+
+/**
+ * Serial speeds (the server's BAUD_RATES). Every supported timer comes set to 9600; another speed
+ * only helps when the timer itself was changed to it.
+ */
+export const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+export const BAUD_OPTIONS = BAUD_RATES.map((rate) => ({
+  value: String(rate),
+  label: rate === 9600 ? '9600 (the usual)' : String(rate),
+}));
 
 export const SPEED_OPTIONS = [
   { value: '1', label: 'Real speed' },

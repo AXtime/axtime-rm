@@ -6,6 +6,7 @@
 
 import { appendFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { BAUD } from './ports.js';
 
 export const RECORDING_PREFIX = 'hw-';
 
@@ -24,6 +25,7 @@ export function recordingName(ms, device) {
  * @param {string} options.dir folder for recordings (created if missing)
  * @param {import('./framing.js').Device} options.device
  * @param {number} [options.splits]
+ * @param {number} [options.baud] the port's speed, written in the header
  * @param {string} [options.notes]
  * @param {number} [options.maxBytes] start a new file past this size
  * @param {number} [options.maxFiles] recordings to keep (0 = all)
@@ -33,6 +35,7 @@ export function createRecorder({
   dir,
   device,
   splits = 0,
+  baud = BAUD,
   notes = '',
   maxBytes = 5 * 1024 * 1024,
   maxFiles = 4,
@@ -61,7 +64,7 @@ export function createRecorder({
     file = path.join(dir, name);
     const header = {
       device,
-      baud: 9600,
+      baud,
       splits,
       capturedAt: new Date(startedAt).toISOString(),
       notes,

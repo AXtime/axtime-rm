@@ -10,6 +10,7 @@ import { encodeTime as ra6x80Bytes } from './display/ra6x80.js';
 import { DEVICES, emptyFramer } from './framing.js';
 import { decodeChunk } from './parsers/index.js';
 import {
+  BAUD,
   listPorts as listSerialPorts,
   openErrorHelp,
   openPort as openSerialPort,
@@ -28,6 +29,7 @@ import { applyMessage, createTimer } from './timer.js';
  * @property {string} port serial port path, e.g. COM3 or /dev/ttyUSB0
  * @property {Device | ''} interface
  * @property {boolean} recordRaw keep rotating raw recordings in the data folder
+ * @property {number} baud serial speed, one of BAUD_RATES (9600 unless the timer was changed)
  * @property {Display} display scoreboard that shows each finish time, written on the timer's
  *   own port as rm did ('' for none)
  *
@@ -58,6 +60,7 @@ export const DEFAULT_SETTINGS = {
   interface: '',
   recordRaw: true,
   display: '',
+  baud: BAUD,
 };
 /** @type {Display[]} */
 export const DISPLAYS = ['', 'ra6x80'];
@@ -72,8 +75,10 @@ export const BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
  * times arrive. One unplug sends a single disconnect byte, so it stays under the limit.
  */
 export const GARBLED_AFTER = 3;
-export const GARBLED_HELP =
-  "The timer is sending data that can't be read. Check that the interface chosen here matches the timer, that the timer is set to 9600 baud, and the cable.";
+/** @param {number} baud the speed this computer reads the port at */
+export const garbledHelp = (baud) =>
+  `The timer is sending data that can't be read. Check that the interface chosen here matches the timer, that the timer and this computer use the same speed (${baud} baud), and the cable.`;
+export const GARBLED_HELP = garbledHelp(BAUD);
 const UNREADABLE = new Set(['malformed', 'unknown', 'disconnected']);
 
 /**
@@ -82,9 +87,9 @@ const UNREADABLE = new Set(['malformed', 'unknown', 'disconnected']);
  * @param {() => ({ id: number, numberOfSplits: number, name?: string } | null | undefined)} deps.getLiveEvent
  * @param {{ get: (key: string, fallback?: unknown) => unknown }} deps.settings
  * @param {import('../log.js').Logger} [deps.log]
- * @param {(path: string) => Promise<PortLike>} [deps.openPort]
+ * @param {(path: string, options: { baudRate: number }) => Promise<PortLike>} [deps.openPort]
  * @param {typeof listSerialPorts} [deps.listPorts]
- * @param {(opts: { device: Device, splits: number }) => { write: (bytes: Uint8Array) => void }} [deps.createRecorder]
+ * @param {(opts: { device: Device, splits: number, baud: number }) => { write: (bytes: Uint8Array) => void }} [deps.createRecorder]
  * @param {() => number} [deps.clock]
  * @param {(fn: () => void, ms: number) => any} [deps.setTimer]
  * @param {(handle: any) => void} [deps.clearTimer]
@@ -346,7 +351,7 @@ export function createHardwareManager({
     unreadable++;
     if (unreadable >= GARBLED_AFTER && !garbled) {
       garbled = true;
-      note('error', GARBLED_HELP);
+      note('error', garbledHelp(current.baud));
     }
   }
 
@@ -517,7 +522,7 @@ export function createHardwareManager({
     /** @type {PortLike} */
     let opened;
     try {
-      opened = await openPort(path);
+      opened = await openPort(path, { baudRate: current.baud });
     } catch (err) {
       if (mine !== generation || ticket !== lifecycle) return;
       const help = openErrorHelp(path, err);
@@ -536,7 +541,11 @@ export function createHardwareManager({
     resetPipeline(typed);
     if (current.recordRaw && createRecorder) {
       try {
-        recorder = createRecorder({ device: typed, splits: timer?.splitCount ?? 0 });
+        recorder = createRecorder({
+          device: typed,
+          splits: timer?.splitCount ?? 0,
+          baud: current.baud,
+        });
       } catch (err) {
         note('warn', `Raw recording is off: ${/** @type {Error} */ (err).message}`);
         recorder = null;
