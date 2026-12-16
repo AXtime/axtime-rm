@@ -5,9 +5,11 @@ import { can } from '../auth/permissions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { multiDayRepo } from '../db/repos/multiDay.js';
+import { participantsRepo } from '../db/repos/participants.js';
 import { runGroupsRepo } from '../db/repos/runGroups.js';
 import { carryOverService } from '../services/carryOver.js';
 import { createCombiner } from '../services/combined.js';
+import { giveSavedCarPhotos } from '../services/photos.js';
 import { HttpError } from './errors.js';
 import { LinkDaySchema, NextDaySchema, UpdateMultiDaySchema } from './schemas/multiDay.js';
 import { parseBody } from './validate.js';
@@ -27,15 +29,18 @@ export function nextDate(date) {
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {Pick<ReturnType<typeof import('../services/timing.js').createTimingService>, 'recombine' | 'publishResults'>} [deps.timing]
  *   Combines the days again after a change (phase-14 P14.4).
+ * @param {import('../services/photos.js').PhotoFiles} [deps.photoFiles] With it, entries carried
+ *   to a new day start with their member car's saved photo.
  * @returns {import('express').Router}
  */
-export function multiDayRouter({ db, timing }) {
+export function multiDayRouter({ db, timing, photoFiles }) {
   const router = Router();
   const events = eventsRepo(db);
   const multiDay = multiDayRepo(db);
   const runGroups = runGroupsRepo(db);
   const audit = auditRepo(db);
   const carry = carryOverService(db);
+  const participants = participantsRepo(db);
   const combiner = createCombiner({ db });
 
   /** After the commit: combine the days again and send them the new results. @param {number | null | undefined} multiDayId */
@@ -154,6 +159,14 @@ export function multiDayRouter({ db, timing }) {
       });
       return { event: withGroups(day), multiDay: group, carried };
     });
+    if (result.carried?.created) {
+      giveSavedCarPhotos({
+        db,
+        files: photoFiles,
+        clubId: result.event.clubId,
+        entryIds: participants.listByEvent(result.event.id).map((p) => p.id),
+      });
+    }
     recombine(result.multiDay.id);
     res.status(201).json(result);
   });

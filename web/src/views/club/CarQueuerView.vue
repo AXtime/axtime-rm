@@ -102,6 +102,10 @@ let eventTimer = null;
 const EVENT_REFRESH_MS = 30_000;
 /** A driver list older than this is fetched again when a new search starts. */
 const ENTRIES_FRESH_MS = 5_000;
+/** How long the out-of-run-group question waits for a fresh look at the run group on course. */
+const GROUP_REFRESH_MS = 1_500;
+/** The out-of-run-group question is open (or about to be): a scan then is caught, not lost. */
+const groupAsking = ref(false);
 
 const groupById = computed(() => new Map((event.value?.runGroups ?? []).map((g) => [g.id, g])));
 const runningGroup = computed(() =>
@@ -114,8 +118,8 @@ const found = computed(() =>
     ? { mode: /** @type {const} */ ('name'), matches: [], autoAdd: null }
     : matchesFor(entries.value, queue.value, text.value),
 );
-/** A short flash of the entry card after a scan: queued, or refused. */
-const scanFlash = ref(/** @type {'' | 'ok' | 'bad'} */ (''));
+/** A short flash of the entry card after a scan: queued, out of run group (asks), or refused. */
+const scanFlash = ref(/** @type {'' | 'ok' | 'warn' | 'bad'} */ (''));
 /** @type {ReturnType<typeof setTimeout> | null} */
 let flashTimer = null;
 const currentInsert = computed(() =>
@@ -327,27 +331,70 @@ async function overrideCheck(entry, message) {
 }
 
 /**
- * @param {QueuerEntry | null} entry `null` queues an unknown car.
- * @param {{ scanned?: boolean, override?: boolean }} [options] A scan has already taken its text
- *   off the screen, so what is there now (the next scan coming in) stays. `override` queues a car
- *   the event's queue check refuses (the Time Keeper's choice).
+ * Asks before queuing a driver from another run group than the one on course (Chris,
+ * 2026-12-16): a forgotten run group change, or a driver in the wrong line. The run group changes
+ * on the Time Keeper's screen and this page only looks every 30 s, so it looks again first: right
+ * after a switch, the new group's cars go straight in.
+ * @param {QueuerEntry} entry
+ * @returns {Promise<boolean>} Whether to queue it.
  */
-async function add(entry, { scanned = false, override = false } = {}) {
+async function groupCheck(entry) {
+  // Weak start-line Wi-Fi mustn't hold the line up: after a moment, ask with what the page has.
+  await Promise.race([refreshEvent(), new Promise((done) => setTimeout(done, GROUP_REFRESH_MS))]);
+  const other = outOfGroupOf(entry.runGroupId);
+  if (!other) return true;
+  return confirm.ask({
+    title: `Queue #${entry.carNumber} anyway?`,
+    message: `${entry.firstName} ${entry.lastName} is in the ${other.name} group, but ${runningGroup.value?.name} is running.`,
+    confirmLabel: 'Queue anyway',
+  });
+}
+
+/**
+ * @param {QueuerEntry | null} entry `null` queues an unknown car.
+ * @param {{ scanned?: boolean, override?: boolean, grouped?: boolean }} [options] A scan has
+ *   already taken its text off the screen, so what is there now (the next scan coming in) stays.
+ *   `override` queues a car the event's queue check refuses (the Time Keeper's choice). `grouped`:
+ *   the out-of-run-group question has been answered already.
+ */
+async function add(entry, { scanned = false, override = false, grouped = false } = {}) {
   const current = event.value;
   if (!current || busy.value) return;
+  // What was typed for this car, before any question: the next car may be typed meanwhile.
+  const submitted = entry && !scanned ? text.value : '';
   // This page's driver list and setting can be a few seconds old, so only someone who may
   // override is asked here; for anyone else the server decides, and its refusal says why.
   const block = override || !canOverride.value ? null : blockOf(entry);
   if (block) {
-    if (await overrideCheck(entry, block.message)) await add(entry, { scanned, override: true });
+    if (await overrideCheck(entry, block.message)) {
+      await add(entry, { scanned, override: true, grouped });
+    }
     return;
+  }
+  if (entry && !grouped && outOfGroupOf(entry.runGroupId)) {
+    busy.value = true;
+    groupAsking.value = true;
+    let ok = false;
+    try {
+      ok = await groupCheck(entry);
+    } finally {
+      busy.value = false;
+      groupAsking.value = false;
+    }
+    if (!ok) {
+      // Not this car: what was typed for it goes, so a one-match number isn't asked about again.
+      text.value = textAfterAdd(text.value, submitted);
+      return;
+    }
+    grouped = true;
   }
   busy.value = true;
   const at = keepInsertion(queue.value, insertAt.value, pendingIds.value);
   const where = { ...(at === null ? {} : { afterRunId: at }), ...(override ? { override } : {}) };
-  const submitted = entry && !scanned ? text.value : '';
   /** @type {unknown} */
   let refused = null;
+  /** @type {number | null} */
+  let queuedRunId = null;
   try {
     const result = await timingApi.queueAdd(
       current.id,
@@ -359,15 +406,7 @@ async function add(entry, { scanned = false, override = false } = {}) {
       pending.value = new Map(pending.value).set(result.runId, entry ? entry.carNumber : '?');
     }
     insertAt.value = insertionAfterAdd(at, result.runId);
-    const label = entry ? `#${entry.carNumber} ${entry.firstName} ${entry.lastName}` : 'Unknown car';
-    // Queued all the same (the line keeps moving); the Time Keeper decides what it means.
-    const other = entry && outOfGroupOf(entry.runGroupId);
-    const note = other ? `. ${other.name} group, but ${runningGroup.value?.name} is running` : '';
-    toasts.push(`${label} queued${note}`, {
-      kind: 'success',
-      timeoutMs: 6000,
-      action: { label: 'Undo', run: () => undo(result.runId) },
-    });
+    queuedRunId = result.runId;
   } catch (err) {
     // Checked in or out since the list loaded: the server's answer is the one that counts.
     if (!override && isQueueRefusal(err)) refused = err;
@@ -380,8 +419,17 @@ async function add(entry, { scanned = false, override = false } = {}) {
   } finally {
     busy.value = false;
   }
+  if (queuedRunId !== null) {
+    const runId = queuedRunId;
+    const label = entry ? `#${entry.carNumber} ${entry.firstName} ${entry.lastName}` : 'Unknown car';
+    toasts.push(`${label} queued`, {
+      kind: 'success',
+      timeoutMs: 6000,
+      action: { label: 'Undo', run: () => undo(runId) },
+    });
+  }
   if (refused instanceof Error && (await overrideCheck(entry, refused.message))) {
-    await add(entry, { scanned, override: true });
+    await add(entry, { scanned, override: true, grouped });
   }
 }
 
@@ -484,7 +532,7 @@ function addFirst() {
   const first = found.value.matches[0];
   if (first) add(first);
 }
-/** @param {'ok' | 'bad'} kind */
+/** @param {'ok' | 'warn' | 'bad'} kind */
 function flash(kind) {
   scanFlash.value = kind;
   if (flashTimer) clearTimeout(flashTimer);
@@ -539,7 +587,7 @@ async function scan() {
     toasts.push(`Still queuing the last car. Scan #${entry.carNumber} again`, { kind: 'error', timeoutMs: 6000 });
     return;
   }
-  flash(blockOf(entry) ? 'bad' : 'ok');
+  flash(blockOf(entry) ? 'bad' : outOfGroupOf(entry.runGroupId) ? 'warn' : 'ok');
   await add(entry, { scanned: true });
 }
 
@@ -548,11 +596,26 @@ function moveInsert(delta) {
   insertAt.value = moveInsertion(queue.value, currentInsert.value, delta);
 }
 
+/**
+ * Whether a key is part of a scan coming in while "Queue anyway?" is open. The question has the
+ * focus, so the scanner's Enter would press its button and the scanned car would be lost; caught
+ * here, the scan is turned away with "Scan again" instead. Entry codes start with "axt".
+ * @param {KeyboardEvent} e
+ */
+function scanDuringGroupQuestion(e) {
+  if (!groupAsking.value || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.key === 'Enter') return scanning.value;
+  // Digits typed for the car being asked about may come before the code.
+  const typed = text.value + e.key;
+  return e.key.length === 1 && (/axt/i.test(typed) || /ax?$/i.test(typed));
+}
+
 /** @param {KeyboardEvent} e */
 function onKey(e) {
   // Leave typing in fields and open dialogs (remove confirmation) alone.
   const target = /** @type {HTMLElement | null} */ (e.target);
-  if (target?.closest('input, textarea, select, dialog, [role="dialog"]')) return;
+  if (target?.closest('input, textarea, select')) return;
+  if (target?.closest('dialog, [role="dialog"]') && !scanDuringGroupQuestion(e)) return;
   // Space and Enter on a focused button, link or the help toggle press it, as usual.
   // But a scanner's Enter ends its code even when a button (Unknown car) still has the focus.
   const scanEnter = e.key === 'Enter' && scanning.value;
@@ -621,9 +684,9 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
               <button class="match" :class="{ blocked: blockOf(m) }" type="button" :disabled="busy" @click="add(m)">
                 <span class="stripe" :style="{ background: groupOf(m.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                 <strong class="num">{{ m.carNumber }}</strong>
-                <PhotoThumb :photo-id="m.vehiclePhotoId ?? null" />
+                <PhotoThumb v-if="club?.photosOnScreens" :photo-id="m.vehiclePhotoId ?? null" />
                 <span class="who">
-                  <span>{{ m.firstName }} {{ m.lastName }} <QueueBlockTag v-if="blockOf(m)" :block="blockOf(m)" /></span>
+                  <span>{{ m.firstName }} {{ m.lastName }} <QueueBlockTag v-if="blockOf(m)" :block="blockOf(m)" /> <OutOfGroupTag v-if="outOfGroupOf(m.runGroupId)" :group="outOfGroupOf(m.runGroupId)" :running="runningGroup" /></span>
                   <span class="muted small">{{ m.className }}<template v-if="carOf(m)"> · {{ [m.carMake, m.carModel].filter(Boolean).join(' ') }} <CarColor :color="m.carColor" /></template><template v-if="groupOf(m.runGroupId)"> · {{ groupOf(m.runGroupId)?.label || groupOf(m.runGroupId)?.name }}</template></span>
                 </span>
               </button>
@@ -681,7 +744,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                 ><GripVertical :size="18" aria-hidden="true" /></span>
                 <span class="stripe" :style="{ background: groupOf(item.driver.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                 <strong class="num">{{ item.driver.carNumber }}</strong>
-                <PhotoThumb :photo-id="photoByEntry.get(item.participantId) ?? null" />
+                <PhotoThumb v-if="club?.photosOnScreens" :photo-id="photoByEntry.get(item.participantId) ?? null" />
                 <span class="who">
                   <span>{{ item.driver.firstName }} {{ item.driver.lastName }} <OutOfGroupTag v-if="outOfGroupOf(item.driver.runGroupId)" :group="outOfGroupOf(item.driver.runGroupId)" :running="runningGroup" /></span>
                   <span class="muted small">
@@ -806,6 +869,9 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 /* After a scan: the queuer is looking at the car, so the card flashes as well as the toast. */
 .entry.scan-ok {
   outline: var(--focus-width) solid var(--color-ok);
+}
+.entry.scan-warn {
+  outline: var(--focus-width) solid var(--color-warn);
 }
 .entry.scan-bad {
   outline: var(--focus-width) solid var(--color-danger);

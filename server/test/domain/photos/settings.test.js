@@ -11,6 +11,7 @@ import {
 test('photos are off by default, open uploads with approval, sent when results are idle', () => {
   assert.deepEqual(photoSettingsOf({ settings: {} }), {
     enabled: false,
+    showOnScreens: true,
     uploads: 'anyone',
     requireApproval: true,
     autoApproveVolunteers: true,

@@ -22,9 +22,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Every OS on the development version (.node-version), which the release executables
+        # are built with. The engines floor (Node 24) matters only to people running from source,
+        # so Linux alone covers it: two jobs per OS doubled the waits for scarce macOS runners.
         os: [ubuntu-latest, windows-latest, macos-latest, ubuntu-24.04-arm]
-        # The engines floor and the development version (.node-version).
-        node: ["24", "26"]
+        node: ["26"]
+        include:
+          - os: ubuntu-latest
+            node: "24"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

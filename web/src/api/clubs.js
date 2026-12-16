@@ -3,7 +3,7 @@ import { get, patch, post } from './client.js';
 
 /** @typedef {import('../../../server/src/domain/clubs/carColors.js').CarColor} CarColor */
 
-/** @typedef {{ id: number, name: string, shortName: string, photosEnabled: boolean, queueCheck?: import('../queueCheck.js').QueueCheck, carColors?: CarColor[] }} ClubSummary */
+/** @typedef {{ id: number, name: string, shortName: string, photosEnabled: boolean, photosOnScreens?: boolean, queueCheck?: import('../queueCheck.js').QueueCheck, carColors?: CarColor[] }} ClubSummary */
 
 /** @returns {Promise<{ items: ClubSummary[] }>} */
 export const listClubs = () => get('/clubs');
@@ -25,6 +25,7 @@ export const listClubs = () => get('/clubs');
  * Photo settings (phase-13).
  * @typedef {object} PhotoSettings
  * @property {boolean} enabled
+ * @property {boolean} showOnScreens Car photos on the event-day screens.
  * @property {'anyone' | 'pin'} uploads
  * @property {boolean} requireApproval
  * @property {boolean} autoApproveVolunteers

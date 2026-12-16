@@ -41,6 +41,15 @@ test('GET /clubs is public and returns only id, name, short name, photos on, que
         name: 'Away Solo',
         shortName: 'away',
         photosEnabled: false,
+        photosOnScreens: false,
+        queueCheck: 'off',
+      },
+      {
+        id: club.id,
+        name: 'Home Solo',
+        shortName: 'home',
+        photosEnabled: true,
+        photosOnScreens: true,
         queueCheck: 'off',
         carColors: DEFAULT_CAR_COLORS,
       },
@@ -54,6 +63,12 @@ test('GET /clubs is public and returns only id, name, short name, photos on, que
       },
     ],
   });
+  // The club can keep car photos off the event-day screens (Chris, 2026-12-16).
+  clubsRepo(db).update(club.id, { settings: { photos: { enabled: true, showOnScreens: false } } });
+  const off = await apiClient(url).get('/clubs');
+  const home = off.body.items.find((/** @type {{ id: number }} */ c) => c.id === club.id);
+  assert.equal(home.photosEnabled, true);
+  assert.equal(home.photosOnScreens, false);
 });
 
 test('only the owner creates clubs', async (t) => {
@@ -158,6 +173,7 @@ test('photo settings (phase-13): defaults, partial changes, validation and permi
   assert.equal(before.status, 200);
   assert.deepEqual(before.body.club.photos, {
     enabled: false,
+    showOnScreens: true,
     uploads: 'anyone',
     requireApproval: true,
     autoApproveVolunteers: true,

@@ -113,6 +113,8 @@ test('a public demo shows its photos but nobody can change them, even with a des
     ['patch', '/photos/1'],
     ['del', '/photos/1'],
     ['post', '/photos/1/save-for-car'],
+    ['post', '/members/1/car-photos'],
+    ['put', '/members/1/car-photo'],
     ['post', `/events/${event.id}/photos/approve`],
     ['post', `/events/${event.id}/photo-blocks`],
     ['patch', '/PHOTOS/1/'],
