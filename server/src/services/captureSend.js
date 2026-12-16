@@ -28,6 +28,23 @@ export function sentFile(file) {
 }
 
 /**
+ * A capture's header line, or an empty object.
+ * @param {string} dir
+ * @param {string} file
+ * @returns {{ mode?: 'guided' | 'live', device?: string, console?: Record<string, unknown> }}
+ */
+export function headerOf(dir, file) {
+  try {
+    const header = JSON.parse(readFileSync(path.join(dir, file), 'utf8').split('\n', 1)[0]);
+    if (!header || typeof header !== 'object') return {};
+    const mode = header.mode === 'guided' || header.mode === 'live' ? header.mode : undefined;
+    return { ...header, mode };
+  } catch {
+    return {};
+  }
+}
+
+/**
  * A short label for the timer, from the capture's header: "FarmTek Polaris / JAC Chrono", or
  * the timer type, or nothing.
  * @param {string} dir
@@ -35,8 +52,7 @@ export function sentFile(file) {
  */
 export function timerLabel(dir, file) {
   try {
-    const first = readFileSync(path.join(dir, file), 'utf8').split('\n', 1)[0];
-    const header = JSON.parse(first);
+    const header = headerOf(dir, file);
     const c = header?.console ?? {};
     const name = [c.brand, c.model].filter((x) => typeof x === 'string' && x).join(' ');
     const label = [name, typeof c.mode === 'string' ? c.mode : ''].filter(Boolean).join(' / ');
@@ -83,6 +99,8 @@ function messageFor(status) {
     return 'live.axti.me isn’t taking recordings right now. Download the zip, or try again later.';
   if (status === 404)
     return 'live.axti.me isn’t taking recordings yet. Download the zip and send it instead.';
+  if (status === 408)
+    return 'The upload took too long. Try again on a better connection, or download the zip.';
   if (status === 413) return 'This recording is too big to send. Download the zip instead.';
   if (status === 429)
     return 'live.axti.me has had a lot of recordings from here. Try again later, or download the zip.';
@@ -98,7 +116,8 @@ function messageFor(status) {
  */
 function header(name, value, max) {
   const text = value?.trim();
-  return text ? { [name]: encodeURIComponent(text.slice(0, max)) } : {};
+  // Cut by characters, not UTF-16 units: half an emoji can't be URL-encoded.
+  return text ? { [name]: encodeURIComponent(Array.from(text).slice(0, max).join('')) } : {};
 }
 
 /**
@@ -147,7 +166,8 @@ export function createCaptureSender({
      * Uploads a recording (rm-live's contract: POST /api/v1/captures, the raw zip, `X-Capture-*`
      * headers URL-encoded, 201 with a receipt). Throws an Error whose message a person can act on.
      * @param {string} file
-     * @param {{ mode: 'guided' | 'event-day', club?: string, note?: string }} about
+     * @param {{ mode?: 'guided' | 'live' | 'event-day', club?: string, note?: string }} about
+     *   `mode` defaults to the capture header's
      * @returns {Promise<{ id: string, sentAt: string }>}
      */
     async send(file, about) {
@@ -157,21 +177,22 @@ export function createCaptureSender({
         );
       const zip = packCapture(dir, file, { version, now: clock() });
       if (zip.length > MAX_SEND_BYTES) throw new Error(messageFor(413));
+      const headers = {
+        'content-type': 'application/zip',
+        // The club ticked the box: live keeps what it agreed to with the upload.
+        'x-capture-consent': 'test-data',
+        'x-capture-mode': about.mode ?? headerOf(dir, file).mode ?? 'live',
+        ...header('x-capture-timer', timerLabel(dir, file), 100),
+        ...header('x-capture-club', about.club, 100),
+        ...header('x-capture-note', about.note, 500),
+        ...header('x-rm-version', version, 40),
+      };
       /** @type {Response} */
       let res;
       try {
         res = await doFetch(`${base}/api/v1/captures`, {
           method: 'POST',
-          headers: {
-            'content-type': 'application/zip',
-            // The club ticked the box: live keeps what it agreed to with the upload.
-            'x-capture-consent': 'test-data',
-            'x-capture-mode': about.mode,
-            ...header('x-capture-timer', timerLabel(dir, file), 100),
-            ...header('x-capture-club', about.club, 100),
-            ...header('x-capture-note', about.note, 500),
-            ...header('x-rm-version', version, 40),
-          },
+          headers,
           body: zip,
           signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
         });

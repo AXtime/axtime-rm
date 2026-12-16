@@ -199,7 +199,7 @@ export function timerTestRouter({
     }
     let receipt;
     try {
-      receipt = await sender.send(found.name, { mode: 'guided', club: body.club, note: body.note });
+      receipt = await sender.send(found.name, { club: body.club, note: body.note });
     } catch (err) {
       throw new HttpError('conflict', /** @type {Error} */ (err).message);
     }

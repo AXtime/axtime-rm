@@ -104,9 +104,31 @@ test('send posts the zip to live with the agreed headers and keeps the receipt',
   assert.match(readFileSync(path.join(dir, sentFile(FILE)), 'utf8'), /live\.example/);
 });
 
+test('the mode comes from the header, and long labels are cut by character', async (t) => {
+  const dir = tempDir(t);
+  const emoji = '🚦'.repeat(120);
+  writeFileSync(
+    path.join(dir, FILE),
+    `${JSON.stringify({ ...HEADER, mode: 'guided', console: { brand: emoji } })}\n`,
+  );
+  const { calls, doFetch } = fakeFetch();
+  const sender = createCaptureSender({
+    dir,
+    liveUrl: 'https://x',
+    enabled: true,
+    version: 'x',
+    fetch: doFetch,
+  });
+  await sender.send(FILE, {});
+  const headers = calls[0].init.headers;
+  assert.equal(headers['x-capture-mode'], 'guided');
+  assert.equal(Array.from(decodeURIComponent(headers['x-capture-timer'])).length, 100);
+});
+
 test('when live can’t take it, the message says to use the zip, and no receipt is kept', async (t) => {
   for (const [answer, message] of /** @type {const} */ ([
     [{ status: 404 }, /isn’t taking recordings yet/],
+    [{ status: 408 }, /took too long/],
     [{ status: 413 }, /too big/],
     [{ status: 429 }, /Try again later/],
     [{ status: 503 }, /right now/],

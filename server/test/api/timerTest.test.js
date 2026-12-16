@@ -333,7 +333,8 @@ test('a recording zips, and sends to live.axti.me only with the box ticked', asy
   assert.equal(sent.status, 200);
   assert.equal(sent.body.id, 'CAP-7K3Q-M9XA');
   assert.equal(received[0].headers['x-capture-consent'], 'test-data');
-  assert.equal(received[0].headers['x-capture-mode'], 'guided');
+  // A plain recording, as its header says.
+  assert.equal(received[0].headers['x-capture-mode'], 'live');
   assert.equal(received[0].headers['x-capture-club'], 'Bay%20Solo');
   assert.equal(received[0].headers['x-capture-timer'], 'tlink-direct');
   const list = await api.get('/timer-test/recordings');

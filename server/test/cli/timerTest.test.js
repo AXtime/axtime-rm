@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { browserCommand, startTimerTest, timerTestEnv } from '../../src/cli/timerTest.js';
+import {
+  browserCommand,
+  sendSettings,
+  startTimerTest,
+  timerTestEnv,
+} from '../../src/cli/timerTest.js';
 import { runCli } from '../../src/cli.js';
 import { tempDir } from '../helpers/tmp.js';
 
@@ -23,9 +28,31 @@ test('the throwaway server ignores the real install’s settings', () => {
   assert.equal(env.AXTIME_HOST, '127.0.0.1');
   assert.equal(env.AXTIME_PORT, '0');
   assert.equal(env.AXTIME_MDNS_NAME, '');
-  // Send to AXti.me goes where the real install's live.axti.me is.
-  assert.equal(env.AXTIME_LIVE_URL, 'https://live.example');
+  // Live sync is off; Send to AXti.me follows the real install (sendSettings).
+  assert.equal(env.AXTIME_LIVE_URL, undefined);
+  assert.equal(env.AXTIME_LIVE_ENABLED, '0');
   assert.equal(env.AXTIME_UPDATES_ENABLED, '0');
+});
+
+test('Send to AXti.me follows the real install’s live.axti.me settings', (t) => {
+  const cwd = tempDir(t);
+  assert.deepEqual(sendSettings({ AXTIME_DATA_DIR: path.join(cwd, 'none') }, cwd), {
+    liveUrl: 'https://live.axti.me',
+    enabled: true,
+  });
+  assert.deepEqual(
+    sendSettings(
+      {
+        AXTIME_DATA_DIR: path.join(cwd, 'none'),
+        AXTIME_LIVE_URL: 'https://live.example',
+        AXTIME_LIVE_ENABLED: '0',
+      },
+      cwd,
+    ),
+    { liveUrl: 'https://live.example', enabled: false },
+  );
+  // Read only: nothing was written for the real install.
+  assert.equal(existsSync(path.join(cwd, 'none')), false);
 });
 
 test('opening the browser on each system', () => {

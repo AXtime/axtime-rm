@@ -9,16 +9,14 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DEFAULT_LIVE_URL, loadConfig } from '../config.js';
 
 export const DEFAULT_OUT = 'axtime-captures';
 
-/** Settings that still apply: where live.axti.me is, and whether it's on (Send to AXti.me). */
-const KEPT = new Set(['AXTIME_LIVE_URL', 'AXTIME_LIVE_ENABLED']);
-
 /**
- * The environment for the throwaway server: the caller's, minus the AXTIME_ settings meant for
- * the real install (data folder, port, address), plus ours. There's no club, so nothing reaches
- * live.axti.me unless someone presses Send to AXti.me.
+ * The environment for the throwaway server: the caller's, minus every AXTIME_ setting (a data
+ * folder, port or address meant for the real install must not apply here), plus ours. Live sync
+ * is off; Send to AXti.me follows the real install's settings (`sendSettings`).
  * @param {Record<string, string | undefined>} env
  * @param {string} dataDir
  * @returns {Record<string, string | undefined>}
@@ -27,15 +25,32 @@ export function timerTestEnv(env, dataDir) {
   /** @type {Record<string, string | undefined>} */
   const clean = {};
   for (const [key, value] of Object.entries(env))
-    if (!key.startsWith('AXTIME_') || KEPT.has(key)) clean[key] = value;
+    if (!key.startsWith('AXTIME_')) clean[key] = value;
   return {
     ...clean,
     AXTIME_DATA_DIR: dataDir,
     AXTIME_HOST: '127.0.0.1',
     AXTIME_PORT: '0',
     AXTIME_MDNS_NAME: '',
+    AXTIME_LIVE_ENABLED: '0',
     AXTIME_UPDATES_ENABLED: '0',
   };
+}
+
+/**
+ * Where Send to AXti.me goes, and whether it may: the real install's live.axti.me settings (its
+ * config file and AXTIME_ variables), read without writing anything. Defaults if there is none.
+ * @param {Record<string, string | undefined>} env
+ * @param {string} cwd
+ * @returns {{ liveUrl: string, enabled: boolean }}
+ */
+export function sendSettings(env, cwd) {
+  try {
+    const real = loadConfig({ env, cwd, write: false });
+    return { liveUrl: real.liveUrl, enabled: real.liveEnabled };
+  } catch {
+    return { liveUrl: DEFAULT_LIVE_URL, enabled: true };
+  }
 }
 
 /**
@@ -72,6 +87,7 @@ export async function startTimerTest({ env, cwd, out = DEFAULT_OUT, browser = tr
       stdout: null,
       capturesDir,
       openPort,
+      captureSend: sendSettings(env, cwd),
     });
   } catch (err) {
     rmSync(dataDir, { recursive: true, force: true });

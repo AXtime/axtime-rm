@@ -82,6 +82,8 @@ import { BUILD, VERSION } from './version.js';
  *   `captures` (`axtime timer-test --out`).
  * @param {(path: string, options?: { baudRate?: number }) => Promise<import('./hardware/ports.js').PortLike>} [options.openPort]
  *   Opens serial ports for the timer test; tests pass a fake.
+ * @param {{ liveUrl: string, enabled: boolean }} [options.captureSend] Where Send to AXti.me goes
+ *   instead of this config's live.axti.me (`axtime timer-test` passes the real install's).
  * @returns {Promise<RunningServer>}
  */
 export async function startServer({
@@ -91,6 +93,7 @@ export async function startServer({
   mdns = false,
   capturesDir: capturesOverride,
   openPort,
+  captureSend,
 } = {}) {
   const config = loadConfig({ env, cwd });
   const log = createLogger({
@@ -319,8 +322,8 @@ export async function startServer({
   // Recordings zipped, or sent to live.axti.me when someone presses Send (P5.9, part 3).
   const captureSender = createCaptureSender({
     dir: capturesDir,
-    liveUrl: config.liveUrl,
-    enabled: config.liveEnabled,
+    liveUrl: captureSend?.liveUrl ?? config.liveUrl,
+    enabled: captureSend?.enabled ?? config.liveEnabled,
     version: VERSION,
   });
   // Only when listening on every address: otherwise axtime.local would point phones at a server
