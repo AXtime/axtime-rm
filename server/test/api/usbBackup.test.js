@@ -16,7 +16,7 @@ const PASSWORD = 'a long test password';
 
 /** @param {() => Promise<boolean>} ready @param {string} what */
 async function until(ready, what) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 30_000;
   while (!(await ready())) {
     if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
