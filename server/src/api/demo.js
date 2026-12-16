@@ -18,9 +18,11 @@ import { parseBody } from './validate.js';
  * @param {() => number} [deps.clock]
  * @param {() => () => void} [deps.hold] Keeps a backup restore waiting until the returned
  *   function is called (backups.holdRequest).
+ * @param {boolean} [deps.publicDemo] A public demo (`config.publicDemo`): the event PINs are
+ *   listed for everyone, for the Demo guide panel (they're printed in docs/public-demo.md).
  * @returns {import('express').Router}
  */
-export function demoRouter({ demo, demoTimer, clock = Date.now, hold }) {
+export function demoRouter({ demo, demoTimer, clock = Date.now, hold, publicDemo = false }) {
   const router = Router();
 
   /** @param {import('express').Request} req */
@@ -32,10 +34,15 @@ export function demoRouter({ demo, demoTimer, clock = Date.now, hold }) {
     const showLogins =
       status !== null &&
       (can(auth, 'clubs.create') || can(auth, 'events.manage', { clubId: status.clubId }));
+    const pins = Object.entries(DEMO_PINS).map(([role, pin]) => ({ role, pin }));
     return {
       demo: status,
       adding: demo.adding,
       timer: demoTimer.status(),
+      publicDemo,
+      // A public demo's visitors sign in only with the PINs, so the guide panel shows them. Its
+      // logins stay unlisted: password sign-in is refused there (api/publicDemo.js).
+      ...(status !== null && (publicDemo || showLogins) ? { pins } : {}),
       ...(showLogins
         ? {
             password: DEMO_PASSWORD,
@@ -44,7 +51,6 @@ export function demoRouter({ demo, demoTimer, clock = Date.now, hold }) {
               role,
               displayName,
             })),
-            pins: Object.entries(DEMO_PINS).map(([role, pin]) => ({ role, pin })),
           }
         : {}),
     };

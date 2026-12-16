@@ -413,6 +413,8 @@ For Club Admins.
 
 - *RM 3:* a made-up **demo club** beside your own, to try every screen, train volunteers or take screenshots: about 150 members, a season of seven finished events with standings (one a two-day weekend with combined results), and today's event part way through with cars queued, workers at stations, a login per role and a PIN per event-day role. A banner on every demo page says it's made up. The **demo timer** runs today's event by itself (queue, starts, finishes, cones, next heat) at 1×, 2× or 5×, while people work the screens alongside. The install owner adds, refreshes (removes and adds again as new, with today's dates) and removes it in one click from the **Demo club** page (also offered at the end of setup), or with `axtime demo` / `axtime demo refresh` / `axtime demo remove`. Removing it never touches other clubs. See [the demo club](demo.md). (rm had an online demo banner and a virtual timer on its demo site.)
 
+- *RM 3 (public demo):* on a public demo server (demo.axti.me) a **Demo guide** panel sits beside every page on a laptop, or over the bottom of the screen on a phone: what the demo is, each role with its PIN, what to do there and a one-tap **Sign in**, a short tour and a tip for watching two roles live. It can be closed (remembered on the device) and opened again from a small **Demo guide** button. See [running a public demo](public-demo.md).
+
 ### System configuration
 
 - Database name and web port.

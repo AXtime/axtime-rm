@@ -16,7 +16,8 @@ Turn it on with `"publicDemo": true` in the config file (or `AXTIME_PUBLIC_DEMO=
 - refuses photo uploads, so nobody can post pictures to a public site;
 - refuses adding, refreshing or removing the demo, and stopping its timer, from the web;
 - turns off live.axti.me, MotorsportReg, the update check and `axtime.local`, whatever the config file says;
-- says `"publicDemo": true` in `GET /api/v1/connect`, so the app can show that it's made-up data.
+- says `"publicDemo": true` in `GET /api/v1/connect`, so the app can show that it's made-up data;
+- shows a **Demo guide** panel on every page of the web app, so a visitor who arrives with no one to show them around knows what to try: it says the data is made up and when the day starts again, lists each role below with its PIN, a line on what to do and a **Sign in** button, suggests a short tour, and tips how to watch two roles update live. It sits beside the page on a laptop and over the bottom of the screen on a phone. A visitor can close it (remembered on their device) and open it again from the **Demo guide** button. `GET /api/v1/demo` lists the PINs for everyone here, for the guide.
 
 When the demo is put back as new, everyone signed in with a PIN is signed out and sees the PIN page again. Today's event is made again, often with the same number, so an app should watch for a lost sign-in rather than a new event id.
 

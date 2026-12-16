@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Demo guide on a public demo:** on a public demo server (`publicDemo`), every page has a **Demo guide** panel, docked beside the page on a laptop and a sheet over the bottom on a phone. It says the data is made up and when the day starts again, lists each event-day role with its PIN, a line on what to do there and a **Sign in** button, suggests a short tour (live results in a new tab, queue a car, watch it finish, add a cone), and tips how to see two roles update live. Closing it is remembered on the device; a **Demo guide** button brings it back. `GET /demo` says `publicDemo` and, there, lists the event PINs for everyone. Never shown on a club's own RM.
+
 ### Changed
 - `docs/public-demo.md` notes that a minimal Ubuntu server needs `libatomic1` for the Linux executable, and describes putting a public demo behind a Cloudflare Tunnel instead of Caddy, as demo.axti.me runs. The live sync protocol notes that live.axti.me takes RM 3 cloud backups of up to 95 MB (was 200 MB), to fit under Cloudflare's 100 MB request limit; RM already shows live's "too large" answer.
 

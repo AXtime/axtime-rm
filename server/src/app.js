@@ -310,6 +310,7 @@ export function createApp({
           demoTimer,
           clock,
           hold: backups ? () => backups.holdRequest() : undefined,
+          publicDemo,
         }),
       );
     }
