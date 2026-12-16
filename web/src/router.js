@@ -287,6 +287,14 @@ export const routes = [
     meta: { layout: 'admin', title: 'Club settings', permission: 'club.manage' },
   },
   {
+    // The timer capture kit (P5.9). No permission in the meta: before setup it opens on the
+    // server's own computer with no login, after setup the server asks for timing.manage.
+    path: '/timer-test',
+    name: 'timer-test',
+    component: () => import('./views/TimerTestView.vue'),
+    meta: { layout: 'public', title: 'Timer test' },
+  },
+  {
     path: '/setup',
     name: 'setup',
     component: () => import('./views/auth/SetupView.vue'),
@@ -375,9 +383,13 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore();
   await auth.ensureLoaded();
 
-  // A fresh install only offers the setup wizard.
-  if (auth.needsSetup) return to.name === 'setup' ? true : { name: 'setup' };
+  // A fresh install only offers the setup wizard, and the timer test (P5.9), which needs no club.
+  if (auth.needsSetup)
+    return to.name === 'setup' || to.name === 'timer-test' ? true : { name: 'setup' };
   if (to.name === 'setup') return { name: 'home' };
+  if (to.name === 'timer-test' && !auth.loggedIn) {
+    return { name: 'login', query: { next: to.fullPath } };
+  }
 
   const permission = /** @type {any} */ (to.meta.permission);
   if (to.meta.requiresAuth || permission) {

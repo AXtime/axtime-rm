@@ -28,7 +28,7 @@ import { useToastsStore } from '../../stores/toasts.js';
 // every 2 s while the page is open (one operator page, so no stream is needed).
 // UI redesign step 20: the status in plain words up top with the setup steps until the timer is
 // connected, the course fixes each with when to use it, and the settings, batteries and recordings
-// beside them on a laptop. The Recordings card is where the timer capture kit (P5.9) will go.
+// beside them on a laptop. The Recordings card links to the timer capture kit (P5.9).
 
 const toasts = useToastsStore();
 const confirm = useConfirmStore();
@@ -322,6 +322,10 @@ async function startReplay() {
             <a v-if="replayFile" class="btn" :href="hardwareApi.captureUrl(replayFile)" download>Download</a>
           </div>
           <p v-if="!live" class="muted">Replay needs a live event (use a test event).</p>
+          <p class="muted" data-testid="hardware-timer-test-link">
+            To watch a port byte by byte and record it to send to the AXti.me developers, open the
+            <RouterLink to="/timer-test">timer test</RouterLink>.
+          </p>
         </form>
       </div>
     </div>

@@ -3,8 +3,17 @@
 // Capture files (`.axtcap`, phase 5): JSON Lines. The first line is a header
 // ({ device, baud, splits, capturedAt, notes, derived? }); each further line is one serial read,
 // { t: ms since the capture started, b: base64 bytes }. Pure: callers read and write the file.
+//
+// Format 2 (P5.9, the timer capture kit) adds, between the reads:
+// - markers { t, m: { kind, ... } }: what the person did and said (a step began or ended, a
+//   note, a time read off the timer's display, a button pressed),
+// - writes { t, o: base64 }: bytes RM sent to the port (the RA6X80 scoreboard test),
+// and more header fields (format, kit, rmVersion, os, arch, usb, console, firmware). A format 1
+// file is a format 2 file with no markers and no writes, so one parser reads both.
 
 import { DEVICES } from './framing.js';
+
+export const CAPTURE_FORMAT = 2;
 
 /**
  * @typedef {object} CaptureHeader
@@ -14,25 +23,73 @@ import { DEVICES } from './framing.js';
  * @property {string | null} capturedAt
  * @property {string} [notes]
  * @property {boolean} [derived] true when built from rm's formats rather than recorded
+ * @property {number} [format] 2 for files the capture kit writes; absent in format 1
+ * @property {string} [kit] the capture kit's version (the RM version that wrote it)
+ * @property {string} [os] `process.platform` of the computer that recorded it
+ * @property {string} [arch]
+ * @property {{ path?: string, vendorId?: string, productId?: string, manufacturer?: string }} [usb]
+ *   the port it was read from (never a serial number)
+ * @property {{ brand?: string, model?: string, mode?: string, firmware?: string, adapter?: string }} [console]
+ *   what the person said about their timer
  *
- * @typedef {{ header: CaptureHeader, chunks: { t: number, bytes: Uint8Array }[] }} Capture
+ * @typedef {{ kind: string, [key: string]: unknown }} CaptureMarker
+ *
+ * @typedef {object} Capture
+ * @property {CaptureHeader} header
+ * @property {{ t: number, bytes: Uint8Array }[]} chunks what the timer sent
+ * @property {{ t: number, marker: CaptureMarker }[]} markers
+ * @property {{ t: number, bytes: Uint8Array }[]} writes what RM sent to the port
+ */
+
+/**
+ * Header of a recording whose timer type wasn't known (the live view's "just show the bytes").
+ * It can be read and sliced, but not replayed or decoded.
+ * @typedef {Omit<CaptureHeader, 'device'> & { device: null }} RawCaptureHeader
  */
 
 /**
  * @param {string} text
+ * @param {{ allowRaw?: boolean }} [options] accept a header with `device: null`
  * @returns {Capture}
  */
-export function parseCapture(text) {
+export function parseCapture(text, { allowRaw = false } = {}) {
   const lines = text.split('\n').filter((line) => line.trim() !== '');
   if (lines.length === 0) throw new Error('empty capture file');
   const header = JSON.parse(lines[0]);
-  if (!DEVICES.includes(header.device)) throw new Error(`unknown device "${header.device}"`);
-  const chunks = lines.slice(1).map((line, i) => {
-    const { t, b } = JSON.parse(line);
-    if (!Number.isFinite(t) || typeof b !== 'string') {
+  if (header === null || typeof header !== 'object')
+    throw new Error('capture header is not an object');
+  if (!(allowRaw && header.device === null) && !DEVICES.includes(header.device)) {
+    throw new Error(
+      header.device === null
+        ? 'this recording has no timer type, so it can only be read, not replayed'
+        : `unknown device "${header.device}"`,
+    );
+  }
+  /** @type {Capture} */
+  const capture = { header, chunks: [], markers: [], writes: [] };
+  lines.slice(1).forEach((line, i) => {
+    const entry = JSON.parse(line);
+    const t = entry?.t;
+    if (!Number.isFinite(t)) throw new Error(`capture line ${i + 2}: expected { t, b }`);
+    if (typeof entry.b === 'string') {
+      capture.chunks.push({ t, bytes: new Uint8Array(Buffer.from(entry.b, 'base64')) });
+    } else if (typeof entry.o === 'string') {
+      capture.writes.push({ t, bytes: new Uint8Array(Buffer.from(entry.o, 'base64')) });
+    } else if (entry.m && typeof entry.m === 'object' && typeof entry.m.kind === 'string') {
+      capture.markers.push({ t, marker: entry.m });
+    } else {
       throw new Error(`capture line ${i + 2}: expected { t, b }`);
     }
-    return { t, bytes: new Uint8Array(Buffer.from(b, 'base64')) };
   });
-  return { header, chunks };
+  return capture;
+}
+
+/**
+ * One line of a capture file.
+ * @param {{ t: number, b?: Uint8Array, o?: Uint8Array, m?: CaptureMarker }} entry
+ */
+export function captureLine({ t, b, o, m }) {
+  if (b) return `${JSON.stringify({ t, b: Buffer.from(b).toString('base64') })}\n`;
+  if (o) return `${JSON.stringify({ t, o: Buffer.from(o).toString('base64') })}\n`;
+  return `${JSON.stringify({ t, m })}\n`;
 }

@@ -36,6 +36,8 @@ Because layers 1–3 are pure, almost all hardware behaviour is tested with capt
 ### Capture file format (`.axtcap`)
 JSON Lines, one line per chunk received: `{"t": <ms since capture start>, "b": "<base64 bytes>"}`, with a first header line `{"device": "jacircuits-chrono", "baud": 9600, "splits": 1, "capturedAt": "...", "notes": "..."}`. Easy to diff, edit and replay at real speed or instantly.
 
+**Format 2** (P5.9, written by the timer test): the header adds `format: 2`, `kit` (the RM version), `mode` (`live` or `guided`), `os`, `arch`, `usb` (port path, USB vendor and product ids, manufacturer; never a serial number) and `console` (what the person said about their timer). `device` may be `null` when nobody chose a timer type; such a file reads with `parseCapture(text, { allowRaw: true })` but can't be replayed. Between the reads come markers `{"t", "m": {"kind", ...}}` (port opened or closed, a note, and in later parts the guided steps) and writes `{"t", "o": "<base64>"}` for bytes RM sent to the port. `parseCapture` returns them as `markers` and `writes`, apart from `chunks`, and reads format 1 files unchanged.
+
 ### Test plan
 Timing input decides results, and rm had no tests for it. Every layer gets the tests below. "Fixtures" means the real captures from P5.1 plus the synthetic streams described here. Until Chris records real captures, the synthetic streams are the only check, and they only prove we match our reading of rm.
 
@@ -173,6 +175,23 @@ The parts of the test plan above that P5.1–P5.5 didn't build, tracked in issue
 - **Changed from the plan:** the events with placeholder times over 999.999 s (two of the five store 666 s or 9,999 s for runs that never finished) can't be sent by a JaCircuits timer, whose clock and time frames have 6 digits of ms, so they replay on TLink only. Two runs stored with no time are timed by the timer and then set to 0 by the Time Keeper.
 - Each replay takes a few seconds (about 2,500 timing operations), so `npm test` replays every event once, on the three devices in turn; the nightly job (`AXTIME_REPLAY_ALL=1`) replays every event on every device it fits (11 replays).
 - The real P5.1 captures' "truth" replay (section 4, second item) waits for real captures.
+
+### P5.9 — Timer capture kit
+Lets a club record what its timer really sends, labeled, and send it to us, so real captures can replace the derived fixtures (master plan §8). Plan, with the reasoning and Chris's additions (console buttons, no club needed, a plain live view): [Timer capture kit plan](https://claude.ai/artifact/Aq9d5Z8mtCJ4iXwQq74Krb). Built in parts:
+1. **Live view and recording, capture format 2, `axtime timer-test`** (this part).
+2. Guided test: scripts of steps per timer, the console button catalogue and "Record a button", display readings, a draft `.truth.json` and a report.
+3. Review screen, zip, a prefilled GitHub issue, event-day mode, a club guide.
+4. `scripts/import-capture.js` and `scripts/slice-capture.js`, a test that runs every real capture against its truth, the RA6X80 scoreboard script.
+
+The open decisions in the plan are taken as recommended there until Chris says otherwise: zip and GitHub issue first (live.axti.me upload later), clubs agree to publish captures as test data, event-day mode included, recording only with no car on course.
+
+*As built (part 1):*
+- `server/src/hardware/session.js` `createCaptureSessions`: one session at a time opens a port (at the chosen baud), writes a format 2 file `cap-<time>-<device or raw>.axtcap` in the captures folder, decodes what arrives with the same framing, parsers and timer as timing (when a timer type is chosen), and keeps the last 500 entries (reads as hex and text, decoded messages with the timer's events, markers, writes, port open/closed) for the page. If the hardware manager has the port, the session stops it and starts it again after; it refuses while the timer has cars on course or a replay runs. An unplugged port is opened again every second and the file marks when. `cap-` files are never pruned (the raw recorder only prunes `hw-`).
+- `server/src/api/timerTest.js`: `GET /timer-test` (`?since=` the last entry the page has), `GET /timer-test/ports`, `POST /timer-test/start` (port, device or null, baud, splits, notes, console), `POST /timer-test/mark` (a note), `POST /timer-test/stop`, `GET /timer-test/recordings` and `/recordings/:name`. After setup: `timing.manage`, scoped like the hardware API. Before setup (no users): only requests from this computer's loopback address, and none at all behind a trusted proxy. In its own file, so the hardware settings work on `api/hardware.js` doesn't collide.
+- Page `/timer-test` (`TimerTestView.vue`): pick port, timer type (or "just show the bytes"), speed and splits; start; the live list, newest first, with decoded meaning, warnings and an optional hex column; add a note at any moment; stop and save; download recordings. Polled twice a second while recording. The router lets it through while setup is pending; the setup wizard and the Hardware page's Recordings card link to it.
+- `axtime timer-test [--out <folder>] [--no-browser]` (`server/src/cli/timerTest.js`): RM from a throwaway data folder on 127.0.0.1 and a free port, no mDNS, live sync or update checks, recordings in `./axtime-captures`; Ctrl+C stops it and deletes the throwaway folder.
+- **Changed from the plan:** the plan said the command needs no database. It uses a throwaway one instead, so the same server code and page serve both, and nothing is left behind.
+- The chosen baud reaches `openPort(path, { baudRate })`; the hardware settings work adds that option to `ports.js` (until then ports open at 9600).
 
 ---
 

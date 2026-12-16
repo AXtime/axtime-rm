@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { Router } from 'express';
+import { authOf, requirePermission } from '../auth/middleware.js';
+import { auditRepo } from '../db/repos/audit.js';
+import { eventsRepo } from '../db/repos/events.js';
+import { settingsRepo } from '../db/repos/settings.js';
+import { usersRepo } from '../db/repos/users.js';
+import { SESSION_PREFIX } from '../hardware/session.js';
+import { DEMO_SETTINGS_KEY } from '../services/demo.js';
+import { HttpError } from './errors.js';
+import { CAPTURE_NAME } from './schemas/hardware.js';
+import { MarkerSchema, StartSessionSchema } from './schemas/timerTest.js';
+import { NoBodySchema } from './schemas/timing.js';
+import { parseBody } from './validate.js';
+
+/**
+ * Whether an address is this computer.
+ * @param {string | undefined} address
+ */
+export function isLoopbackAddress(address) {
+  if (!address) return false;
+  return address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.');
+}
+
+/**
+ * The timer test API (P5.9): a live view of a serial port that records what it sends, and the
+ * guided test built on it. After setup it needs `timing.manage`, scoped like the hardware API
+ * (the live event's club, or the owner when none is live). Before setup there are no accounts,
+ * so it answers only requests from this computer: a club can test a timer without making a club
+ * first, and nobody else on the Wi-Fi can open its port.
+ *
+ * @param {object} deps
+ * @param {import('../db/sqlite.js').Db} deps.db
+ * @param {ReturnType<typeof import('../hardware/session.js').createCaptureSessions>} deps.sessions
+ * @param {() => Promise<{ ok: true, ports: import('../hardware/ports.js').PortInfo[] } | { ok: false, error: string }>} deps.listPorts
+ * @param {string} deps.capturesDir
+ * @param {boolean} [deps.trustProxy] behind a proxy every request comes from this computer, so
+ *   the before-setup rule can't tell who is asking and refuses everyone
+ * @returns {import('express').Router}
+ */
+export function timerTestRouter({ db, sessions, listPorts, capturesDir, trustProxy = false }) {
+  const router = Router();
+  const users = usersRepo(db);
+  const events = eventsRepo(db);
+  const settings = settingsRepo(db);
+  const audit = auditRepo(db);
+
+  const manage = requirePermission('timing.manage', {
+    resolve: () => {
+      const live = events.getLive();
+      // As on the hardware API: the demo club's logins are public, so the real port stays with
+      // the owner while its event is live.
+      const demo = /** @type {{ clubId?: number } | undefined} */ (settings.get(DEMO_SETTINGS_KEY));
+      if (!live || live.clubId === demo?.clubId) return { clubId: null };
+      return { clubId: live.clubId, eventId: live.id };
+    },
+  });
+
+  /** @type {import('express').RequestHandler} */
+  const access = (req, res, next) => {
+    if (users.count() > 0) return manage(req, res, next);
+    if (!trustProxy && isLoopbackAddress(req.socket.remoteAddress)) return next();
+    next(
+      new HttpError(
+        'forbidden',
+        'Until AXti.me RM is set up, the timer test opens only on the computer it runs on.',
+      ),
+    );
+  };
+
+  /** @param {import('express').Request} req @param {string} action @param {unknown} [detail] */
+  function record(req, action, detail) {
+    const auth = authOf(req);
+    const live = events.getLive();
+    audit.record({
+      actor: auth?.user?.username ?? (auth ? `worker:${auth.role}` : 'this computer'),
+      clubId: live?.clubId ?? null,
+      eventId: live?.id ?? null,
+      action: `timer_test.${action}`,
+      detail,
+    });
+  }
+
+  function recordings() {
+    try {
+      return readdirSync(capturesDir)
+        .filter((name) => name.startsWith(SESSION_PREFIX) && CAPTURE_NAME.test(name))
+        .map((name) => {
+          const stat = statSync(path.join(capturesDir, name));
+          return { name, size: stat.size, modifiedAt: stat.mtimeMs };
+        })
+        .sort((a, b) => b.modifiedAt - a.modifiedAt);
+    } catch {
+      return [];
+    }
+  }
+
+  /** @param {unknown} err */
+  function asHttp(err) {
+    const code = /** @type {{ code?: string }} */ (err)?.code;
+    const message = /** @type {Error} */ (err)?.message ?? String(err);
+    if (code === 'conflict' || code === 'port') return new HttpError('conflict', message);
+    return err;
+  }
+
+  router.get('/timer-test', access, (req, res) => {
+    const since = Number(req.query.since ?? 0);
+    res.json(sessions.status(Number.isFinite(since) && since > 0 ? since : 0));
+  });
+
+  router.get('/timer-test/ports', access, async (_req, res) => {
+    const result = await listPorts();
+    res.json('error' in result ? { ports: [], error: result.error } : { ports: result.ports });
+  });
+
+  router.post('/timer-test/start', access, async (req, res) => {
+    const body = parseBody(StartSessionSchema, req.body);
+    const listed = await listPorts();
+    const usb = 'ports' in listed ? listed.ports.find((p) => p.path === body.port) : undefined;
+    try {
+      await sessions.start({ ...body, usb });
+    } catch (err) {
+      throw asHttp(err);
+    }
+    record(req, 'start', { port: body.port, device: body.device, mode: body.mode });
+    res.json(sessions.status());
+  });
+
+  router.post('/timer-test/mark', access, (req, res) => {
+    const marker = parseBody(MarkerSchema, req.body);
+    try {
+      res.json(sessions.mark(marker));
+    } catch (err) {
+      throw asHttp(err);
+    }
+  });
+
+  router.post('/timer-test/stop', access, async (req, res) => {
+    parseBody(NoBodySchema, req.body ?? {});
+    const summary = await sessions.stop();
+    if (summary) record(req, 'stop', { file: summary.file, bytes: summary.counts.bytes });
+    res.json(sessions.status());
+  });
+
+  router.get('/timer-test/recordings', access, (_req, res) => {
+    res.json({ items: recordings() });
+  });
+
+  router.get('/timer-test/recordings/:name', access, (req, res) => {
+    const name = String(req.params.name);
+    if (!CAPTURE_NAME.test(name) || !recordings().some((r) => r.name === name)) {
+      throw new HttpError('not_found', 'No such recording');
+    }
+    res.download(path.join(capturesDir, name), name);
+  });
+
+  return router;
+}

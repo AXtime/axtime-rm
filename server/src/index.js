@@ -22,6 +22,7 @@ import { usersRepo } from './db/repos/users.js';
 import { DB_FILE_NAME, openDatabase } from './db/sqlite.js';
 import { createHardwareManager } from './hardware/manager.js';
 import { createRecorder } from './hardware/recorder.js';
+import { createCaptureSessions } from './hardware/session.js';
 import { loadInstall } from './install.js';
 import { msrClient } from './integrations/msr/client.js';
 import { createMsrIntegration } from './integrations/msr/index.js';
@@ -76,6 +77,10 @@ import { BUILD, VERSION } from './version.js';
  * @param {{ write: (line: string) => unknown } | null} [options.stdout]
  * @param {boolean} [options.mdns] Answer for `<mdnsName>.local` (P8.4). Off by default so tests
  *   don't all answer on the network; `main` turns it on.
+ * @param {string} [options.capturesDir] Where recordings go, instead of the data folder's
+ *   `captures` (`axtime timer-test --out`).
+ * @param {(path: string, options?: { baudRate?: number }) => Promise<import('./hardware/ports.js').PortLike>} [options.openPort]
+ *   Opens serial ports for the timer test; tests pass a fake.
  * @returns {Promise<RunningServer>}
  */
 export async function startServer({
@@ -83,6 +88,8 @@ export async function startServer({
   cwd = process.cwd(),
   stdout,
   mdns = false,
+  capturesDir: capturesOverride,
+  openPort,
 } = {}) {
   const config = loadConfig({ env, cwd });
   const log = createLogger({
@@ -170,7 +177,7 @@ export async function startServer({
   const publicDemo = config.publicDemo
     ? createPublicDemo({ db: openDb, demo, demoTimer, log })
     : null;
-  const capturesDir = path.join(config.dataDir, 'captures');
+  const capturesDir = capturesOverride ?? path.join(config.dataDir, 'captures');
   // Live results sync (phase 10): sends only for clubs with a key and events someone published.
   const sync = createSync({ db: openDb });
   const install = loadInstall(config.dataDir);
@@ -299,6 +306,14 @@ export async function startServer({
     log,
     createRecorder: ({ device, splits }) => createRecorder({ dir: capturesDir, device, splits }),
   });
+  // The timer test's live view and guided test (P5.9) borrow the timer's port when they need it.
+  const captureSessions = createCaptureSessions({
+    dir: capturesDir,
+    version: VERSION,
+    hardware,
+    log,
+    ...(openPort ? { openPort } : {}),
+  });
   // Only when listening on every address: otherwise axtime.local would point phones at a server
   // that isn't listening for them.
   const allInterfaces = config.host === '0.0.0.0' || config.host === '::';
@@ -323,6 +338,7 @@ export async function startServer({
     hub,
     timing,
     hardware,
+    captureSessions,
     demo,
     demoTimer,
     capturesDir,
@@ -430,6 +446,7 @@ export async function startServer({
       await syncSender.stop();
       await standingsSender.stop();
       await liveLink.stop();
+      await captureSessions.stop();
       await hardware.stop();
       await usb.stop();
       const closed = once(server, 'close');

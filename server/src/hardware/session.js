@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Capture sessions (P5.9, the timer capture kit): open a serial port, write every byte it sends
+// to a format 2 `.axtcap` file with the person's markers between them, and keep a short list of
+// what arrived (bytes, and what RM decoded from them) for the live view and the guided test.
+//
+// One session at a time. If the timing hardware has the port, the session borrows it: timing
+// stops for the session (refused while the timer has cars on course) and starts again after.
+// An unplugged port is opened again every second until the session ends, so unplugging and
+// replugging the timer is something a capture can record.
+
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { CAPTURE_FORMAT, captureLine } from './capture.js';
+import { emptyFramer } from './framing.js';
+import { decodeChunk } from './parsers/index.js';
+import { openErrorHelp, openPort as openSerialPort } from './ports.js';
+import { applyMessage, createTimer } from './timer.js';
+
+/** @typedef {import('./framing.js').Device} Device */
+/** @typedef {import('./ports.js').PortLike} PortLike */
+/** @typedef {import('./capture.js').CaptureMarker} CaptureMarker */
+
+export const SESSION_PREFIX = 'cap-';
+/** Entries kept for the page; older ones are only in the file. */
+export const ENTRY_LIMIT = 500;
+export const REOPEN_MS = 1000;
+
+/**
+ * What the live view shows, newest last. `seq` counts up through the session, so a page asks
+ * for what came after the last one it has.
+ * @typedef {{ kind: 'read', hex: string, text: string }
+ *   | { kind: 'message', message: import('./parsers/messages.js').DeviceMessage, events: import('./timer.js').TimingEvent[] }
+ *   | { kind: 'marker', marker: CaptureMarker }
+ *   | { kind: 'write', hex: string }
+ *   | { kind: 'port', state: 'open' | 'closed', error?: string }} EntryBody
+ * @typedef {{ seq: number, t: number } & EntryBody} SessionEntry
+ *
+ * @typedef {object} StartOptions
+ * @property {string} port serial port path
+ * @property {Device | null} device how to decode the bytes; null shows and records them only
+ * @property {number} [baud]
+ * @property {number} [splits]
+ * @property {string} [notes]
+ * @property {'live' | 'guided'} [mode]
+ * @property {import('./capture.js').CaptureHeader['console']} [console]
+ * @property {import('./ports.js').PortInfo} [usb]
+ *
+ * @typedef {object} SessionInfo
+ * @property {string} file capture file name in the captures folder
+ * @property {Device | null} device
+ * @property {string} port
+ * @property {number} baud
+ * @property {number} splits
+ * @property {'live' | 'guided'} mode
+ * @property {number} startedAt
+ * @property {number} elapsedMs
+ * @property {boolean} connected the port is open right now
+ * @property {boolean} pausedTiming timing stopped for this session and starts again after it
+ * @property {{ reads: number, bytes: number, messages: number, unreadable: number, markers: number }} counts
+ */
+
+/** Two-digit hex of each byte, for the live view. @param {Uint8Array} bytes */
+export function toHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(' ');
+}
+
+/**
+ * The bytes as text a person can read: printable ASCII as itself, CR and LF as ␍ ␊, anything
+ * else as · (the hex column shows what it was).
+ * @param {Uint8Array} bytes
+ */
+export function toText(bytes) {
+  return Array.from(bytes, (b) => {
+    if (b === 13) return '␍';
+    if (b === 10) return '␊';
+    return b >= 32 && b < 127 ? String.fromCharCode(b) : '·';
+  }).join('');
+}
+
+/**
+ * A file name from the clock, safe on every OS, after the highest one taken that second.
+ * @param {string} dir
+ * @param {number} ms
+ * @param {Device | null} device
+ */
+export function sessionFileName(dir, ms, device) {
+  const stamp = new Date(ms).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+  const stem = `${SESSION_PREFIX}${stamp}-${device ?? 'raw'}`;
+  if (!existsSync(path.join(dir, `${stem}.axtcap`))) return `${stem}.axtcap`;
+  let n = 2;
+  while (existsSync(path.join(dir, `${stem}-${n}.axtcap`))) n += 1;
+  return `${stem}-${n}.axtcap`;
+}
+
+/**
+ * @param {object} deps
+ * @param {string} deps.dir the captures folder
+ * @param {string} deps.version RM's version, written as the kit version
+ * @param {(path: string, options?: { baudRate?: number }) => Promise<PortLike>} [deps.openPort]
+ * @param {{ status: () => import('./manager.js').HardwareStatus, stop: () => Promise<void>, start: () => Promise<void> }} [deps.hardware]
+ * @param {import('../log.js').Logger} [deps.log]
+ * @param {() => number} [deps.clock]
+ * @param {(fn: () => void, ms: number) => any} [deps.setTimer]
+ * @param {(handle: any) => void} [deps.clearTimer]
+ * @param {{ platform: string, arch: string }} [deps.host]
+ */
+export function createCaptureSessions({
+  dir,
+  version,
+  openPort = openSerialPort,
+  hardware,
+  log,
+  clock = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  host = { platform: process.platform, arch: process.arch },
+}) {
+  /**
+   * @type {null | {
+   *   info: Omit<SessionInfo, 'elapsedMs' | 'connected'>, filePath: string, port: PortLike | null,
+   *   generation: number, framer: import('./framing.js').FramerState,
+   *   timer: import('./timer.js').TimerState | null, retry: any, stopping: boolean,
+   * }}
+   */
+  let current = null;
+  /** @type {SessionEntry[]} */
+  let entries = [];
+  let seq = 0;
+  /** The last session's summary, so the page can offer its file after it ends. */
+  /** @type {SessionInfo | null} */
+  let last = null;
+
+  /** @param {EntryBody & { t?: number }} entry */
+  function push(entry) {
+    if (!current) return;
+    seq += 1;
+    const t = entry.t ?? clock() - current.info.startedAt;
+    entries.push(/** @type {SessionEntry} */ ({ ...entry, seq, t }));
+    if (entries.length > ENTRY_LIMIT) entries = entries.slice(-ENTRY_LIMIT);
+  }
+
+  /** @param {Parameters<typeof captureLine>[0]} line */
+  function append(line) {
+    if (!current) return;
+    appendFileSync(current.filePath, captureLine(line));
+  }
+
+  /** @param {Uint8Array} bytes */
+  function receive(bytes) {
+    const s = current;
+    if (!s) return;
+    const t = clock() - s.info.startedAt;
+    append({ t, b: bytes });
+    s.info.counts.reads += 1;
+    s.info.counts.bytes += bytes.length;
+    push({ kind: 'read', t, hex: toHex(bytes), text: toText(bytes) });
+    if (!s.info.device || !s.timer) return;
+    const decoded = decodeChunk(s.info.device, s.framer, bytes);
+    s.framer = decoded.state;
+    for (const message of decoded.messages) {
+      const result = applyMessage(s.timer, message);
+      s.timer = result.state;
+      s.info.counts.messages += 1;
+      if (message.kind === 'malformed' || message.kind === 'unknown') s.info.counts.unreadable += 1;
+      push({ kind: 'message', t, message, events: result.events });
+    }
+  }
+
+  /**
+   * @param {NonNullable<typeof current>} s
+   * @param {number} generation
+   */
+  async function connect(s, generation) {
+    try {
+      const port = await openPort(s.info.port, { baudRate: s.info.baud });
+      if (current !== s || s.generation !== generation || s.stopping) {
+        await port.close();
+        return;
+      }
+      s.port = port;
+      port.on('data', (/** @type {Uint8Array} */ data) => {
+        if (current === s && s.generation === generation) receive(new Uint8Array(data));
+      });
+      port.on('error', (/** @type {Error} */ err) => {
+        log?.warn(`capture: port error: ${err?.message ?? err}`);
+      });
+      port.on('close', () => {
+        if (current !== s || s.generation !== generation || s.stopping) return;
+        lost(s, 'The port closed (unplugged?). Trying again every second.');
+      });
+      const t = clock() - s.info.startedAt;
+      append({ t, m: { kind: 'port', state: 'open' } });
+      push({ kind: 'port', t, state: 'open' });
+      return null;
+    } catch (err) {
+      return openErrorHelp(s.info.port, err);
+    }
+  }
+
+  /**
+   * @param {NonNullable<typeof current>} s
+   * @param {string} why
+   */
+  function lost(s, why) {
+    s.port = null;
+    s.generation += 1;
+    // A frame cut short by the unplug must not run into the first bytes after the replug.
+    s.framer = emptyFramer();
+    const t = clock() - s.info.startedAt;
+    append({ t, m: { kind: 'port', state: 'closed' } });
+    push({ kind: 'port', t, state: 'closed', error: why });
+    scheduleReopen(s);
+  }
+
+  /** @param {NonNullable<typeof current>} s */
+  function scheduleReopen(s) {
+    clearTimer(s.retry);
+    s.retry = setTimer(async () => {
+      if (current !== s || s.stopping) return;
+      const error = await connect(s, s.generation);
+      if (error && current === s && !s.stopping) scheduleReopen(s);
+    }, REOPEN_MS);
+  }
+
+  /** @returns {SessionInfo | null} */
+  function info() {
+    if (!current) return null;
+    return {
+      ...current.info,
+      counts: { ...current.info.counts },
+      elapsedMs: clock() - current.info.startedAt,
+      connected: current.port !== null,
+    };
+  }
+
+  return {
+    /**
+     * Starts a session. Throws an Error with `code` 'conflict' (one is running, or the timer has
+     * cars on course) or 'port' (the port can't be opened; the message says why).
+     * @param {StartOptions} options
+     * @returns {Promise<SessionInfo>}
+     */
+    async start(options) {
+      if (current) throw codeError('conflict', 'A recording is already running. Stop it first.');
+      const hw = hardware?.status();
+      let pausedTiming = false;
+      if (hw && hw.state !== 'disabled' && hw.state !== 'stopped') {
+        if (hw.onCourse > 0) {
+          throw codeError(
+            'conflict',
+            'The timer has cars on course. Finish them, or clear the course, before recording.',
+          );
+        }
+        if (hw.state === 'replaying') {
+          throw codeError('conflict', 'A replay is running. Wait for it to end first.');
+        }
+        await hardware?.stop();
+        pausedTiming = hw.settings.enabled;
+      }
+      mkdirSync(dir, { recursive: true });
+      const startedAt = clock();
+      const file = sessionFileName(dir, startedAt, options.device);
+      const filePath = path.join(dir, file);
+      const baud = options.baud ?? 9600;
+      const splits = options.splits ?? 0;
+      const header = {
+        format: CAPTURE_FORMAT,
+        device: options.device,
+        baud,
+        splits,
+        capturedAt: new Date(startedAt).toISOString(),
+        notes: options.notes ?? '',
+        kit: version,
+        mode: options.mode ?? 'live',
+        os: host.platform,
+        arch: host.arch,
+        usb: {
+          path: options.port,
+          ...(options.usb?.vendorId ? { vendorId: options.usb.vendorId } : {}),
+          ...(options.usb?.productId ? { productId: options.usb.productId } : {}),
+          ...(options.usb?.manufacturer ? { manufacturer: options.usb.manufacturer } : {}),
+        },
+        ...(options.console ? { console: options.console } : {}),
+      };
+      /** @type {NonNullable<typeof current>} */
+      const s = {
+        info: {
+          file,
+          device: options.device,
+          port: options.port,
+          baud,
+          splits,
+          mode: options.mode ?? 'live',
+          startedAt,
+          pausedTiming,
+          counts: { reads: 0, bytes: 0, messages: 0, unreadable: 0, markers: 0 },
+        },
+        filePath,
+        port: null,
+        generation: 0,
+        framer: emptyFramer(),
+        timer: options.device ? createTimer({ device: options.device, splitCount: splits }) : null,
+        retry: null,
+        stopping: false,
+      };
+      current = s;
+      entries = [];
+      seq = 0;
+      const error = await connect(s, 0);
+      if (error) {
+        current = null;
+        if (pausedTiming) await hardware?.start();
+        throw codeError('port', error);
+      }
+      // The header is written once the port is open, so a port that fails leaves no empty file.
+      writeFileSync(filePath, `${JSON.stringify(header)}\n`);
+      appendFileSync(filePath, captureLine({ t: 0, m: { kind: 'port', state: 'open' } }));
+      log?.info(`capture: recording ${options.port} to ${file}`);
+      return /** @type {SessionInfo} */ (info());
+    },
+
+    /**
+     * Adds a marker to the file and the live view.
+     * @param {CaptureMarker} marker
+     */
+    mark(marker) {
+      if (!current) throw codeError('conflict', 'No recording is running.');
+      const t = clock() - current.info.startedAt;
+      append({ t, m: marker });
+      current.info.counts.markers += 1;
+      push({ kind: 'marker', t, marker });
+      return { t };
+    },
+
+    /**
+     * Writes bytes to the port (the scoreboard test) and records them.
+     * @param {Uint8Array} bytes
+     */
+    async write(bytes) {
+      const s = current;
+      if (!s) throw codeError('conflict', 'No recording is running.');
+      if (!s.port?.write) throw codeError('conflict', 'The port is not open right now.');
+      await s.port.write(bytes);
+      const t = clock() - s.info.startedAt;
+      append({ t, o: bytes });
+      push({ kind: 'write', t, hex: toHex(bytes) });
+    },
+
+    /** Ends the session, closes the port and gives timing its port back. */
+    async stop() {
+      const s = current;
+      if (!s) return last;
+      s.stopping = true;
+      clearTimer(s.retry);
+      const summary = /** @type {SessionInfo} */ (info());
+      summary.connected = false;
+      const port = s.port;
+      s.port = null;
+      if (port) await port.close();
+      current = null;
+      last = summary;
+      log?.info(`capture: stopped, ${summary.counts.bytes} bytes in ${s.info.file}`);
+      if (s.info.pausedTiming) await hardware?.start();
+      return summary;
+    },
+
+    /**
+     * What the page shows: the session (or the last one) and the entries after `since`.
+     * @param {number} [since]
+     */
+    status(since = 0) {
+      const running = info();
+      return {
+        active: running !== null,
+        session: running ?? last,
+        entries: running ? entries.filter((e) => e.seq > since) : [],
+        lastSeq: seq,
+      };
+    },
+
+    /** Whether a session is running (the hardware routes refuse to start timing meanwhile). */
+    get active() {
+      return current !== null;
+    },
+  };
+}
+
+/**
+ * @param {'conflict' | 'port'} code
+ * @param {string} message
+ */
+function codeError(code, message) {
+  return Object.assign(new Error(message), { code });
+}

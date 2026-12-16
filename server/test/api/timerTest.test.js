@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { isLoopbackAddress } from '../../src/api/timerTest.js';
+import { hashPassword } from '../../src/auth/password.js';
+import { eventsRepo } from '../../src/db/repos/events.js';
+import { startServer } from '../../src/index.js';
+import { aClub, anEvent, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
+import { apiClient } from '../helpers/client.js';
+
+const PASSWORD = 'a long test password';
+
+function fakePort() {
+  const port = /** @type {EventEmitter & { close: () => Promise<void> }} */ (new EventEmitter());
+  port.close = async () => {};
+  return port;
+}
+
+/**
+ * The real server with a fake serial port behind the timer test.
+ * @param {import('node:test').TestContext} t
+ * @param {Record<string, string>} [env]
+ */
+async function start(t, env = {}) {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'axtime-timer-test-api-'));
+  /** @type {ReturnType<typeof fakePort>[]} */
+  const ports = [];
+  const running = await startServer({
+    env: { AXTIME_DATA_DIR: dataDir, AXTIME_PORT: '0', AXTIME_HOST: '127.0.0.1', ...env },
+    stdout: null,
+    openPort: async (p) => {
+      if (p.includes('missing')) throw new Error('No such file or directory');
+      const port = fakePort();
+      ports.push(port);
+      return port;
+    },
+  });
+  t.after(async () => {
+    await running.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  return { url: `http://127.0.0.1:${running.port}`, db: running.db, ports };
+}
+
+test('only this computer counts as loopback', () => {
+  for (const a of ['127.0.0.1', '127.1.2.3', '::1', '::ffff:127.0.0.1']) {
+    assert.equal(isLoopbackAddress(a), true, a);
+  }
+  for (const a of ['192.168.1.5', '::ffff:10.0.0.2', 'fe80::1', '', undefined]) {
+    assert.equal(isLoopbackAddress(a), false, String(a));
+  }
+});
+
+test('before setup, this computer records a port with no login', async (t) => {
+  const { url, ports } = await start(t);
+  const api = apiClient(url);
+  assert.equal((await api.get('/setup/status')).body.needsSetup, true);
+  const idle = await api.get('/timer-test');
+  assert.equal(idle.status, 200);
+  assert.equal(idle.body.active, false);
+  assert.equal((await api.get('/timer-test/ports')).status, 200);
+
+  const started = await api.post('/timer-test/start', {
+    port: '/dev/ttyUSB0',
+    device: 'jacircuits-chrono',
+  });
+  assert.equal(started.status, 200);
+  assert.equal(started.body.active, true);
+  ports[0].emit('data', Buffer.from('A000100\r\n', 'latin1'));
+  assert.equal(
+    (await api.post('/timer-test/mark', { kind: 'note', text: 'start eye' })).status,
+    200,
+  );
+  const live = await api.get(`/timer-test?since=${started.body.lastSeq}`);
+  assert.deepEqual(
+    live.body.entries.map((/** @type {any} */ e) => e.kind),
+    ['read', 'message', 'marker'],
+  );
+  // One at a time.
+  assert.equal(
+    (await api.post('/timer-test/start', { port: '/dev/ttyUSB1', device: null })).status,
+    409,
+  );
+  const stopped = await api.post('/timer-test/stop');
+  assert.equal(stopped.status, 200);
+  const file = stopped.body.session.file;
+  const list = await api.get('/timer-test/recordings');
+  assert.deepEqual(
+    list.body.items.map((/** @type {any} */ r) => r.name),
+    [file],
+  );
+  const download = await fetch(`${url}/api/v1/timer-test/recordings/${file}`);
+  assert.equal(download.status, 200);
+  assert.match(await download.text(), /"format":2/);
+  assert.equal((await fetch(`${url}/api/v1/timer-test/recordings/nope.axtcap`)).status, 404);
+  assert.equal((await fetch(`${url}/api/v1/timer-test/recordings/..%2Fx.axtcap`)).status, 404);
+});
+
+test('what is checked: bodies, a port that will not open', async (t) => {
+  const { url } = await start(t);
+  const api = apiClient(url);
+  assert.equal((await api.post('/timer-test/start', { port: '', device: null })).status, 400);
+  assert.equal(
+    (await api.post('/timer-test/start', { port: 'COM3', device: 'farmtek' })).status,
+    400,
+  );
+  assert.equal(
+    (await api.post('/timer-test/start', { port: 'COM3', device: null, baud: 1234 })).status,
+    400,
+  );
+  const missing = await api.post('/timer-test/start', { port: '/dev/missing', device: null });
+  assert.equal(missing.status, 409);
+  assert.match(missing.body.error.message, /not found/);
+  assert.equal((await api.post('/timer-test/mark', { kind: 'note', text: 'x' })).status, 409);
+  await api.post('/timer-test/start', { port: 'COM3', device: null });
+  assert.equal((await api.post('/timer-test/mark', { kind: 'note', text: '  ' })).status, 400);
+  assert.equal((await api.post('/timer-test/mark', { kind: 'bogus' })).status, 400);
+  assert.equal((await api.post('/timer-test/stop', { now: true })).status, 400);
+});
+
+test('behind a proxy, nobody gets in before setup', async (t) => {
+  const { url } = await start(t, { AXTIME_TRUST_PROXY: '1' });
+  const res = await apiClient(url).get('/timer-test');
+  assert.equal(res.status, 403);
+  assert.match(res.body.error.message, /only on the computer/);
+});
+
+test('after setup it takes timing.manage, scoped like the hardware page', async (t) => {
+  const { url, db } = await start(t);
+  const club = aClub(db);
+  const other = aClub(db);
+  const season = aSeason(db, club.id);
+  const event = anEvent(db, { clubId: club.id, seasonId: season.id });
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  for (const [username, role, clubId] of /** @type {const} */ ([
+    ['owner', 'owner', null],
+    ['keeper', 'time_keeper', club.id],
+    ['queuer', 'car_queuer', club.id],
+    ['away', 'time_keeper', other.id],
+  ])) {
+    aUser(db, { clubId, username, role, passwordHash });
+  }
+  /** @param {string} username */
+  const loginAs = async (username) => {
+    const api = apiClient(url);
+    assert.equal((await api.post('/auth/login', { username, password: PASSWORD })).status, 200);
+    return api;
+  };
+  // Set up now, so this computer alone is no longer enough.
+  assert.equal((await apiClient(url).get('/timer-test')).status, 401);
+  assert.equal((await apiClient(url).post('/timer-test/stop')).status, 401);
+  const keeper = await loginAs('keeper');
+  assert.equal((await keeper.get('/timer-test')).status, 403);
+  assert.equal((await (await loginAs('owner')).get('/timer-test')).status, 200);
+  eventsRepo(db).setLive(event.id);
+  assert.equal((await keeper.get('/timer-test')).status, 200);
+  const started = await keeper.post('/timer-test/start', { port: 'COM3', device: null });
+  assert.equal(started.status, 200);
+  assert.equal((await keeper.post('/timer-test/stop')).status, 200);
+  const queuer = await loginAs('queuer');
+  assert.equal((await queuer.get('/timer-test')).status, 403);
+  assert.equal(
+    (await queuer.post('/timer-test/start', { port: 'COM3', device: null })).status,
+    403,
+  );
+  assert.equal((await (await loginAs('away')).get('/timer-test/recordings')).status, 403);
+});

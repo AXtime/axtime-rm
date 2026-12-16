@@ -184,6 +184,10 @@ function printCard() {
         <button class="btn btn-primary" type="submit">Next</button>
       </div>
     </form>
+    <p v-if="step === 1" class="muted" data-testid="setup-timer-test">
+      Just testing a timer? <RouterLink to="/timer-test">Record a timer test</RouterLink> without
+      setting anything up (on this computer).
+    </p>
 
     <form v-else-if="step === 2" class="form" novalidate @submit.prevent="finish">
       <p class="muted">

@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { parseCapture } from '../../src/hardware/capture.js';
+import {
+  createCaptureSessions,
+  sessionFileName,
+  toHex,
+  toText,
+} from '../../src/hardware/session.js';
+import { tempDir } from '../helpers/tmp.js';
+
+function fakePort() {
+  const port =
+    /** @type {EventEmitter & { closed: boolean, close: () => Promise<void>, written: number[][], write: (bytes: Uint8Array) => Promise<void> }} */ (
+      new EventEmitter()
+    );
+  port.closed = false;
+  port.close = async () => {
+    port.closed = true;
+  };
+  port.written = [];
+  port.write = async (bytes) => {
+    port.written.push([...bytes]);
+  };
+  return port;
+}
+
+/** Timers the test fires by hand. */
+function fakeTimers() {
+  /** @type {{ fn: () => void | Promise<void>, id: number }[]} */
+  const pending = [];
+  let id = 0;
+  return {
+    pending,
+    setTimer: (/** @type {() => void} */ fn) => {
+      pending.push({ fn, id: ++id });
+      return id;
+    },
+    clearTimer: (/** @type {number} */ handle) => {
+      const i = pending.findIndex((p) => p.id === handle);
+      if (i !== -1) pending.splice(i, 1);
+    },
+    async fire() {
+      const next = pending.shift();
+      await next?.fn();
+    },
+  };
+}
+
+const bytes = (/** @type {string} */ s) => new Uint8Array(Buffer.from(s, 'latin1'));
+
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {object} [options]
+ * @param {(path: string, options?: { baudRate?: number }) => Promise<any>} [options.openPort]
+ * @param {any} [options.hardware]
+ */
+function setup(t, { openPort, hardware } = {}) {
+  const dir = tempDir(t);
+  let now = Date.UTC(2026, 11, 16, 1, 2, 3);
+  const timers = fakeTimers();
+  /** @type {ReturnType<typeof fakePort>[]} */
+  const opened = [];
+  /** @type {{ path: string, options?: { baudRate?: number } }[]} */
+  const calls = [];
+  const sessions = createCaptureSessions({
+    dir,
+    version: '3.0.0-test',
+    clock: () => now,
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+    host: { platform: 'linux', arch: 'arm64' },
+    hardware,
+    openPort:
+      openPort ??
+      (async (p, o) => {
+        calls.push({ path: p, options: o });
+        const port = fakePort();
+        opened.push(port);
+        return port;
+      }),
+  });
+  return {
+    dir,
+    sessions,
+    timers,
+    opened,
+    calls,
+    tick: (/** @type {number} */ ms) => {
+      now += ms;
+    },
+  };
+}
+
+test('hex and text views of the bytes', () => {
+  assert.equal(toHex(new Uint8Array([0, 15, 255])), '00 0f ff');
+  assert.equal(toText(bytes('A1\r\n\x80')), 'A1␍␊·');
+});
+
+test('records the bytes, decodes them, and keeps markers and writes in the file', async (t) => {
+  const { dir, sessions, opened, calls, tick } = setup(t);
+  const started = await sessions.start({
+    port: '/dev/ttyUSB0',
+    device: 'jacircuits-chrono',
+    baud: 9600,
+    notes: 'practice day',
+    console: { brand: 'JA Circuits' },
+    usb: { path: '/dev/ttyUSB0', vendorId: '0403', productId: '6001', serialNumber: 'SECRET' },
+  });
+  assert.equal(calls[0].options?.baudRate, 9600);
+  assert.equal(started.file, 'cap-20261216-010203-jacircuits-chrono.axtcap');
+  tick(100);
+  opened[0].emit('data', Buffer.from('A123456\r\n', 'latin1'));
+  tick(50);
+  sessions.mark({ kind: 'note', text: 'broke the start eye' });
+  tick(10_000);
+  // A finish split over two reads, as serial ports do.
+  opened[0].emit('data', Buffer.from('B1334', 'latin1'));
+  opened[0].emit('data', Buffer.from('56\r\n', 'latin1'));
+  await sessions.write(new Uint8Array([0x80, 13, 10]));
+
+  const status = sessions.status();
+  assert.equal(status.active, true);
+  assert.equal(status.session?.counts.bytes, 9 + 5 + 4);
+  const finish = status.entries.find((e) => e.kind === 'message' && e.message.kind === 'finish');
+  assert.ok(finish && finish.kind === 'message');
+  assert.deepEqual(
+    finish.events.map((e) => (e.type === 'finish' ? e.rawMs : e.type)),
+    [10_000],
+  );
+  // Only what came after a given entry.
+  const since = status.entries[2].seq;
+  assert.ok(sessions.status(since).entries.every((e) => e.seq > since));
+
+  const summary = await sessions.stop();
+  assert.equal(opened[0].closed, true);
+  assert.equal(summary?.counts.markers, 1);
+  assert.equal(sessions.status().active, false);
+  assert.equal(sessions.status().session?.file, started.file);
+
+  const capture = parseCapture(readFileSync(path.join(dir, started.file), 'utf8'));
+  assert.equal(capture.header.format, 2);
+  assert.equal(capture.header.kit, '3.0.0-test');
+  assert.equal(capture.header.os, 'linux');
+  assert.deepEqual(capture.header.usb, {
+    path: '/dev/ttyUSB0',
+    vendorId: '0403',
+    productId: '6001',
+  });
+  assert.doesNotMatch(readFileSync(path.join(dir, started.file), 'utf8'), /SECRET/);
+  assert.deepEqual(
+    capture.chunks.map((c) => c.t),
+    [100, 10_150, 10_150],
+  );
+  assert.deepEqual(
+    capture.markers.map((m) => m.marker.kind),
+    ['port', 'note'],
+  );
+  assert.deepEqual(
+    capture.writes.map((w) => [...w.bytes]),
+    [[0x80, 13, 10]],
+  );
+  assert.deepEqual(opened[0].written, [[0x80, 13, 10]]);
+});
+
+test('without a timer type the bytes are recorded but not decoded', async (t) => {
+  const { dir, sessions, opened } = setup(t);
+  const { file } = await sessions.start({ port: 'COM3', device: null });
+  assert.match(file, /-raw\.axtcap$/);
+  opened[0].emit('data', Buffer.from('hello\r', 'latin1'));
+  const kinds = sessions.status().entries.map((e) => e.kind);
+  assert.deepEqual(kinds, ['port', 'read']);
+  await sessions.stop();
+  assert.equal(
+    parseCapture(readFileSync(path.join(dir, file), 'utf8'), { allowRaw: true }).chunks.length,
+    1,
+  );
+});
+
+test('an unplugged port is opened again, and the file says when', async (t) => {
+  const { dir, sessions, opened, timers } = setup(t);
+  const { file } = await sessions.start({ port: '/dev/ttyUSB0', device: 'tlink-direct' });
+  opened[0].emit('close');
+  assert.equal(sessions.status().session?.connected, false);
+  await timers.fire();
+  assert.equal(opened.length, 2);
+  assert.equal(sessions.status().session?.connected, true);
+  // Bytes from the old port after the replug are ignored.
+  opened[0].emit('data', Buffer.from('X', 'latin1'));
+  opened[1].emit('data', Buffer.from('Y', 'latin1'));
+  await sessions.stop();
+  const capture = parseCapture(readFileSync(path.join(dir, file), 'utf8'));
+  assert.deepEqual(
+    capture.markers.map((m) => m.marker.state),
+    ['open', 'closed', 'open'],
+  );
+  assert.deepEqual(
+    capture.chunks.map((c) => Buffer.from(c.bytes).toString()),
+    ['Y'],
+  );
+});
+
+test('a port that will not open leaves no file and says why', async (t) => {
+  const { dir, sessions } = setup(t, {
+    openPort: async () => {
+      throw new Error('Error: No such file or directory, cannot open /dev/ttyUSB9');
+    },
+  });
+  await assert.rejects(sessions.start({ port: '/dev/ttyUSB9', device: null }), (err) => {
+    assert.equal(/** @type {any} */ (err).code, 'port');
+    assert.match(/** @type {Error} */ (err).message, /was not found/);
+    return true;
+  });
+  assert.equal(sessions.active, false);
+  assert.equal(existsSync(path.join(dir, sessionFileName(dir, 0, null))), false);
+});
+
+test('one at a time; marks and writes need a running session', async (t) => {
+  const { sessions } = setup(t);
+  assert.throws(() => sessions.mark({ kind: 'note', text: 'x' }), /No recording/);
+  await assert.rejects(sessions.write(new Uint8Array([1])), /No recording/);
+  await sessions.start({ port: 'COM3', device: null });
+  await assert.rejects(sessions.start({ port: 'COM4', device: null }), /already running/);
+  await sessions.stop();
+  assert.equal(await sessions.stop(), sessions.status().session);
+});
+
+test('borrows the port from timing, and refuses while cars are on course', async (t) => {
+  let onCourse = 1;
+  let state = 'connected';
+  /** @type {string[]} */
+  const calls = [];
+  const hardware = {
+    status: () => /** @type {any} */ ({ state, onCourse, settings: { enabled: true } }),
+    stop: async () => {
+      calls.push('stop');
+      state = 'stopped';
+    },
+    start: async () => {
+      calls.push('start');
+      state = 'connected';
+    },
+  };
+  const { sessions } = setup(t, { hardware });
+  await assert.rejects(sessions.start({ port: 'COM3', device: null }), /cars on course/);
+  onCourse = 0;
+  const started = await sessions.start({ port: 'COM3', device: null });
+  assert.equal(started.pausedTiming, true);
+  assert.deepEqual(calls, ['stop']);
+  await sessions.stop();
+  assert.deepEqual(calls, ['stop', 'start']);
+});
+
+test('names taken in the same second get a number', (t) => {
+  const dir = tempDir(t);
+  const ms = Date.UTC(2026, 0, 2, 3, 4, 5);
+  assert.equal(sessionFileName(dir, ms, null), 'cap-20260102-030405-raw.axtcap');
+  writeFileSync(path.join(dir, 'cap-20260102-030405-raw.axtcap'), '');
+  writeFileSync(path.join(dir, 'cap-20260102-030405-raw-2.axtcap'), '');
+  assert.equal(sessionFileName(dir, ms, null), 'cap-20260102-030405-raw-3.axtcap');
+});
