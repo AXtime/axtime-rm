@@ -267,21 +267,60 @@ static void readPort() {
 // ---- Wi-Fi ----
 
 static String wifiMode = "off";
+// Why the board couldn't join the saved network, in words for the page ("" when it did).
+static String wifiProblem;
+// From the Wi-Fi driver while joining: the last disconnect reason, and whether it got as far as
+// the network accepting it (so a failure after that is the router not giving an address).
+static volatile uint8_t joinReason = 0;
+static volatile bool joinAssociated = false;
+
+/** Words for why a join failed, from the driver's reason code. */
+static String joinFailure(uint8_t reason, bool associated) {
+  switch (reason) {
+    case WIFI_REASON_NO_AP_FOUND:
+      return "network not found. The ESP32 only sees 2.4 GHz networks: check the name and that "
+             "2.4 GHz is on";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_AUTH_EXPIRE:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+      return "the password was refused (names and passwords are case-sensitive)";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+      return "its security isn't one the ESP32 can use (try WPA2, or WPA2/WPA3 mixed)";
+    default:
+      break;
+  }
+  if (associated) return "it joined, but the router gave it no address (DHCP)";
+  return reason ? "no answer (reason " + String(reason) + ")" : "no answer";
+}
 
 static void startWifi() {
   WiFi.persistent(false);
   if (settings.ssid.length() > 0) {
-    WiFi.mode(WIFI_STA);
+    WiFi.onEvent(
+        [](arduino_event_id_t, arduino_event_info_t info) {
+          joinReason = info.wifi_sta_disconnected.reason;
+        },
+        ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) { joinAssociated = true; },
+                 ARDUINO_EVENT_WIFI_STA_CONNECTED);
+    // The name for the router's DHCP list has to be set before the station starts.
     WiFi.setHostname(HOST_NAME);
+    WiFi.mode(WIFI_STA);
+    // Older routers (WPA/TKIP, or open) too; the core's default refuses anything below WPA2.
+    WiFi.setMinSecurity(WIFI_AUTH_OPEN);
     WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
-    const uint32_t until = millis() + 15000;
+    const uint32_t until = millis() + 30000;
     while (WiFi.status() != WL_CONNECTED && static_cast<int32_t>(millis() - until) < 0) delay(100);
     if (WiFi.status() == WL_CONNECTED) {
       wifiMode = "station";
+      wifiProblem = "";
       MDNS.begin(HOST_NAME);
       MDNS.addService("http", "tcp", 80);
       return;
     }
+    wifiProblem = "Couldn't join \"" + settings.ssid + "\": " + joinFailure(joinReason, joinAssociated);
     WiFi.disconnect(true);
   }
   // No network set, or it couldn't be joined: make our own.
@@ -403,6 +442,8 @@ static void handleState() {
   jsonString(b, wifiAddress().c_str());
   b += ",\"saved\":";
   jsonString(b, settings.ssid.c_str());
+  b += ",\"problem\":";
+  jsonString(b, wifiProblem.c_str());
   b += "}}";
   sendJson(b);
 }

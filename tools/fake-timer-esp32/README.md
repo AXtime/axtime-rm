@@ -53,7 +53,12 @@ The first time, the board makes its own Wi-Fi network:
 - **Password:** `fake-timer`
 - **Page:** [http://192.168.4.1](http://192.168.4.1)
 
-To have it on your usual network instead, fill in **Wi-Fi** at the bottom of the page and press **Save and restart**. The board then joins that network, and the page is at [http://fake-timer.local](http://fake-timer.local) (or the address your router gave it). If it can't join within 15 seconds, it makes its own network again. You can also change its own network's password there.
+To have it on your usual network instead, fill in **Wi-Fi** at the bottom of the page and press **Save and restart**. The board then joins that network, and the page is at [http://fake-timer.local](http://fake-timer.local) (or the address your router gave it). If it can't join within 30 seconds, it makes its own network again, and its page says why (network not found, password refused, security it can't use, or no address from the router). You can also change its own network's password there.
+
+If it won't join your network:
+- The ESP32 only uses **2.4 GHz** Wi-Fi. A network that is 5 GHz only isn't found; one name for both bands works if 2.4 GHz is on.
+- **WPA3-only** networks may refuse it; WPA2, or WPA2/WPA3 mixed, works. Enterprise (802.1X) and guest networks with a sign-in page don't.
+- Names and passwords are case-sensitive.
 
 The page needs nothing from the internet.
 
