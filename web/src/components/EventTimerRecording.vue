@@ -27,18 +27,27 @@ const note = ref('');
 const sending = ref(false);
 const error = ref('');
 
+// Each load counts, so a slow answer for an event the page has left never shows under another.
+let loads = 0;
+
 async function load() {
+  const mine = ++loads;
+  const eventId = props.eventId;
   try {
-    day.value = await api.getEventRecording(props.eventId);
+    const answer = await api.getEventRecording(eventId);
+    if (mine === loads) day.value = answer;
   } catch {
-    // No timing.manage here (or the server is away): the card stays hidden.
-    day.value = null;
+    // No events.manage here (or the server is away): the card stays hidden.
+    if (mine === loads) day.value = null;
   }
 }
 
 watch(
   () => props.eventId,
   () => {
+    // Another event: nothing of the last one stays on screen while its own answer comes.
+    day.value = null;
+    error.value = '';
     consent.value = false;
     club.value = props.clubName;
     load();
