@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
 
 ### Fixed
+- **Connecting to live.axti.me:** after a club was approved on live.axti.me, RM never collected its key, so the club stayed unconnected and its card said “The live server had a problem (HTTP 415)”. RM's question “was it approved yet?” sent no JSON, which live refuses. It does now, and a refused answer is written to RM's log once.
 - **Drive sizes:** a USB drive's free space reads in GB or TB (it said "1073741824.0 MB free" on a big disk).
 
 ## [3.0.0-alpha.5] - 2026-12-16

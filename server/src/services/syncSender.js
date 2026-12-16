@@ -344,7 +344,8 @@ export function liveClient({
      * @param {string} pollSecret
      * @returns {Promise<LinkPollReply>}
      */
-    linkPoll: (pollSecret) => call('/api/v1/link/poll', pollSecret, { method: 'POST' }),
+    // An empty JSON body: live refuses any write that isn't JSON (415), poll included.
+    linkPoll: (pollSecret) => call('/api/v1/link/poll', pollSecret, jsonPost({})),
 
     /**
      * Trades a connect code for the club's key.

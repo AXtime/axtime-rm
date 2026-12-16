@@ -211,18 +211,24 @@ export function createLiveLink({
         return;
       }
       const fallback = e?.offline ? link.intervalMs : Math.max(link.intervalMs, 30 * SECOND);
+      const message = e?.offline
+        ? OFFLINE
+        : e?.status === 429
+          ? link.message
+          : (e?.message ?? 'Asking live.axti.me failed.');
       links.update(link.clubId, {
         status: link.status,
-        message: e?.offline
-          ? OFFLINE
-          : e?.status === 429
-            ? link.message
-            : (e?.message ?? 'Asking live.axti.me failed.'),
+        message,
         offline: e?.offline ?? false,
         intervalMs: link.intervalMs,
         nextAt: clock() + waitFor(e, fallback),
       });
+      // Live refusing the poll is worth a line in the log (once per new answer, not every try):
+      // a pairing stuck that way was otherwise only visible in the club settings card.
       if (!e) log?.warn('Pairing poll failed', { err });
+      else if (!e.offline && e.status !== 429 && message !== link.message) {
+        log?.warn('live.axti.me refused the pairing poll', { status: e.status, message });
+      }
       return;
     }
     if (!stillSame(link)) return;
