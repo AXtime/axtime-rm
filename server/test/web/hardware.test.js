@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  BAUD_OPTIONS,
   batteryRows,
   DISPLAY_OPTIONS,
   INTERFACE_OPTIONS,
@@ -12,7 +13,8 @@ import {
   timerBadge,
 } from '../../../web/src/hardware.js';
 import { DEVICES } from '../../src/hardware/framing.js';
-import { DISPLAYS } from '../../src/hardware/manager.js';
+import { DEFAULT_SETTINGS, DISPLAYS } from '../../src/hardware/manager.js';
+import { BAUD_RATES } from '../../src/hardware/ports.js';
 
 test('the interface picker offers every device the server knows', () => {
   assert.deepEqual(INTERFACE_OPTIONS.map((o) => o.value).filter(Boolean), [...DEVICES]);
@@ -22,6 +24,17 @@ test('the scoreboard picker offers every scoreboard the server knows', () => {
   assert.deepEqual(
     DISPLAY_OPTIONS.map((o) => o.value),
     [...DISPLAYS],
+  );
+});
+
+test('the speed picker offers every speed the server accepts, 9600 marked as the usual', () => {
+  assert.deepEqual(
+    BAUD_OPTIONS.map((o) => Number(o.value)),
+    [...BAUD_RATES],
+  );
+  assert.match(
+    BAUD_OPTIONS.find((o) => Number(o.value) === DEFAULT_SETTINGS.baud)?.label ?? '',
+    /usual/,
   );
 });
 
@@ -82,7 +95,7 @@ test('the state in plain words, and the setup steps until the timer works', asyn
   const { setupSteps, stateHelp } = await import('../../../web/src/hardware.js');
   /** @type {import('../../../web/src/hardware.js').HardwareStatus} */
   const status = {
-    settings: { enabled: false, port: '', interface: '', recordRaw: true, display: '' },
+    settings: { enabled: false, port: '', interface: '', recordRaw: true, display: '', baud: 9600 },
     state: 'disabled',
     error: null,
     battery: null,

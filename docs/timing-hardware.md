@@ -11,7 +11,9 @@ AXti.me reads timers over a serial port (a USB-to-serial cable on modern compute
 ## Connect
 1. Plug in the timer's USB-serial cable before starting AXti.me (it also finds cables plugged in later).
 2. Make the event **live** (the event's page → **Go live**). Times only go to the live event.
-3. Open **Timing hardware** (club admin menu, or the Time Keeper's timer badge), choose the **interface** and the **port**, and switch **Use timing hardware** on.
+3. Open **Timing hardware** (club admin menu, or the Time Keeper's timer badge), choose the **interface** and the **port**, and switch **Use timing hardware** on. Leave **Speed (baud)** at 9600 unless the timer itself was set to another speed.
+
+The same connection settings are on **Server settings** (owner and club admins), so you can set the timer up before race day, with no event live. While an event is live, only that club's staff change them, on the event's Hardware page.
 4. The page shows the connection in plain words and the last 50 things the timer sent. Unplugged cables reconnect by themselves.
 
 Ports look like `COM3` on Windows, `/dev/cu.usbserial-…` on a Mac and `/dev/ttyUSB0` on a Pi. `axtime doctor` lists them.
@@ -25,8 +27,8 @@ then log out and back in.
 
 ## When it goes wrong
 - **Permission denied:** the `dialout` group above, or another program (an old RM, a terminal) has the port open.
-- **Nothing arrives:** check the interface matches the timer, then the cable. Most timers use 9600 baud, which AXti.me sets.
-- **"The timer is sending data that can't be read"** (and "unreadable data" on the Time Keeper's timer badge): bytes arrive but none make sense. The interface chosen doesn't match the timer, the timer is set to a speed other than 9600 baud, or the cable is bad. Garbled data never becomes a time.
+- **Nothing arrives:** check the interface matches the timer, then the cable. Timers come set to 9600 baud, AXti.me's default; if the timer was changed to another speed, choose the same **Speed (baud)**.
+- **"The timer is sending data that can't be read"** (and "unreadable data" on the Time Keeper's timer badge): bytes arrive but none make sense. The interface chosen doesn't match the timer, the timer is set to a different speed from **Speed (baud)** (9600 unless changed), or the cable is bad. Garbled data never becomes a time.
 - **A low TLink battery** shows on the Time Keeper's timer badge (the weakest sensor, at 3 bars or fewer) as well as on the Hardware page.
 - **A car drove off course:** press **Left course** on that car in the Time Keeper. It gets a DNF and the timer drops its start.
 - **A false finish** (a stray beam gave the wrong car a time): press **Reset finish** in the Time Keeper. The car goes back on course with its time cleared, and the timer puts its start back, so its real finish is timed from its own start.

@@ -19,7 +19,15 @@ import path from 'node:path';
  * @typedef {{ path: string, manufacturer?: string, serialNumber?: string, vendorId?: string, productId?: string }} PortInfo
  */
 
+/** The speed every supported timer uses out of the box (rm-findings §4). */
 export const BAUD = 9600;
+/**
+ * Speeds a serial timer can be set to, for the Hardware settings. A timer whose speed was changed
+ * on the device needs the same speed here, or its bytes read as garbage (P5.8 wrongBaud test).
+ */
+export const BAUD_RATES = /** @type {const} */ ([
+  1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200,
+]);
 
 /** @type {Promise<{ ok: true, SerialPort: any } | { ok: false, error: string }> | undefined} */
 let loading;
@@ -108,14 +116,15 @@ export function openErrorHelp(portPath, err) {
 }
 
 /**
- * Opens a serial port at 9600 8N1.
+ * Opens a serial port, 8N1, at 9600 baud unless told otherwise.
  * @param {string} portPath
+ * @param {{ baudRate?: number }} [options]
  * @returns {Promise<PortLike>}
  */
-export async function openPort(portPath) {
+export async function openPort(portPath, { baudRate = BAUD } = {}) {
   const lib = await loadSerialport();
   if ('error' in lib) throw new Error(`Serial support did not load: ${lib.error}`);
-  const port = new lib.SerialPort({ path: portPath, baudRate: BAUD, autoOpen: false });
+  const port = new lib.SerialPort({ path: portPath, baudRate, autoOpen: false });
   await new Promise((resolve, reject) => {
     port.open((/** @type {Error | null} */ err) => (err ? reject(err) : resolve(undefined)));
   });

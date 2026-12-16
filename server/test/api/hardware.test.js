@@ -32,6 +32,8 @@ async function setup(t) {
     ['keeper', 'time_keeper', club.id],
     ['queuer', 'car_queuer', club.id],
     ['away', 'time_keeper', other.id],
+    ['admin', 'club_admin', club.id],
+    ['otheradmin', 'club_admin', other.id],
   ])) {
     aUser(db, { clubId, username, role, passwordHash });
   }
@@ -63,6 +65,7 @@ const SETTINGS = {
   interface: 'jacircuits-chrono',
   recordRaw: false,
   display: 'ra6x80',
+  baud: 19200,
 };
 
 test('hardware status and settings: who may, and what is checked', async (t) => {
@@ -89,11 +92,17 @@ test('hardware status and settings: who may, and what is checked', async (t) => 
   const badDisplay = await keeper.put('/hardware', { ...SETTINGS, display: 'daktronics' });
   assert.equal(badDisplay.status, 400);
   assert.ok(badDisplay.body.error.fields.display);
-  // A page from before the scoreboard setting leaves it out: saved as no scoreboard.
-  const { display: _display, ...older } = SETTINGS;
+  // A page from before the scoreboard and speed settings leaves them out: saved as no
+  // scoreboard...
+  const { display: _display, baud: _baud, ...older } = SETTINGS;
   const olderSaved = await keeper.put('/hardware', older);
   assert.equal(olderSaved.status, 200, JSON.stringify(olderSaved.body));
   assert.equal(olderSaved.body.status.settings.display, '');
+  // ...and the speed every timer uses out of the box.
+  assert.equal(olderSaved.body.status.settings.baud, 9600);
+  const badBaud = await keeper.put('/hardware', { ...SETTINGS, baud: 12345 });
+  assert.equal(badBaud.status, 400);
+  assert.ok(badBaud.body.error.fields.baud);
 
   const saved = await keeper.put('/hardware', SETTINGS);
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
@@ -110,6 +119,42 @@ test('hardware status and settings: who may, and what is checked', async (t) => 
   assert.equal(ports.status, 200);
   assert.ok(Array.isArray(ports.body.ports));
   assert.equal((await keeper.get('/hardware/battery')).body.battery, null);
+});
+
+test('Server settings: club admins set the timer up while no event is live', async (t) => {
+  const { db, event, loginAs, goLive } = await setup(t);
+  const admin = await loginAs('admin');
+  const otherAdmin = await loginAs('otheradmin');
+  // No live event: the connection is this computer's, so any Server settings admin may set it.
+  const status = await admin.get('/hardware');
+  assert.equal(status.status, 200);
+  assert.equal(status.body.live, null);
+  assert.equal((await admin.get('/hardware/ports')).status, 200);
+  const saved = await otherAdmin.put('/hardware', { ...SETTINGS, enabled: false });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.status.settings.baud, 19200);
+  assert.equal((await admin.put('/hardware', { ...SETTINGS, baud: 'fast' })).status, 400);
+  // Operator actions stay with the live event's club.
+  assert.equal((await admin.post('/hardware/reset-all')).status, 403);
+  // Roles without server.manage still need a live event of their own club.
+  assert.equal((await (await loginAs('keeper')).get('/hardware')).status, 403);
+
+  // A live event makes the timer that club's: the other club's admin can't reconnect it.
+  goLive();
+  const live = await admin.get('/hardware');
+  assert.equal(live.status, 200);
+  assert.equal(live.body.live.id, event.id);
+  assert.equal(typeof live.body.live.clubShort, 'string');
+  assert.equal((await otherAdmin.get('/hardware')).status, 403);
+  assert.equal((await otherAdmin.put('/hardware', SETTINGS)).status, 403);
+  assert.equal((await admin.put('/hardware', { ...SETTINGS, enabled: false })).status, 200);
+
+  // The demo club's admin login is public: never the real timer, live event or not.
+  eventsRepo(db).endLive(event.id);
+  settingsRepo(db).set(DEMO_SETTINGS_KEY, { clubId: event.clubId });
+  assert.equal((await admin.get('/hardware')).status, 403);
+  assert.equal((await admin.put('/hardware', SETTINGS)).status, 403);
+  assert.equal((await otherAdmin.get('/hardware')).status, 200);
 });
 
 test('operator resets: permission, validation, and they reach the timer', async (t) => {

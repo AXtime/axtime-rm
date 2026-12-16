@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Server settings: where this computer keeps AXti.me's data, the version and how it runs, and
-     "Check for updates". The check asks GitHub only when pressed and copes with no internet; a
+<!-- Server settings: where this computer keeps AXti.me's data, the version and how it runs, the
+     timing hardware's connection (serial port, speed, interface), and "Check for updates". The check asks GitHub only when pressed and copes with no internet; a
      download is checked against the release's SHA256SUMS and never installed here: the page shows
      this computer's steps (docs/upgrading.md) to run when no event is on. -->
 <script setup>
@@ -16,6 +16,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import * as serverApi from '../api/server.js';
 import PageHeader from '../components/PageHeader.vue';
+import ServerHardwareCard from '../components/ServerHardwareCard.vue';
 import {
   computerText,
   isPrerelease,
@@ -156,6 +157,8 @@ async function removeDownload() {
           never touches it.
         </p>
       </div>
+
+      <ServerHardwareCard />
 
       <section class="card stack" aria-labelledby="updates-title" data-testid="updates">
         <h2 id="updates-title" class="card-title">Updates</h2>
