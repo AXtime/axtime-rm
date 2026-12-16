@@ -135,14 +135,15 @@
   <section aria-labelledby="h-wifi">
     <h2 id="h-wifi">Wi-Fi</h2>
     <p class="note" id="wifi-now"></p>
-    <label for="ssid">Join this network (leave empty for the board's own network)</label>
+    <p class="problem" id="wifi-problem" role="status"></p>
+    <label for="ssid">Also join this network (leave empty to forget it)</label>
     <input id="ssid" autocomplete="off" maxlength="32">
     <label for="password">Its password</label>
     <input id="password" type="password" autocomplete="off" maxlength="63">
     <label for="ap-password">New password for the board's own network (optional, 8 or more characters)</label>
     <input id="ap-password" type="password" autocomplete="off" maxlength="63">
     <div class="inline"><button type="button" id="wifi-save">Save and restart</button></div>
-    <p class="note">If the network can't be joined in 15 seconds, the board makes its own network again.</p>
+    <p class="note">If it can't join in 30 seconds, it stops trying and says why here. It needs a 2.4 GHz network. To forget a saved network without this page, press and hold BOOT for 2 seconds just after the board starts (its light blinks).</p>
   </section>
 </main>
 <script>
@@ -182,7 +183,8 @@
 
   function render(s) {
     const playing = s.mode === 'playing';
-    $('status').textContent = `${s.wifi.mode === 'station' ? 'On' : 'Own network'} ${s.wifi.name} · ${s.wifi.address} · ${s.baud} baud on ${s.output === 'usb' ? 'USB' : 'pins 17/16'}`;
+    const where = s.wifi.joined ? `${s.wifi.saved} ${s.wifi.address}` : `${s.wifi.apName} ${s.wifi.apAddress}`;
+    $('status').textContent = `${where} · ${s.baud} baud on ${s.output === 'usb' ? 'USB' : 'pins 17/16'}`;
     $('status').classList.remove('offline');
     const d = s.display;
     $('lcd-device').textContent = document.querySelector(`#device option[value="${s.displayDevice}"]`)?.textContent ?? s.displayDevice;
@@ -219,9 +221,17 @@
       $('speed').value = String(s.speed);
       $('loop').value = s.loop ? '1' : '0';
     }
-    $('wifi-now').textContent = s.wifi.mode === 'station'
-      ? `Joined ${s.wifi.name}. Open http://${s.wifi.address} or http://fake-timer.local`
-      : `This is the board's own network, ${s.wifi.name}. Open http://${s.wifi.address}`;
+    const own = `The board's own network, ${s.wifi.apName}, is always on: http://${s.wifi.apAddress}.`;
+    let joinedText = '';
+    if (s.wifi.joined) {
+      joinedText = ` It has also joined ${s.wifi.saved}: http://${s.wifi.address} or http://fake-timer.local.`;
+    } else if (s.wifi.joining) {
+      joinedText = ` Joining ${s.wifi.saved}…`;
+    }
+    $('wifi-now').textContent = own + joinedText;
+    $('wifi-problem').textContent = s.wifi.problem
+      ? `Couldn't join ${s.wifi.saved}: ${s.wifi.problem}. Save again to retry.`
+      : '';
 
     $('log-counts').textContent = `${s.bytesOut} bytes sent, ${s.bytesIn} received`;
     const rows = s.log.slice().reverse().map((e) => {
