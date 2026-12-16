@@ -13,6 +13,7 @@ import * as eventsApi from '../../api/events.js';
 import * as participantsApi from '../../api/participants.js';
 import * as timingApi from '../../api/timing.js';
 import EmptyState from '../../components/EmptyState.vue';
+import EventTimerRecording from '../../components/EventTimerRecording.vue';
 import FilterChips from '../../components/FilterChips.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import SearchField from '../../components/SearchField.vue';
@@ -285,6 +286,7 @@ watch(() => route.params.id, load);
         </p>
       </div>
       <p v-if="filtered && shown.length > 0" class="muted shown-count" data-testid="raw-shown">Showing {{ shown.length }} of {{ items.length }}.</p>
+      <EventTimerRecording :event-id="event.id" :club-name="club?.name ?? ''" />
     </template>
   </section>
 </template>

@@ -214,6 +214,14 @@ Chris's answers to the plan's open decisions (2026-12-16):
 - `axtime timer-test` keeps live sync off in its throwaway server, but Send follows the real install's live.axti.me settings (its config file and variables, read without writing: `sendSettings`). The mode sent is the recording's (`guided` or `live`; `event-day` comes with event-day mode). The contract is copied into `sync-protocol.md` (Timer captures).
 - **Changed from the plan:** no prefilled GitHub issue (readings aren't public, Chris), and the keypad photo is left for later.
 
+*As built (part 3b, event-day mode and the club guide):*
+- `server/src/domain/captureKit/eventDay.js` (pure): `eventWindow` (first to last hardware timer event or run finish, widened by 30 minutes), `recordingsForDay` (the `hw-*.axtcap` files that overlap it), `eventDayTruth` (the draft truth `event-day.truth.json`: the event's date and timing settings, every run by number with its times, cones, penalty and splits, and every timer event linked to its run by number; no event name, place, driver, car or class). `EVENT_CONSENT_TEXT` in `terms.js`.
+- `captureSend.js`: `recordingSpan` (a raw recording's start from its header, end from its last whole read), `packEventDay` (the recordings, the truth and a README), and on the sender `eventReceipt`, `packEvent` and `sendEvent` (`X-Capture-Mode: event-day`, the timer from the first recording's header, the receipt in `event-<id>.sent.json`), sharing one upload with `send`.
+- `GET /events/:eventId/timer-recording` (the recordings found, run and timer counts, `canSend`, `sent`), `GET …/zip`, `POST …/send` (`{ consent: true, club?, note? }`, 409 with nothing to send). `timing.manage` for the event's club, so a club admin sends only their own days; it needs a club, unlike the timer test.
+- Page: a card under the event's **Raw times** (`EventTimerRecording.vue`), hidden from anyone without that permission, with the same agreement box, Download the zip, Send to AXti.me and the receipt (Send again after one).
+- Club guide `docs/timer-capture.md` ("Help us support your timer"), in the docs site sidebar.
+- **Changed from the plan:** the plan picked recordings by the event's date; RM picks them by when the timer was actually used (its hardware times and run finishes), which works for an event that runs past midnight and leaves out a recording from setting up the day before. The raw recorder still keeps only its newest four files, so the guide asks clubs to send within a day or two.
+
 ---
 
 ## Done when

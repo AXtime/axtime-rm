@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { ADMIN, CLUB } from './accounts.js';
 import { expect, test } from './fixtures.js';
 
@@ -92,6 +94,13 @@ test('run pages: public run list and detail, raw times, audit log and run report
 
   // A finish with nothing queued shows as unused in the raw times.
   await api.post(`/api/v1/events/${event.id}/finish`, { data: { rawMs: 61000 } });
+  // A raw timer recording from today, as the hardware manager keeps them (P5.9 event-day mode).
+  const captures = path.join(/** @type {string} */ (process.env.AXTIME_E2E_DATA_DIR), 'captures');
+  mkdirSync(captures, { recursive: true });
+  writeFileSync(
+    path.join(captures, `hw-20640501-000000-tlink-direct-${testInfo.project.name}.axtcap`),
+    `${JSON.stringify({ device: 'tlink-direct', baud: 9600, splits: 0, capturedAt: new Date(Date.now() - 60_000).toISOString(), notes: '' })}\n{"t":1000,"b":"QQ=="}\n`,
+  );
   await page.goto(base);
   await page.getByRole('link', { name: 'Raw times' }).click();
   const raw = page.getByTestId('raw-times');
@@ -119,6 +128,16 @@ test('run pages: public run list and detail, raw times, audit log and run report
     'ascending',
   );
   await expect(raw.locator('tbody tr').first()).toContainText('45.123');
+  // The day's timer recording, to download or send to AXti.me with the box ticked.
+  const recording = page.getByTestId('event-timer-recording');
+  await recording.getByRole('button', { name: 'Show' }).click();
+  await expect(recording).toContainText(/\d+ runs/);
+  await expect(recording.getByTestId('event-timer-zip')).toBeVisible();
+  await expect(recording.getByTestId('event-timer-send')).toBeDisabled();
+  await recording.getByTestId('event-timer-consent').check();
+  await recording.getByTestId('event-timer-send').click();
+  // e2e's live.axti.me is a closed port.
+  await expect(recording.getByRole('alert')).toContainText('can’t be reached');
 
   // The audit log, then the printable run report.
   await page.goto(base);

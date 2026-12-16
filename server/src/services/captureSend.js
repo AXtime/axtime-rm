@@ -10,10 +10,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { strToU8, zipSync } from 'fflate';
-import { CONSENT_TEXT } from '../domain/captureKit/terms.js';
+import { CONSENT_TEXT, EVENT_CONSENT_TEXT } from '../domain/captureKit/terms.js';
 import { sideFiles } from '../hardware/session.js';
 
-export { CONSENT_TEXT };
+export { CONSENT_TEXT, EVENT_CONSENT_TEXT };
 
 /** live.axti.me's upload limit; a guided test is far smaller. */
 export const MAX_SEND_BYTES = 5 * 1024 * 1024;
@@ -93,6 +93,85 @@ export function packCapture(dir, file, { version, now }) {
   return zipSync({ 'README.txt': strToU8(readme), ...files }, { level: 6 });
 }
 
+/**
+ * When a raw recording starts and ends, from its header's `capturedAt` and its last read. Null
+ * when the file has no readable header. A last line cut off mid-write is skipped.
+ * @param {string} dir
+ * @param {string} file
+ * @returns {{ name: string, startMs: number, endMs: number, size: number } | null}
+ */
+export function recordingSpan(dir, file) {
+  try {
+    const text = readFileSync(path.join(dir, file), 'utf8');
+    const lines = text.split('\n');
+    const startMs = Date.parse(JSON.parse(lines[0])?.capturedAt);
+    if (!Number.isFinite(startMs)) return null;
+    let last = 0;
+    for (let i = lines.length - 1; i > 0; i--) {
+      try {
+        const t = JSON.parse(lines[i])?.t;
+        if (Number.isFinite(t)) {
+          last = t;
+          break;
+        }
+      } catch {
+        // A line still being written.
+      }
+    }
+    return { name: file, startMs, endMs: startMs + last, size: Buffer.byteLength(text) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The receipt file for an event day once live.axti.me has it.
+ * @param {number} eventId
+ */
+export function eventSentFile(eventId) {
+  return `event-${eventId}.sent.json`;
+}
+
+/**
+ * The zip for an event day: its raw recordings, the runs as a draft truth, and a README.
+ * @param {string} dir the captures folder
+ * @param {{ files: string[], truth: unknown, version: string, now: number }} options
+ */
+export function packEventDay(dir, { files, truth, version, now }) {
+  /** @type {Record<string, Uint8Array>} */
+  const entries = {};
+  for (const file of files) entries[file] = readFileSync(path.join(dir, file));
+  const readme = [
+    'An event day recorded with AXti.me RM.',
+    '',
+    ...files.map((f) => `- ${f}: everything the timer sent (.axtcap).`),
+    '- event-day.truth.json: the runs RM accepted that day and every time it received (a draft).',
+    '',
+    `RM ${version}, packed ${new Date(now).toISOString()}.`,
+    '',
+    EVENT_CONSENT_TEXT,
+    '',
+  ].join('\n');
+  return zipSync(
+    {
+      'README.txt': strToU8(readme),
+      ...entries,
+      'event-day.truth.json': strToU8(`${JSON.stringify(truth, null, 2)}\n`),
+    },
+    { level: 6 },
+  );
+}
+
+/** @param {string} dir @param {string} name */
+function readReceipt(dir, name) {
+  try {
+    const value = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
+    return typeof value?.id === 'string' ? { id: value.id, sentAt: String(value.sentAt) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** @param {number} status */
 function messageFor(status) {
   if (status === 503)
@@ -138,6 +217,70 @@ export function createCaptureSender({
   clock = Date.now,
 }) {
   const base = liveUrl.replace(/\/+$/, '');
+
+  /**
+   * Uploads a zip (rm-live's contract: POST /api/v1/captures, the raw zip, `X-Capture-*`
+   * headers URL-encoded, 201 with a receipt) and keeps the receipt in `receiptName`. Throws an
+   * Error whose message a person can act on.
+   * @param {Uint8Array} zip
+   * @param {{ mode: 'guided' | 'live' | 'event-day', timer: string, club?: string, note?: string }} about
+   * @param {string} receiptName
+   * @returns {Promise<{ id: string, sentAt: string }>}
+   */
+  async function upload(zip, about, receiptName) {
+    if (!enabled)
+      throw new Error(
+        'Sending to live.axti.me is turned off on this computer. Download the zip instead.',
+      );
+    if (zip.length > MAX_SEND_BYTES) throw new Error(messageFor(413));
+    const headers = {
+      'content-type': 'application/zip',
+      // The club ticked the box: live keeps what it agreed to with the upload.
+      'x-capture-consent': 'test-data',
+      'x-capture-mode': about.mode,
+      ...header('x-capture-timer', about.timer, 100),
+      ...header('x-capture-club', about.club, 100),
+      ...header('x-capture-note', about.note, 500),
+      ...header('x-rm-version', version, 40),
+    };
+    /** @type {Response} */
+    let res;
+    try {
+      res = await doFetch(`${base}/api/v1/captures`, {
+        method: 'POST',
+        headers,
+        body: zip,
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+    } catch {
+      throw new Error(
+        'live.axti.me can’t be reached from here. Download the zip and send it later.',
+      );
+    }
+    if (!res.ok) {
+      await res.arrayBuffer().catch(() => {});
+      throw new Error(messageFor(res.status));
+    }
+    /** @type {unknown} */
+    let body;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    const id = /** @type {{ receipt?: unknown }} */ (body)?.receipt;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      throw new Error('live.axti.me answered, but without a receipt. Download the zip to be sure.');
+    }
+    const receipt = { id, sentAt: new Date(clock()).toISOString() };
+    writeFileSync(
+      path.join(dir, receiptName),
+      `${JSON.stringify({ ...receipt, url: base }, null, 2)}\n`,
+      { mode: 0o600 },
+    );
+    return receipt;
+  }
+
   return {
     enabled,
 
@@ -147,14 +290,7 @@ export function createCaptureSender({
      * @returns {{ id: string, sentAt: string } | null}
      */
     receipt(file) {
-      try {
-        const value = JSON.parse(readFileSync(path.join(dir, sentFile(file)), 'utf8'));
-        return typeof value?.id === 'string'
-          ? { id: value.id, sentAt: String(value.sentAt) }
-          : null;
-      } catch {
-        return null;
-      }
+      return readReceipt(dir, sentFile(file));
     },
 
     /** @param {string} file */
@@ -163,70 +299,60 @@ export function createCaptureSender({
     },
 
     /**
-     * Uploads a recording (rm-live's contract: POST /api/v1/captures, the raw zip, `X-Capture-*`
-     * headers URL-encoded, 201 with a receipt). Throws an Error whose message a person can act on.
+     * Uploads a timer test recording.
      * @param {string} file
      * @param {{ mode?: 'guided' | 'live' | 'event-day', club?: string, note?: string }} about
      *   `mode` defaults to the capture header's
      * @returns {Promise<{ id: string, sentAt: string }>}
      */
-    async send(file, about) {
-      if (!enabled)
-        throw new Error(
-          'Sending to live.axti.me is turned off on this computer. Download the zip instead.',
-        );
+    send(file, about) {
       const zip = packCapture(dir, file, { version, now: clock() });
-      if (zip.length > MAX_SEND_BYTES) throw new Error(messageFor(413));
-      const headers = {
-        'content-type': 'application/zip',
-        // The club ticked the box: live keeps what it agreed to with the upload.
-        'x-capture-consent': 'test-data',
-        'x-capture-mode': about.mode ?? headerOf(dir, file).mode ?? 'live',
-        ...header('x-capture-timer', timerLabel(dir, file), 100),
-        ...header('x-capture-club', about.club, 100),
-        ...header('x-capture-note', about.note, 500),
-        ...header('x-rm-version', version, 40),
-      };
-      /** @type {Response} */
-      let res;
-      try {
-        res = await doFetch(`${base}/api/v1/captures`, {
-          method: 'POST',
-          headers,
-          body: zip,
-          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-        });
-      } catch {
-        throw new Error(
-          'live.axti.me can’t be reached from here. Download the zip and send it later.',
-        );
-      }
-      if (!res.ok) {
-        await res.arrayBuffer().catch(() => {});
-        throw new Error(messageFor(res.status));
-      }
-      /** @type {unknown} */
-      let body;
-      try {
-        body = await res.json();
-      } catch {
-        body = null;
-      }
-      const id = /** @type {{ receipt?: unknown }} */ (body)?.receipt;
-      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
-        throw new Error(
-          'live.axti.me answered, but without a receipt. Download the zip to be sure.',
-        );
-      }
-      const receipt = { id, sentAt: new Date(clock()).toISOString() };
-      writeFileSync(
-        path.join(dir, sentFile(file)),
-        `${JSON.stringify({ ...receipt, url: base }, null, 2)}\n`,
+      return upload(
+        zip,
         {
-          mode: 0o600,
+          mode: about.mode ?? headerOf(dir, file).mode ?? 'live',
+          timer: timerLabel(dir, file),
+          club: about.club,
+          note: about.note,
         },
+        sentFile(file),
       );
-      return receipt;
+    },
+
+    /**
+     * The receipt for an event day already sent, if any.
+     * @param {number} eventId
+     */
+    eventReceipt(eventId) {
+      return readReceipt(dir, eventSentFile(eventId));
+    },
+
+    /** @param {{ files: string[], truth: unknown }} day */
+    packEvent(day) {
+      return packEventDay(dir, { ...day, version, now: clock() });
+    },
+
+    /**
+     * Uploads an event day's recordings and runs.
+     * @param {number} eventId
+     * @param {{ files: string[], truth: unknown }} day
+     * @param {{ club?: string, note?: string }} about
+     */
+    sendEvent(eventId, day, about) {
+      if (day.files.length === 0) {
+        return Promise.reject(new Error('There are no timer recordings from this event to send.'));
+      }
+      const zip = packEventDay(dir, { ...day, version, now: clock() });
+      return upload(
+        zip,
+        {
+          mode: 'event-day',
+          timer: day.files.map((f) => headerOf(dir, f).device).find(Boolean) ?? '',
+          club: about.club,
+          note: about.note,
+        },
+        eventSentFile(eventId),
+      );
     },
   };
 }

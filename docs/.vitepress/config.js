@@ -136,6 +136,7 @@ export default defineConfig({
           { text: 'Raspberry Pi', link: '/raspberry-pi' },
           { text: 'Event-day network', link: '/event-network' },
           { text: 'Timing hardware', link: '/timing-hardware' },
+          { text: 'Help us support your timer', link: '/timer-capture' },
           { text: 'The demo club', link: '/demo' },
           { text: 'Public demo server', link: '/public-demo' },
         ],

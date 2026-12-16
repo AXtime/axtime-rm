@@ -4,7 +4,7 @@
 
 import { lastOf } from '../../server/src/domain/captureKit/judge.js';
 
-export { CONSENT_TEXT } from '../../server/src/domain/captureKit/terms.js';
+export { CONSENT_TEXT, EVENT_CONSENT_TEXT } from '../../server/src/domain/captureKit/terms.js';
 
 /**
  * @typedef {{ seq: number, t: number, kind: 'read', hex: string, text: string }
