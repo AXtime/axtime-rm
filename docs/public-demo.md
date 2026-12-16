@@ -13,7 +13,7 @@ Turn it on with `"publicDemo": true` in the config file (or `AXTIME_PUBLIC_DEMO=
 - leaves the final results up for 10 minutes after the last heat, then puts the demo back as new and starts again;
 - puts the demo back as new with the new date after midnight, so today's event is always today and its PINs never run out;
 - refuses password sign-in, for everyone (the demo logins' password is public). People sign in with the event PINs below;
-- refuses photo uploads, so nobody can post pictures to a public site;
+- shows the demo club's sample photos but refuses any change to photos (uploads, approving, hiding, tags, removing), so nobody can post pictures to a public site or take the samples away;
 - refuses adding, refreshing or removing the demo, and stopping its timer, from the web;
 - turns off live.axti.me, MotorsportReg, the update check and `axtime.local`, whatever the config file says;
 - says `"publicDemo": true` in `GET /api/v1/connect`, so the app can show that it's made-up data;

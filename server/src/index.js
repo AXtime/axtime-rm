@@ -168,6 +168,7 @@ export async function startServer({
     db: openDb,
     timing,
     uploadsDir: path.join(config.dataDir, 'uploads'),
+    photoFiles,
     // A public demo has no owner: the demo club is its only club.
     requireSetup: !config.publicDemo,
   });
@@ -426,7 +427,7 @@ export async function startServer({
   await hardware.start();
   usb.start();
   if (publicDemo) {
-    log.info('Public demo: password sign-in, setup and photo uploads are off');
+    log.info('Public demo: password sign-in and setup are off, and photos are look-only');
     void publicDemo.start();
   }
   // With live.axti.me turned off in the config, nothing is sent (P10.7).

@@ -1,0 +1,10 @@
+{
+  "name": "axtime-demo-photos",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Draws the demo club's sample photos (server/src/assets/demo-photos). Not part of the app.",
+  "type": "module",
+  "dependencies": {
+    "three": "0.170.0"
+  }
+}
