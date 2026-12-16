@@ -63,6 +63,8 @@ export function clubsRouter({ db }) {
         name: club.name,
         shortName: club.shortName,
         photosEnabled: photoSettingsOf(club).enabled,
+        // Car photos on the event-day screens: a club setting, on by default (Chris, 2026-12-16).
+        photosOnScreens: photoSettingsOf(club).enabled && photoSettingsOf(club).showOnScreens,
         queueCheck: clubQueueCheck(club),
       })),
     });

@@ -278,7 +278,7 @@ async function save({ checkIn, printLabel = false }) {
       <ul v-else class="drivers" data-testid="checkin-list">
         <li v-for="entry in shown" :key="entry.id" class="driver" :class="{ done: entry.checkedIn }" :data-car="entry.carNumber">
           <CarPhoto
-            v-if="entry.vehiclePhotoId !== null"
+            v-if="entry.vehiclePhotoId !== null && club?.photosOnScreens"
             :event-id="event.id"
             :participant-id="entry.id"
             :car-number="entry.carNumber"

@@ -459,3 +459,174 @@ test('saving for a new car refuses a member who already has 20 cars, or photos t
   clubsRepo(db).update(club.id, { settings: { photos: { enabled: false } } });
   assert.equal((await reg.post(`/photos/${photo.id}/save-for-car`)).status, 409);
 });
+
+test('a car photo taken on the member page: permissions, validation, replaces the old one', async (t) => {
+  const { url, db, club, other, event, loginAs, putCopy, getCopy, onDisk, audits } = await setup(t);
+  someClasses(db, event.seasonId);
+  const car = { year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red' };
+  const member = aMember(db, club.id, { cars: [{ ...car, description: '' }] });
+  const stranger = aMember(db, other.id, { cars: [{ ...car, description: '' }] });
+  const start = `/members/${member.id}/car-photos`;
+  const attach = `/members/${member.id}/car-photo`;
+
+  // Starting: signed in with members.manage at this club only; strict body.
+  assert.equal((await apiClient(url).post(start, {})).status, 401);
+  assert.equal((await (await loginAs('queuer')).post(start, {})).status, 403);
+  assert.equal((await (await loginAs('tech')).post(start, {})).status, 403);
+  assert.equal((await (await loginAs('away')).post(start, {})).status, 403);
+  const reg = await loginAs('reg');
+  assert.equal((await reg.post(start, { takenAt: -1 })).status, 400);
+  assert.equal((await reg.post(start, { participantId: 1 })).status, 400);
+  assert.equal((await reg.post(`/members/999999/car-photos`, {})).status, 404);
+
+  /** Starts and sends a photo's two small copies. */
+  const upload = async () => {
+    const started = await reg.post(start, { takenAt: 1_700_000_000_000 });
+    assert.equal(started.status, 201);
+    assert.equal(started.body.photo.eventId, null);
+    const id = started.body.photo.id;
+    assert.equal(
+      (await putCopy(reg, id, 'original', tinyJpeg())).status,
+      409,
+      'a saved car photo has no original',
+    );
+    assert.equal((await putCopy(reg, id, 'display', tinyJpeg())).status, 200);
+    const thumb = await putCopy(reg, id, 'thumb', tinyJpeg());
+    assert.equal(thumb.status, 200);
+    assert.equal(thumb.body.photo.status, 'uploading', 'not finished until it is on the car');
+    return id;
+  };
+  const firstId = await upload();
+  // Someone without members.manage can't send copies of it.
+  assert.equal((await putCopy(await loginAs('queuer'), firstId, 'thumb', tinyJpeg())).status, 403);
+
+  // Attaching: validation, permission, the car must still be there.
+  assert.equal((await reg.put(attach, { photoId: firstId })).status, 400);
+  assert.equal((await reg.put(attach, { photoId: 'x', car })).status, 400);
+  assert.equal(
+    (await (await loginAs('queuer')).put(attach, { photoId: firstId, car })).status,
+    403,
+  );
+  assert.equal(
+    (await reg.put(attach, { photoId: firstId, car: { ...car, color: 'Blue' } })).status,
+    409,
+    'a car this member doesn’t have',
+  );
+  clubsRepo(db).update(other.id, { settings: { photos: { enabled: true } } });
+  const away = await loginAs('away');
+  assert.equal(
+    (await away.put(`/members/${stranger.id}/car-photo`, { photoId: firstId, car })).status,
+    404,
+    'another club’s photo',
+  );
+  const set = await reg.put(attach, { photoId: firstId, car: { ...car, make: ' mazda ' } });
+  assert.equal(set.status, 200);
+  assert.equal(set.body.photo.status, 'approved');
+  assert.equal(membersRepo(db).getById(member.id)?.cars[0].photoId, firstId);
+  assert.equal(audits('photo.member_car.set'), 1);
+  assert.equal((await reg.put(attach, { photoId: firstId, car })).status, 409, 'once only');
+  const first = /** @type {import('../../src/db/repos/photos.js').Photo} */ (
+    photosRepo(db).getById(firstId)
+  );
+  assert.match(String(first.displayFile), /^members\//);
+  assert.equal((await getCopy(reg, firstId, 'thumb')).status, 200);
+  assert.equal((await getCopy(null, firstId, 'thumb')).status, 404);
+
+  // A new photo replaces the old one, files included.
+  const secondId = await upload();
+  assert.equal((await reg.put(attach, { photoId: secondId, car })).status, 200);
+  assert.equal(membersRepo(db).getById(member.id)?.cars[0].photoId, secondId);
+  assert.equal(photosRepo(db).getById(firstId), null);
+  assert.equal(onDisk(first.displayFile), false);
+
+  // It carries into the member's next entry with that car.
+  const entry = await reg.post(`/events/${event.id}/participants`, {
+    memberId: member.id,
+    carNumber: '8',
+    className: 'SS',
+    carYear: 2019,
+    carMake: 'Mazda',
+    carModel: 'MX-5',
+    carColor: 'Red',
+  });
+  assert.equal(entry.status, 201);
+  assert.equal(typeof entry.body.participant.vehiclePhotoId, 'number');
+
+  // Photos turned off: no new ones.
+  clubsRepo(db).update(club.id, { settings: { photos: { enabled: false } } });
+  assert.equal((await reg.post(start, {})).status, 409);
+});
+
+test('entries from the CSV import start with the member car’s saved photo', async (t) => {
+  const { db, club, event, loginAs, putCopy } = await setup(t);
+  someClasses(db, event.seasonId);
+  const car = { year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red' };
+  const member = aMember(db, club.id, {
+    firstName: 'Pat',
+    lastName: 'Driver',
+    clubMemberNo: 'M-77',
+    cars: [{ ...car, description: '' }],
+  });
+  const reg = await loginAs('reg');
+  const started = await reg.post(`/members/${member.id}/car-photos`, {});
+  const id = started.body.photo.id;
+  await putCopy(reg, id, 'display', tinyJpeg());
+  await putCopy(reg, id, 'thumb', tinyJpeg());
+  assert.equal(
+    (await reg.put(`/members/${member.id}/car-photo`, { photoId: id, car })).status,
+    200,
+  );
+
+  const csv = [
+    'First Name,Last Name,Member Number,Car Number,Class,Year,Make,Model,Color',
+    'Pat,Driver,M-77,8,SS,2019,Mazda,MX-5,Red',
+  ].join('\n');
+  const imported = await reg.post(`/events/${event.id}/participants/import?mode=apply`, { csv });
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  assert.equal(imported.body.counts.registered, 1);
+  const [entry] = participantsRepo(db).listByEvent(event.id);
+  assert.equal(entry.memberId, member.id);
+  assert.equal(typeof entry.vehiclePhotoId, 'number');
+  assert.notEqual(entry.vehiclePhotoId, id);
+});
+
+test('entries carried to the next day of a multi-day event start with the saved photo', async (t) => {
+  const { db, club, event, loginAs, putCopy } = await setup(t);
+  const car = { year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red' };
+  const member = aMember(db, club.id, { cars: [{ ...car, description: '' }] });
+  const admin = await loginAs('admin');
+  const started = await admin.post(`/members/${member.id}/car-photos`, {});
+  const id = started.body.photo.id;
+  await putCopy(admin, id, 'display', tinyJpeg());
+  await putCopy(admin, id, 'thumb', tinyJpeg());
+  assert.equal(
+    (await admin.put(`/members/${member.id}/car-photo`, { photoId: id, car })).status,
+    200,
+  );
+  aParticipant(db, event.id, {
+    memberId: member.id,
+    carNumber: '8',
+    carYear: 2019,
+    carMake: 'Mazda',
+    carModel: 'MX-5',
+    carColor: 'Red',
+  });
+
+  // Add next day with its entries.
+  const next = await admin.post(`/events/${event.id}/next-day`, { carryEntries: true });
+  assert.equal(next.status, 201, JSON.stringify(next.body));
+  const [carried] = participantsRepo(db)
+    .listByEvent(next.body.event.id)
+    .filter((p) => p.memberId === member.id);
+  assert.equal(typeof carried.vehiclePhotoId, 'number');
+
+  // The carry-over button on a day made without its entries.
+  const third = await admin.post(`/events/${next.body.event.id}/next-day`, {});
+  assert.equal(third.status, 201);
+  const carry = await admin.post(`/events/${third.body.event.id}/carry-over`, {});
+  assert.equal(carry.status, 200);
+  const [again] = participantsRepo(db)
+    .listByEvent(third.body.event.id)
+    .filter((p) => p.memberId === member.id);
+  assert.equal(typeof again.vehiclePhotoId, 'number');
+});

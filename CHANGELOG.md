@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Car photos on the member page:** each of a member's cars has a photo tile on their page (Members, then the member) to add, replace or remove the car's saved photo straight away, so their next entry with that car starts with it without a new photo. Entries from the CSV registration import, the carry-over button and Add next day now start with the saved photo too. The Cone Counter tiles show the car photo, and a new Club settings tick, **Show car photos on event screens** (on by default), keeps car photos off the Car Queuer, Time Keeper, Cone Counter and check-in list when unticked. For apps: `POST /members/:id/car-photos`, then the copies, then `PUT /members/:id/car-photo`; `GET /clubs` says `photosOnScreens`.
+
 ### Changed
 - **Car Queuer, out of run group:** queuing a car whose driver is in another run group than the one on course now asks first ("Queue #52 anyway? … is in the Blue group, but Red is running"), whether the car was tapped, typed (a number only one driver has) or scanned; Cancel leaves it out and clears the number. Before asking, the page looks at the run group again, so right after the Time Keeper switches, the new group's cars go straight in. The search cards carry the run group warning tag before a car is tapped, and a scanned out-of-group car flashes the entry card yellow. Before, the car was queued with only a note at the end of the green "queued" message.
 - **CI:** checks run on Node 26 on every OS and on Node 24 (the minimum) only on Linux: 5 jobs instead of 8, so fewer runs wait on scarce macOS runners. Test servers keep idle connections open and wait longer for the USB backup writer, which made some tests fail at random on slow Windows runners.

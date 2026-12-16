@@ -91,6 +91,23 @@ test('tech takes a car photo; it shows on the car and in the entry list', async 
   const saved = await (await api.get(`/api/v1/members/${member.id}`)).json();
   expect(saved.member.cars[0].photoId).not.toBeNull();
 
+  // The Cone Counter tile of a queued car shows its photo, to help spot it on course.
+  const entryId = (await (await api.get(`/api/v1/events/${event.id}/participants`)).json()).items[0]
+    .id;
+  expect(
+    (await api.post(`/api/v1/events/${event.id}/queue`, { data: { participantId: entryId } })).ok(),
+  ).toBe(true);
+  await page.goto(`/c/${shortName}/events/${event.id}/cones`);
+  await expect(
+    page.getByTestId('cone-boxes').locator('li[data-car="42"]').getByTestId('photo-thumb'),
+  ).toBeVisible();
+  // ...unless the club keeps photos off the event screens.
+  await api.patch(`/api/v1/clubs/${clubId}`, { data: { photos: { showOnScreens: false } } });
+  await page.reload();
+  await expect(page.getByTestId('cone-boxes').locator('li[data-car="42"]')).toBeVisible();
+  await expect(page.getByTestId('photo-thumb')).toHaveCount(0);
+  await api.patch(`/api/v1/clubs/${clubId}`, { data: { photos: { showOnScreens: true } } });
+
   // Anyone's entry list carries the photo while the driver hasn't opted out.
   const publicList = await (
     await page.context().request.get(`/api/v1/events/${event.id}/participants`)
@@ -99,12 +116,34 @@ test('tech takes a car photo; it shows on the car and in the entry list', async 
 
   // The member page removes the saved photo, after asking.
   await page.goto(`/c/${shortName}/admin/members/${member.id}`);
-  await page.getByRole('button', { name: 'Remove car 1’s photo' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove photo' }).click();
+  await page.getByRole('button', { name: 'Photo of car 1, show larger' }).click();
+  await page
+    .getByRole('dialog', { name: 'Photo of car 1' })
+    .getByRole('button', { name: 'Remove' })
+    .click();
+  await page
+    .getByRole('dialog', { name: /Remove the photo/ })
+    .getByRole('button', { name: 'Remove photo' })
+    .click();
   await expect(page.getByTestId('toasts')).toContainText('Photo removed');
-  await expect(page.getByTestId('remove-car-photo')).toHaveCount(0);
   const cleared = await (await api.get(`/api/v1/members/${member.id}`)).json();
   expect(cleared.member.cars[0].photoId).toBeNull();
+  await expect(page.getByText('Unsaved changes')).toBeHidden();
+
+  // ...and takes a new one straight onto the car, for their next entry (Chris, 2026-12-16).
+  await page.getByTestId('member-car-photo-input').setInputFiles({
+    name: 'car.jpg',
+    mimeType: 'image/jpeg',
+    buffer: tinyJpeg(),
+  });
+  await expect(page.getByTestId('toasts')).toContainText('Saved the photo of car 1');
+  await expect(page.getByRole('button', { name: 'Photo of car 1, show larger' })).toBeVisible();
+  await expect(page.getByText('Unsaved changes')).toBeHidden();
+  const retaken = await (await api.get(`/api/v1/members/${member.id}`)).json();
+  expect(retaken.member.cars[0].photoId).not.toBeNull();
+  // A car added in the form gets a photo once the member is saved.
+  await page.getByRole('button', { name: 'Add car' }).click();
+  await expect(page.getByRole('button', { name: /Add a photo of car 2/ })).toBeDisabled();
   expect(outsideRequests).toEqual([]);
 });
 

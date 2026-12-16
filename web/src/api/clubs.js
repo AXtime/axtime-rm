@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { get, patch, post } from './client.js';
 
-/** @typedef {{ id: number, name: string, shortName: string, photosEnabled: boolean, queueCheck?: import('../queueCheck.js').QueueCheck }} ClubSummary */
+/** @typedef {{ id: number, name: string, shortName: string, photosEnabled: boolean, photosOnScreens?: boolean, queueCheck?: import('../queueCheck.js').QueueCheck }} ClubSummary */
 
 /** @returns {Promise<{ items: ClubSummary[] }>} */
 export const listClubs = () => get('/clubs');
@@ -22,6 +22,7 @@ export const listClubs = () => get('/clubs');
  * Photo settings (phase-13).
  * @typedef {object} PhotoSettings
  * @property {boolean} enabled
+ * @property {boolean} showOnScreens Car photos on the event-day screens.
  * @property {'anyone' | 'pin'} uploads
  * @property {boolean} requireApproval
  * @property {boolean} autoApproveVolunteers

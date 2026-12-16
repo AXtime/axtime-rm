@@ -128,3 +128,27 @@ export async function sendCarPhoto({ eventId, participantId, file, onStep = () =
     return { photo: done.photo, originalKept: false };
   }
 }
+
+/**
+ * Take a photo of a member's car on their page (Chris, 2026-12-16): make the copies, send the
+ * display copy and thumbnail, then put it on the car. A saved car photo is for recognising the
+ * car, so no original is sent (as with "Use for this car next time").
+ * @param {object} args
+ * @param {number} args.memberId
+ * @param {import('./api/photos.js').CarIdentity} args.car
+ * @param {File} args.file
+ * @param {(step: string) => void} [args.onStep]
+ * @param {Pick<typeof import('./api/photos.js'), 'startMemberCarPhoto' | 'putPhotoCopy' | 'setMemberCarPhoto'>} args.api
+ * @param {(file: File, options: { car: boolean }) => Promise<PhotoCopies>} args.make
+ * @returns {Promise<import('./api/photos.js').Photo>}
+ */
+export async function sendMemberCarPhoto({ memberId, car, file, onStep = () => {}, api, make }) {
+  onStep('Preparing photo…');
+  const copies = await make(file, { car: true });
+  onStep('Sending photo…');
+  const { photo } = await api.startMemberCarPhoto(memberId, copies.takenAt);
+  await api.putPhotoCopy(photo.id, 'display', copies.display);
+  await api.putPhotoCopy(photo.id, 'thumb', copies.thumb);
+  const done = await api.setMemberCarPhoto(memberId, photo.id, car);
+  return done.photo;
+}

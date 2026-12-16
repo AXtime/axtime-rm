@@ -72,6 +72,13 @@ async function save() {
       Use photos
     </label>
     <template v-if="form.enabled">
+      <label class="check check-top">
+        <input v-model="form.showOnScreens" type="checkbox" />
+        <span>
+          Show car photos on event screens
+          <span class="muted">Car Queuer, Time Keeper, Cone Counter and the check-in list, to help spot each car.</span>
+        </span>
+      </label>
       <SelectField v-model="form.uploads" label="Who can upload event photos" :options="UPLOADS" />
       <label class="check check-top">
         <input v-model="form.requireApproval" type="checkbox" />
