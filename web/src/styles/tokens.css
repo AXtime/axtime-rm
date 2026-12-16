@@ -82,6 +82,13 @@
   --color-accent-soft: #ffedd5;
   --color-danger-soft: #fee2e2;
   --color-warn-soft: #fefae8;
+  /* Form controls (base.css). The fill sets a text box apart from the panel it sits on (a
+     light grey inset here, a darker well in dark mode), and the border meets the 3:1 contrast
+     WCAG asks of controls against both the panel and the page. Hover darkens or lightens the
+     border so a box reacts under the pointer before the focus ring takes over. */
+  --color-field: #f4f6f9;
+  --color-field-border: #858c97;
+  --color-field-border-hover: #59606b;
 
   /* Run-group colors. Always show the group name too; color is never the only signal. */
   --run-group-red: #dc2626;
@@ -111,6 +118,9 @@
     --color-accent-soft: #2e1f12;
     --color-danger-soft: #3f1d1d;
     --color-warn-soft: #3b3313;
+    --color-field: #0b0d10;
+    --color-field-border: #6b7381;
+    --color-field-border-hover: #a3aab5;
   }
 }
 
@@ -133,6 +143,9 @@
   --color-accent-soft: #2e1f12;
   --color-danger-soft: #3f1d1d;
   --color-warn-soft: #3b3313;
+  --color-field: #0b0d10;
+  --color-field-border: #6b7381;
+  --color-field-border-hover: #a3aab5;
 }
 
 :root[data-theme="light"] {
@@ -165,6 +178,10 @@
   --color-accent-soft: #ffe8d4;
   --color-danger-soft: #ffe4e4;
   --color-warn-soft: #fff1c2;
+  /* Fields stay white (no grey on grey); the heavy border already marks them. */
+  --color-field: #ffffff;
+  --color-field-border: #3b4048;
+  --color-field-border-hover: #000000;
 }
 
 /* High contrast dark: white and amber on black, for dim places (a timing trailer at dawn) and for
@@ -193,4 +210,7 @@
   --color-accent-soft: #2a1c00;
   --color-danger-soft: #2e0a0a;
   --color-warn-soft: #262000;
+  --color-field: #000000;
+  --color-field-border: #c8ccd2;
+  --color-field-border-hover: #ffffff;
 }

@@ -34,10 +34,13 @@ const model = defineModel({ type: String, default: '' });
   min-width: 0;
   min-height: var(--tap-target);
   padding-inline: var(--space-3);
-  border: var(--border-width) solid var(--color-border);
+  border: var(--border-width) solid var(--color-field-border);
   border-radius: var(--radius-1);
-  background: var(--color-surface);
+  background: var(--color-field);
   color: var(--color-text);
+}
+.search-field:hover {
+  border-color: var(--color-field-border-hover);
 }
 .search-field:focus-within {
   outline: var(--focus-width) solid var(--color-focus);

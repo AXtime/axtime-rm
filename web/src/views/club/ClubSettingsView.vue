@@ -166,12 +166,6 @@ async function save() {
 }
 textarea {
   width: 100%;
-  padding: var(--space-2);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-1);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
 }
 </style>
 
