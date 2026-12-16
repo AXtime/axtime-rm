@@ -93,3 +93,47 @@ export function captureLine({ t, b, o, m }) {
   if (o) return `${JSON.stringify({ t, o: Buffer.from(o).toString('base64') })}\n`;
   return `${JSON.stringify({ t, m })}\n`;
 }
+
+/**
+ * A capture cut to a window: its header (with `capturedAt` moved to the start of the window, or
+ * the capture's own start if later, and `slicedFrom` naming the file) and the reads, writes and
+ * markers inside the window, their times counted from the new start, in the file's order. Lines
+ * that aren't entries (empty, or still being written) are left out. Works on a recording with no
+ * timer type too.
+ * @param {string} text the whole `.axtcap`
+ * @param {string} name its file name
+ * @param {{ from: number, to: number }} window epoch ms, both ends kept
+ * @param {{ readsOnly?: boolean }} [options] keep only what the timer sent (an event's recording
+ *   leaving the club: its terms speak only of that)
+ * @returns {string}
+ */
+export function sliceCapture(text, name, { from, to }, { readsOnly = false } = {}) {
+  const lines = text.split('\n');
+  const header = JSON.parse(lines[0]);
+  const startMs = Date.parse(header.capturedAt);
+  if (!Number.isFinite(startMs)) throw new Error('the capture has no start time (capturedAt)');
+  const newStart = Math.max(startMs, from);
+  const out = [
+    JSON.stringify({ ...header, capturedAt: new Date(newStart).toISOString(), slicedFrom: name }),
+  ];
+  for (const line of lines.slice(1)) {
+    /** @type {any} */
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const at = startMs + Number(entry?.t);
+    if (!Number.isFinite(at) || at < from || at > to) continue;
+    const t = at - newStart;
+    // Rebuilt from the fields an entry may have, so nothing else in a line is carried along.
+    if (typeof entry?.b === 'string') out.push(JSON.stringify({ t, b: entry.b }));
+    else if (readsOnly) continue;
+    else if (typeof entry?.o === 'string') out.push(JSON.stringify({ t, o: entry.o }));
+    else if (entry?.m && typeof entry.m === 'object' && typeof entry.m.kind === 'string') {
+      out.push(JSON.stringify({ t, m: entry.m }));
+    }
+  }
+  return `${out.join('\n')}\n`;
+}
