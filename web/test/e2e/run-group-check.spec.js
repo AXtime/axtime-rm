@@ -60,6 +60,7 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
     ['Blake', '52', blue.id],
     ['Casey', '53', blue.id],
     ['Devon', '54', blue.id],
+    ['Emery', '55', red.id],
   ]) {
     const res = await api.post(`/api/v1/events/${event.id}/participants`, {
       data: {
@@ -136,4 +137,16 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   await queue.locator('[data-car="51"]').getByTestId('ignore-group').click();
   await expect(queue.locator('[data-car="51"]').getByTestId('out-of-group')).toHaveCount(0);
   await expect(queue.locator('[data-car="52"]').getByTestId('out-of-group')).toBeVisible();
+
+  // Car Queuer right after a switch it hasn't seen yet (it looks every 30 s): it looks again
+  // before warning, so a car of the new run group gets the usual note.
+  await page.goto(`${base}/queue`);
+  await expect(page.getByTestId('queue').locator('li.row')).toHaveCount(4);
+  await api.post(`/api/v1/events/${event.id}/session`, {
+    data: { session: 2, runGroupId: red.id },
+  });
+  for (const d of '55')
+    await page.getByTestId('pad').getByRole('button', { name: d, exact: true }).click();
+  await expect(page.getByTestId('toasts').getByText(/#55 Emery .* queued/)).toBeVisible();
+  await expect(page.getByTestId('toasts').locator('.toast-warn')).toHaveCount(0);
 });

@@ -347,6 +347,8 @@ async function add(entry, { scanned = false, override = false } = {}) {
   const submitted = entry && !scanned ? text.value : '';
   /** @type {unknown} */
   let refused = null;
+  /** @type {number | null} */
+  let queuedRunId = null;
   try {
     const result = await timingApi.queueAdd(
       current.id,
@@ -358,20 +360,7 @@ async function add(entry, { scanned = false, override = false } = {}) {
       pending.value = new Map(pending.value).set(result.runId, entry ? entry.carNumber : '?');
     }
     insertAt.value = insertionAfterAdd(at, result.runId);
-    const label = entry ? `#${entry.carNumber} ${entry.firstName} ${entry.lastName}` : 'Unknown car';
-    const undoAction = { label: 'Undo', run: () => undo(result.runId) };
-    // Queued all the same (the line keeps moving), but the queuer is told plainly, in a warning
-    // that stays longer, so the car can be sent back or the Time Keeper told (Chris, 2026-12-16).
-    const other = entry && outOfGroupOf(entry.runGroupId);
-    if (other) {
-      flash('warn');
-      toasts.push(
-        `Out of run group: ${label} is ${other.name}, but ${runningGroup.value?.name} is running`,
-        { kind: 'warn', timeoutMs: 10_000, action: undoAction },
-      );
-    } else {
-      toasts.push(`${label} queued`, { kind: 'success', timeoutMs: 6000, action: undoAction });
-    }
+    queuedRunId = result.runId;
   } catch (err) {
     // Checked in or out since the list loaded: the server's answer is the one that counts.
     if (!override && isQueueRefusal(err)) refused = err;
@@ -384,9 +373,35 @@ async function add(entry, { scanned = false, override = false } = {}) {
   } finally {
     busy.value = false;
   }
+  if (queuedRunId !== null) await tellQueued(entry, queuedRunId);
   if (refused instanceof Error && (await overrideCheck(entry, refused.message))) {
     await add(entry, { scanned, override: true });
   }
+}
+
+/**
+ * The note after a car is queued, with Undo. A car from another run group than the one on course
+ * is queued all the same (the line keeps moving), but the queuer is told plainly, in a warning
+ * that stays longer, so the driver can be sent back or the Time Keeper told (Chris, 2026-12-16).
+ * @param {QueuerEntry | null} entry
+ * @param {number} runId
+ */
+async function tellQueued(entry, runId) {
+  const label = entry ? `#${entry.carNumber} ${entry.firstName} ${entry.lastName}` : 'Unknown car';
+  const action = { label: 'Undo', run: () => undo(runId) };
+  // The run group on course changes on the Time Keeper's screen and this page only looks every
+  // 30 s, so look again before warning: right after a switch, the new group's cars are fine.
+  if (entry && outOfGroupOf(entry.runGroupId)) await refreshEvent();
+  const other = entry && outOfGroupOf(entry.runGroupId);
+  if (!other) {
+    toasts.push(`${label} queued`, { kind: 'success', timeoutMs: 6000, action });
+    return;
+  }
+  flash('warn');
+  toasts.push(
+    `Out of run group: ${label} is ${other.name}, but ${runningGroup.value?.name} is running`,
+    { kind: 'warn', timeoutMs: 10_000, action },
+  );
 }
 
 /** @param {number} runId */
