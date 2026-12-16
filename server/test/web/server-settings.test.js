@@ -8,6 +8,7 @@ import {
   percent,
   photoUseText,
   runsText,
+  supportText,
 } from '../../../web/src/serverSettings.js';
 
 test('the computer and how AXti.me runs, in words', () => {
@@ -46,5 +47,33 @@ test('photo disk use reads as photos, size and free space (phase-13)', () => {
   assert.equal(
     photoUseText({ photos: 450, bytes: 2.1e9, freeBytes: 500e6 }),
     '450 photos, 2.1 GB; 500 MB free on this disk',
+  );
+});
+
+test('the details for a bug report, one per line', () => {
+  const text = supportText({
+    version: '3.0.0-alpha.5',
+    build: null,
+    dataDir: '/home/pi/axtime-data',
+    node: 'v26.14.0',
+    install: {
+      platform: 'linux',
+      arch: 'arm64',
+      target: 'linux-arm64',
+      packaged: true,
+      service: true,
+    },
+    photos: { photos: 0, bytes: 0, originalBytes: 0, freeBytes: 20e9, roomForEventPhotos: true },
+  });
+  assert.equal(
+    text,
+    [
+      'AXti.me RM 3.0.0-alpha.5',
+      'Computer: Raspberry Pi or Linux (ARM64)',
+      'Runs: Installed as a service: starts with the computer',
+      'Node.js: v26.14.0',
+      'Data folder: /home/pi/axtime-data',
+      'Disk: No photos; 20.0 GB free on this disk',
+    ].join('\n'),
   );
 });

@@ -14,8 +14,13 @@ test('import from RM 2: a wrong file is refused, a backup is previewed, imported
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
 
+  // Two clubs by now, so / is the club chooser; importing is under Server settings.
   await page.goto('/');
-  await page.getByRole('link', { name: 'Import from RM 2' }).click();
+  await page.getByRole('link', { name: 'Server settings' }).click();
+  await page
+    .getByRole('navigation', { name: 'Server settings' })
+    .getByRole('link', { name: 'Import from RM 2' })
+    .click();
   await expect(page.getByRole('heading', { name: 'Import from RM 2', level: 1 })).toBeVisible();
 
   const input = page.getByLabel('Choose an RM 2 backup (.zip)…');

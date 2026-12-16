@@ -33,7 +33,7 @@ Your data is never in the program's folder. It stays where it is, so replacing t
 | Raspberry Pi, Linux | `~/.local/share/axtime` | `/var/lib/axtime` |
 
 ## The easy way: from Server settings
-AXti.me can find and download the new version for you. Signed in as the install owner or a club admin, open **Server settings** (on the club list, or at the bottom of the club home):
+AXti.me can find and download the new version for you. Signed in as the install owner or a club admin, open **Server settings** (on the club list, or at the bottom of the club home), then **Updates** in its menu:
 
 1. Press **Check for updates**. It needs the internet; at an event without it, it just says so. Tick **Include test versions** to see pre-releases too (it is ticked when you already run one).
 2. Read the notes of every version since yours, shown under **What's new**.
