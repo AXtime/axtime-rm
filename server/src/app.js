@@ -274,7 +274,17 @@ export function createApp({
       }),
     );
     if (timing) api.use(timingRouter({ db, timing }));
-    if (hardware) api.use(hardwareRouter({ db, hardware, capturesDir, installId: install.id }));
+    if (hardware) {
+      api.use(
+        hardwareRouter({
+          db,
+          hardware,
+          capturesDir,
+          installId: install.id,
+          portBusy: () => captureSessions?.active ?? false,
+        }),
+      );
+    }
     if (captureSessions) {
       api.use(
         timerTestRouter({

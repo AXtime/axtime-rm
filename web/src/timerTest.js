@@ -21,6 +21,7 @@
  * @property {boolean} connected
  * @property {boolean} pausedTiming
  * @property {{ reads: number, bytes: number, messages: number, unreadable: number, markers: number }} counts
+ * @property {string} [error]
  *
  * @typedef {{ active: boolean, session: SessionInfo | null, entries: SessionEntry[], lastSeq: number }} TimerTestStatus
  */

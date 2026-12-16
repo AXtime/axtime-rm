@@ -160,7 +160,13 @@ test('after setup it takes timing.manage, scoped like the hardware page', async 
   assert.equal((await keeper.get('/timer-test')).status, 200);
   const started = await keeper.post('/timer-test/start', { port: 'COM3', device: null });
   assert.equal(started.status, 200);
+  // Timing stays off the port while the test records.
+  const busy = await keeper.post('/hardware/restart');
+  assert.equal(busy.status, 409);
+  assert.match(busy.body.error.message, /timer test is recording/);
+  assert.equal((await keeper.post('/hardware/start')).status, 409);
   assert.equal((await keeper.post('/timer-test/stop')).status, 200);
+  assert.equal((await keeper.post('/hardware/restart')).status, 200);
   const queuer = await loginAs('queuer');
   assert.equal((await queuer.get('/timer-test')).status, 403);
   assert.equal(
