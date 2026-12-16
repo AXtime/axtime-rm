@@ -52,7 +52,7 @@ export const recordingUrl = (name) => `/api/v1/timer-test/recordings/${encodeURI
 
 /**
  * An event day's raw timer recordings (P5.9, part 3b), for the club to download or send.
- * @typedef {{ recordings: { name: string, startMs: number, endMs: number, size: number }[], runs: number, timerEvents: number, canSend: boolean, sent: { id: string, sentAt: string } | null }} EventRecording
+ * @typedef {{ recordings: { name: string, startMs: number, endMs: number, size: number }[], runs: number, timerEvents: number, tooBig: boolean, canSend: boolean, sent: { id: string, sentAt: string } | null }} EventRecording
  * @param {number} eventId
  * @returns {Promise<EventRecording>}
  */

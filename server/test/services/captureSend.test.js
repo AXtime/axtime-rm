@@ -12,6 +12,7 @@ import {
   packCapture,
   recordingSpan,
   sentFile,
+  sliceRecording,
   timerLabel,
 } from '../../src/services/captureSend.js';
 import { tempDir } from '../helpers/tmp.js';
@@ -201,11 +202,18 @@ test('an event day zips its recordings and draft truth, and sends as event-day',
     fetch: doFetch,
     clock: () => 0,
   });
-  const day = { files: [HW], truth: { format: 'axtime-event-day', runs: [] } };
+  const start = Date.parse('2026-12-13T16:00:00.000Z');
+  const day = {
+    files: [HW],
+    window: { from: start, to: start + 60_000 },
+    truth: { format: 'axtime-event-day', runs: [] },
+  };
   const files = unzipSync(sender.packEvent(day));
   assert.deepEqual(Object.keys(files).sort(), ['README.txt', 'event-day.truth.json', HW]);
   assert.match(strFromU8(files['README.txt']), new RegExp(EVENT_CONSENT_TEXT.slice(0, 40)));
   assert.equal(JSON.parse(strFromU8(files['event-day.truth.json'])).format, 'axtime-event-day');
+  // Cut to the event: the read 90 s in is outside it.
+  assert.equal(strFromU8(files[HW]).trim().split('\n').length, 2);
 
   assert.equal(sender.eventReceipt(7), null);
   const receipt = await sender.sendEvent(7, day, { club: 'Bay Solo' });
@@ -217,6 +225,39 @@ test('an event day zips its recordings and draft truth, and sends as event-day',
   assert.ok(existsSync(path.join(dir, eventSentFile(7))));
   assert.equal(sender.eventReceipt(7)?.id, 'CAP-7K3Q-M9XA');
 
-  await assert.rejects(sender.sendEvent(8, { files: [], truth: {} }, {}), /no timer recordings/);
+  await assert.rejects(
+    sender.sendEvent(8, { files: [], window: day.window, truth: {} }, {}),
+    /no timer recordings/,
+  );
   assert.equal(calls.length, 1);
+});
+
+test('a recording cut to an event keeps only its reads, timed from the new start', () => {
+  const header = { device: 'tlink-direct', baud: 9600, capturedAt: '2026-12-12T08:00:00.000Z' };
+  const start = Date.parse(header.capturedAt);
+  const day = 86_400_000;
+  const text = [
+    JSON.stringify(header),
+    '{"t":1000,"b":"QQ=="}', // the day before, maybe another club's event
+    `{"t":${day + 5000},"b":"Qg=="}`,
+    `{"t":${day + 9000},"b":"Qw=="}`,
+    `{"t":${day + 99000},"b":"RA=="}`, // after the event
+    '{"t":12',
+  ].join('\n');
+  const cut = sliceRecording(text, 'hw-a.axtcap', { from: start + day, to: start + day + 10_000 });
+  const lines = cut
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.equal(lines[0].capturedAt, '2026-12-13T08:00:00.000Z');
+  assert.equal(lines[0].slicedFrom, 'hw-a.axtcap');
+  assert.equal(lines[0].device, 'tlink-direct');
+  assert.deepEqual(lines.slice(1), [
+    { t: 5000, b: 'Qg==' },
+    { t: 9000, b: 'Qw==' },
+  ]);
+  // A window starting before the recording keeps its own start.
+  const whole = sliceRecording(text, 'hw-a.axtcap', { from: 0, to: start + 2000 });
+  assert.equal(JSON.parse(whole.split('\n')[0]).capturedAt, header.capturedAt);
+  assert.equal(whole.trim().split('\n').length, 2);
 });

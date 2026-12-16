@@ -44,10 +44,10 @@ After the event:
 2. Under the list, find **Send this event's timer recording to AXti.me** and press **Show**. It says how many recordings it found from that day, and how many runs and timer times go with them.
 3. Press **Download the zip**, or tick the box and press **Send to AXti.me**. Add a note if a time looked wrong that day: which run, and what happened.
 
-You need the timing permission for that club (club admins and Time Keepers have it). If the card says there's no recording, the timer wasn't connected through RM that day, or the recordings were turned off or have since been replaced by newer ones.
+Club and event admins of that club see the card; volunteers signed in with an event PIN don't, because sending speaks for the club. RM sends only the part of each recording from while the timer fed this event (from 15 minutes before its first time to 15 minutes after its last), so another club's event on the same computer stays out. If the card says there's no recording, the timer didn't send times through RM for this event (times typed in the Time Keeper or the manual timer don't count), or the recordings were turned off or have since been replaced by newer ones.
 
 ## If sending doesn't work
 
-Sending needs the internet on the RM computer at that moment. If it can't reach live.axti.me, or live is busy, the page says so: download the zip instead and email it to us, or send it later from the same page. A recording is limited to 5 MB when sent; a bigger one has to go as a zip by email.
+Sending needs the internet on the RM computer at that moment. If it can't reach live.axti.me, or live is busy, the page says so: download the zip instead and email it to us, or send it later from the same page. A recording is limited to 5 MB when sent; for a bigger one the page says so, and it has to go as a zip by email.
 
 Sending is turned off when live.axti.me is turned off for that computer (the `AXTIME_LIVE_ENABLED=0` setting). Download the zip instead.

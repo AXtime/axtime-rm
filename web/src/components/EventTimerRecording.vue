@@ -9,8 +9,8 @@ import FormField from './FormField.vue';
 // Event-day mode of the timer capture kit (P5.9, part 3b): after an event, the club sends the
 // raw timer recordings from that day with the runs RM accepted (numbers and times, no names), so
 // the developers can check RM against a real day. A zip to download, or Send to AXti.me, which
-// keeps it private on live.axti.me (Chris, 2026-12-16). Shown only to people with timing.manage
-// for the event's club: anyone else gets 403 and the card stays hidden.
+// keeps it private on live.axti.me (Chris, 2026-12-16). Shown only to people with events.manage
+// for the event's club (club and event admins): anyone else gets 403 and the card stays hidden.
 
 const props = defineProps({
   eventId: { type: Number, required: true },
@@ -103,7 +103,11 @@ async function send() {
           <strong class="mono">{{ day.sent.id }}</strong>: quote it if you write to us about this
           event.
         </p>
-        <form v-if="day.canSend" class="stack" novalidate @submit.prevent="send">
+        <p v-if="day.canSend && day.tooBig" class="muted" data-testid="event-timer-too-big">
+          This recording is too big to send to live.axti.me (over 5 MB). Download the zip and email
+          it to the AXti.me developers instead.
+        </p>
+        <form v-else-if="day.canSend" class="stack" novalidate @submit.prevent="send">
           <label class="check">
             <input v-model="consent" type="checkbox" data-testid="event-timer-consent" />
             {{ EVENT_CONSENT_TEXT }}

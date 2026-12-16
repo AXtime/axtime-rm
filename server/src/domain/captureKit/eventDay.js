@@ -5,8 +5,8 @@
 // sends it after the event; a developer replays the bytes and compares them with the runs.
 // Nothing here names a driver or a car: runs carry their numbers and times only.
 
-/** How far before the first and after the last timing a recording still belongs to the day. */
-export const EVENT_DAY_MARGIN_MS = 30 * 60_000;
+/** How far before the event's first and after its last timer time a recording is kept. */
+export const EVENT_DAY_MARGIN_MS = 15 * 60_000;
 
 /**
  * @typedef {object} DayRun
@@ -40,16 +40,15 @@ export const EVENT_DAY_MARGIN_MS = 30 * 60_000;
  */
 
 /**
- * When the timer was in use that day: from the first to the last time the timer sent, or a run
- * finished, widened by the margin. Null when the day has no timing at all.
- * @param {{ runs: DayRun[], timerEvents: DayTimerEvent[] }} day
+ * When the timer fed this event: from the first to the last time it sent for it, widened by the
+ * margin. Only the timer's own times count: the recordings are shared by every club on the
+ * computer, so a run timed by hand, or another event that day, must not pull them in. Null when
+ * the timer sent nothing for this event.
+ * @param {{ timerEvents: DayTimerEvent[] }} day
  * @returns {{ from: number, to: number } | null}
  */
-export function eventWindow({ runs, timerEvents }) {
-  const times = [
-    ...timerEvents.filter((e) => e.source === 'hardware').map((e) => e.at),
-    ...runs.map((r) => r.finishedAt).filter((t) => t != null),
-  ];
+export function eventWindow({ timerEvents }) {
+  const times = timerEvents.filter((e) => e.source === 'hardware').map((e) => e.at);
   if (times.length === 0) return null;
   let from = times[0];
   let to = times[0];

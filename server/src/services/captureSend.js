@@ -133,18 +133,59 @@ export function eventSentFile(eventId) {
 }
 
 /**
- * The zip for an event day: its raw recordings, the runs as a draft truth, and a README.
- * @param {string} dir the captures folder
- * @param {{ files: string[], truth: unknown, version: string, now: number }} options
+ * A raw recording cut to a window: its header (with `capturedAt` moved to the first read kept
+ * and `slicedFrom` naming the file) and the reads inside the window, their times counted from
+ * the new start. A recording runs until it reaches its size limit, so one file can hold several
+ * days, and other clubs' events on this computer; only this event's part leaves it.
+ * @param {string} text the whole `.axtcap`
+ * @param {string} name its file name
+ * @param {{ from: number, to: number }} window epoch ms
  */
-export function packEventDay(dir, { files, truth, version, now }) {
+export function sliceRecording(text, name, { from, to }) {
+  const lines = text.split('\n');
+  const header = JSON.parse(lines[0]);
+  const startMs = Date.parse(header.capturedAt);
+  /** @type {{ t: number, b: string }[]} */
+  const kept = [];
+  for (const line of lines.slice(1)) {
+    /** @type {any} */
+    let read;
+    try {
+      read = JSON.parse(line);
+    } catch {
+      continue; // empty, or still being written
+    }
+    const at = startMs + Number(read?.t);
+    if (Number.isFinite(at) && typeof read.b === 'string' && at >= from && at <= to) {
+      kept.push({ t: at, b: read.b });
+    }
+  }
+  const newStart = Math.max(startMs, from);
+  const out = [
+    JSON.stringify({ ...header, capturedAt: new Date(newStart).toISOString(), slicedFrom: name }),
+    ...kept.map((r) => JSON.stringify({ t: r.t - newStart, b: r.b })),
+  ];
+  return `${out.join('\n')}\n`;
+}
+
+/**
+ * The zip for an event day: its raw recordings cut to the event's window, the runs as a draft
+ * truth, and a README.
+ * @param {string} dir the captures folder
+ * @param {{ files: string[], window: { from: number, to: number }, truth: unknown, version: string, now: number }} options
+ */
+export function packEventDay(dir, { files, window, truth, version, now }) {
   /** @type {Record<string, Uint8Array>} */
   const entries = {};
-  for (const file of files) entries[file] = readFileSync(path.join(dir, file));
+  for (const file of files) {
+    entries[file] = strToU8(
+      sliceRecording(readFileSync(path.join(dir, file), 'utf8'), file, window),
+    );
+  }
   const readme = [
     'An event day recorded with AXti.me RM.',
     '',
-    ...files.map((f) => `- ${f}: everything the timer sent (.axtcap).`),
+    ...files.map((f) => `- ${f}: what the timer sent during the event (.axtcap, cut to it).`),
     '- event-day.truth.json: the runs RM accepted that day and every time it received (a draft).',
     '',
     `RM ${version}, packed ${new Date(now).toISOString()}.`,
@@ -327,7 +368,7 @@ export function createCaptureSender({
       return readReceipt(dir, eventSentFile(eventId));
     },
 
-    /** @param {{ files: string[], truth: unknown }} day */
+    /** @param {{ files: string[], window: { from: number, to: number }, truth: unknown }} day */
     packEvent(day) {
       return packEventDay(dir, { ...day, version, now: clock() });
     },
@@ -335,7 +376,7 @@ export function createCaptureSender({
     /**
      * Uploads an event day's recordings and runs.
      * @param {number} eventId
-     * @param {{ files: string[], truth: unknown }} day
+     * @param {{ files: string[], window: { from: number, to: number }, truth: unknown }} day
      * @param {{ club?: string, note?: string }} about
      */
     sendEvent(eventId, day, about) {

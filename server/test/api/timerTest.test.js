@@ -9,8 +9,10 @@ import { test } from 'node:test';
 import { isLoopbackAddress } from '../../src/api/timerTest.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
+import { settingsRepo } from '../../src/db/repos/settings.js';
 import { timerEventsRepo } from '../../src/db/repos/timerEvents.js';
 import { startServer } from '../../src/index.js';
+import { DEMO_SETTINGS_KEY } from '../../src/services/demo.js';
 import { aClub, anEvent, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 
@@ -343,7 +345,7 @@ test('a recording zips, and sends to live.axti.me only with the box ticked', asy
   assert.equal(list.body.items[0].sent.id, 'CAP-7K3Q-M9XA');
 });
 
-test('an event day: its recordings and runs, to download or send, for that clubâ€™s timing.manage', async (t) => {
+test('an event day: its recordings and runs, to download or send, for that clubâ€™s admins', async (t) => {
   /** @type {import('node:http').IncomingHttpHeaders[]} */
   const received = [];
   const live = createServer((req, res) => {
@@ -369,6 +371,7 @@ test('an event day: its recordings and runs, to download or send, for that clubâ
   for (const [username, role, clubId] of /** @type {const} */ ([
     ['admin', 'club_admin', club.id],
     ['queuer', 'car_queuer', club.id],
+    ['keeper', 'time_keeper', club.id],
     ['away', 'club_admin', other.id],
   ])) {
     aUser(db, { clubId, username, role, passwordHash });
@@ -394,7 +397,7 @@ test('an event day: its recordings and runs, to download or send, for that clubâ
     JSON.stringify({ device: 'tlink-direct', baud: 9600, splits: 0, capturedAt: iso, notes: '' });
   writeFileSync(
     path.join(captures, 'hw-20261213-163000-tlink-direct.axtcap'),
-    `${header('2026-12-13T16:30:00.000Z')}\n{"t":1000,"b":"QQ=="}\n`,
+    `${header('2026-12-13T16:30:00.000Z')}\n{"t":1000,"b":"QQ=="}\n{"t":1800000,"b":"QQ=="}\n`,
   );
   writeFileSync(
     path.join(captures, 'hw-20261201-090000-tlink-direct.axtcap'),
@@ -404,6 +407,8 @@ test('an event day: its recordings and runs, to download or send, for that clubâ
   const path_ = `/events/${event.id}/timer-recording`;
   assert.equal((await apiClient(url).get(path_)).status, 401);
   assert.equal((await (await loginAs('queuer')).get(path_)).status, 403);
+  // It speaks for the club: admins only, not the timing crew.
+  assert.equal((await (await loginAs('keeper')).get(path_)).status, 403);
   const away = await loginAs('away');
   assert.equal((await away.get(path_)).status, 403);
   assert.equal((await away.post(`${path_}/send`, { consent: true })).status, 403);
@@ -442,5 +447,10 @@ test('an event day: its recordings and runs, to download or send, for that clubâ
   assert.equal(sent.body.id, 'CAP-EVNT-0001');
   assert.equal(received[0]['x-capture-mode'], 'event-day');
   assert.equal(received[0]['x-capture-timer'], 'tlink-direct');
-  assert.equal((await admin.get(path_)).body.sent.id, 'CAP-EVNT-0001');
+  const after = (await admin.get(path_)).body;
+  assert.equal(after.sent.id, 'CAP-EVNT-0001');
+  assert.equal(after.tooBig, false);
+  // Never the demo club's events: its logins are public and the recordings are the real timer's.
+  settingsRepo(db).set(DEMO_SETTINGS_KEY, { clubId: club.id });
+  assert.equal((await admin.get(path_)).status, 404);
 });

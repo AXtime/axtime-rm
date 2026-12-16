@@ -37,14 +37,15 @@ const timerEvent = (over) => ({
   ...over,
 });
 
-test('the day runs from the first to the last timing, plus the margin', () => {
-  assert.equal(eventWindow({ runs: [], timerEvents: [] }), null);
+test('the day runs from the timer’s first to its last time for the event, plus the margin', () => {
+  assert.equal(eventWindow({ timerEvents: [] }), null);
+  // Times typed by hand or in the Time Keeper say nothing about when the timer was plugged in.
+  assert.equal(eventWindow({ timerEvents: [timerEvent({ source: 'manual' })] }), null);
   const window = eventWindow({
-    runs: [run({ finishedAt: T0 + 2 * HOUR }), run({ finishedAt: null })],
     timerEvents: [
+      timerEvent({ at: T0 + 2 * HOUR }),
       timerEvent({ at: T0 }),
-      // A time typed by hand says nothing about when the timer was plugged in.
-      timerEvent({ source: 'manual', at: T0 - 5 * HOUR }),
+      timerEvent({ source: 'keeper', at: T0 - 5 * HOUR }),
     ],
   });
   assert.deepEqual(window, {
