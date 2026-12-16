@@ -6,7 +6,7 @@ A club's own RM never needs this. It runs at the event, with no internet.
 
 ## What a public demo does
 
-Turn it on with `"publicDemo": true` in the config file (or `AXTIME_PUBLIC_DEMO=1`). Then RM:
+Turn it on with `"publicDemo": true` in the config file (or `AXTIME_PUBLIC_DEMO=1`). To try it from a source checkout beside your usual dev server: `npm run dev -- --env demo`, then open `http://localhost:5193`. Then RM:
 
 - adds the [demo club](demo.md) by itself when it starts, without the setup wizard, which is never shown;
 - keeps the demo timer running, so cars are always being queued, started and finished;

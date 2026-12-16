@@ -38,10 +38,16 @@ function serviceWorker() {
 const target =
   process.env.AXTIME_DEV_PROXY_TARGET || `http://localhost:${process.env.AXTIME_PORT || '5181'}`;
 
+// AXTIME_DEV_WEB_PORT lets a second dev instance run beside the first (env/*.env profiles).
+const webPort = Number(process.env.AXTIME_DEV_WEB_PORT) || 5173;
+
 export default defineConfig({
   plugins: [vue(), serviceWorker()],
+  // A dev server on another port keeps its own dependency cache, so two never rewrite the same
+  // files.
+  cacheDir: webPort === 5173 ? 'node_modules/.vite' : `node_modules/.vite-${webPort}`,
   server: {
-    port: 5173,
+    port: webPort,
     strictPort: true,
     proxy: {
       '/api': { target },

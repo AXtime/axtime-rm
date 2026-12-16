@@ -13,7 +13,8 @@ export const LOG_LEVELS = /** @type {const} */ (['debug', 'info', 'warn', 'error
  * @property {string} host Address to bind; 0.0.0.0 lets phones on the LAN connect.
  * @property {string} dataDir Absolute path of the folder holding the database, logs and config.
  * @property {'debug'|'info'|'warn'|'error'} logLevel Lowest level that gets logged.
- * @property {string} mdnsName Answer for `<mdnsName>.local` on the network (P8.4); empty turns it off.
+ * @property {string} mdnsName Answer for `<mdnsName>.local` on the network (P8.4); empty turns it off
+ *   (`AXTIME_MDNS_NAME`, where set but empty turns it off too).
  * @property {string} liveUrl The live results server (phase 10). Nothing is sent to it until a
  *   club enters its key and publishes an event.
  * @property {boolean} liveEnabled False turns live.axti.me off on this computer (P10.7): no live
@@ -204,6 +205,9 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
   }
   if (env.AXTIME_HOST) fromEnv.host = env.AXTIME_HOST;
   if (env.AXTIME_LOG_LEVEL) fromEnv.logLevel = env.AXTIME_LOG_LEVEL;
+  // Set but empty means off, as `"mdnsName": ""` does: a second instance on the same computer
+  // must not answer for axtime.local too.
+  if (env.AXTIME_MDNS_NAME !== undefined) fromEnv.mdnsName = env.AXTIME_MDNS_NAME;
   if (env.AXTIME_LIVE_URL) fromEnv.liveUrl = env.AXTIME_LIVE_URL;
   if (env.AXTIME_MSR_URL) fromEnv.msrUrl = env.AXTIME_MSR_URL;
   if (env.AXTIME_MSR_ENABLED) fromEnv.msrEnabled = flagOf(env.AXTIME_MSR_ENABLED);
@@ -226,6 +230,7 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
       port: 'AXTIME_PORT',
       host: 'AXTIME_HOST',
       logLevel: 'AXTIME_LOG_LEVEL',
+      mdnsName: 'AXTIME_MDNS_NAME',
       liveUrl: 'AXTIME_LIVE_URL',
       msrUrl: 'AXTIME_MSR_URL',
       msrEnabled: 'AXTIME_MSR_ENABLED',
