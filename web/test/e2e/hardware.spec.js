@@ -75,7 +75,11 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   await expect(page.getByLabel('Speed (baud)')).toHaveValue('19200');
   // Back to the usual speed for the other tests.
   await page.getByLabel('Speed (baud)').selectOption('9600');
+  const reset = page.waitForResponse(
+    (res) => res.url().endsWith('/api/v1/hardware') && res.request().method() === 'PUT',
+  );
   await page.getByRole('button', { name: 'Save and connect' }).click();
+  expect((await reset).status()).toBe(200);
   await page.reload();
   await expect(page.getByLabel('Speed (baud)')).toHaveValue('9600');
   expect(outsideRequests).toEqual([]);

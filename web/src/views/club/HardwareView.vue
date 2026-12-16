@@ -253,6 +253,8 @@ async function startReplay() {
         <HardwareConnectionForm
           :settings="status.settings"
           :number-of-splits="live?.numberOfSplits ?? 0"
+          :disabled="busy"
+          @busy="(saving) => (busy = saving)"
           @saved="(next) => (reply = next)"
         >
           <p v-if="auth.can('server.manage')" class="muted">

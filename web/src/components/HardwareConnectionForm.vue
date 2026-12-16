@@ -20,12 +20,16 @@ const props = defineProps({
   settings: { type: Object, required: true },
   /** The live event's splits, or null with no live event. */
   numberOfSplits: { type: Number, default: null },
+  /** The page is busy with another timer action: saving waits until it is done. */
+  disabled: { type: Boolean, default: false },
   /** The form's id: the Hardware page's setup steps link to #connection. */
   id: { type: String, default: 'connection' },
 });
 const emit = defineEmits({
   /** @param {import('../api/hardware.js').HardwareReply} _reply */
   saved: (_reply) => true,
+  /** @param {boolean} _busy saving started or ended, so the page can hold its other actions */
+  busy: (_busy) => true,
 });
 
 const toasts = useToastsStore();
@@ -80,6 +84,7 @@ onMounted(loadPorts);
 async function save() {
   fields.value = {};
   busy.value = true;
+  emit('busy', true);
   try {
     const reply = await hardwareApi.saveHardware(form.value);
     toasts.success('Hardware settings saved');
@@ -91,6 +96,7 @@ async function save() {
     toasts.error(err instanceof Error ? err.message : String(err));
   } finally {
     busy.value = false;
+    emit('busy', false);
   }
 }
 </script>
@@ -127,7 +133,7 @@ async function save() {
       <template v-else>Splits come from the live event's settings ({{ numberOfSplits }}).</template>
     </p>
     <div class="form-actions">
-      <button class="btn btn-primary" type="submit" :disabled="busy">Save and connect</button>
+      <button class="btn btn-primary" type="submit" :disabled="busy || disabled">Save and connect</button>
     </div>
   </form>
 </template>

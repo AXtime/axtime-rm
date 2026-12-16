@@ -78,6 +78,9 @@ onBeforeUnmount(() => {
     @saved="(next) => (reply = next)"
   >
     <template #title>Timing hardware</template>
+    <p v-if="problem" class="alert" role="alert" data-testid="server-hardware-problem">
+      The timer's state can't be read right now, so what shows below may be out of date: {{ problem }}
+    </p>
     <p class="hw-state" aria-live="polite">
       <span class="state-pill" :class="`tone-${state.tone}`" data-testid="server-hardware-state">{{ state.label }}</span>
       <span v-if="status.error">{{ status.error }}</span>
