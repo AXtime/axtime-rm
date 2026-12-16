@@ -49,3 +49,21 @@ export const send = (name, body) =>
 
 /** @param {string} name */
 export const recordingUrl = (name) => `/api/v1/timer-test/recordings/${encodeURIComponent(name)}`;
+
+/**
+ * An event day's raw timer recordings (P5.9, part 3b), for the club to download or send.
+ * @typedef {{ recordings: { name: string, startMs: number, endMs: number, size: number }[], runs: number, timerEvents: number, tooBig: boolean, canSend: boolean, sent: { id: string, sentAt: string } | null }} EventRecording
+ * @param {number} eventId
+ * @returns {Promise<EventRecording>}
+ */
+export const getEventRecording = (eventId) => get(`/events/${eventId}/timer-recording`);
+
+/** @param {number} eventId */
+export const eventZipUrl = (eventId) => `/api/v1/events/${eventId}/timer-recording/zip`;
+
+/**
+ * @param {number} eventId
+ * @param {{ consent: true, club?: string, note?: string }} body
+ * @returns {Promise<{ id: string, sentAt: string }>}
+ */
+export const sendEvent = (eventId, body) => post(`/events/${eventId}/timer-recording/send`, body);

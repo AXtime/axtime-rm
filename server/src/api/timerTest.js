@@ -5,9 +5,14 @@ import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { runsRepo } from '../db/repos/runs.js';
 import { settingsRepo } from '../db/repos/settings.js';
+import { timerEventsRepo } from '../db/repos/timerEvents.js';
 import { usersRepo } from '../db/repos/users.js';
+import { eventDayTruth, eventWindow, recordingsForDay } from '../domain/captureKit/eventDay.js';
+import { RECORDING_PREFIX } from '../hardware/recorder.js';
 import { SESSION_PREFIX, sideFiles } from '../hardware/session.js';
+import { MAX_SEND_BYTES, recordingSpan } from '../services/captureSend.js';
 import { DEMO_SETTINGS_KEY } from '../services/demo.js';
 import { HttpError } from './errors.js';
 import { CAPTURE_NAME } from './schemas/hardware.js';
@@ -168,6 +173,107 @@ export function timerTestRouter({
 
   router.get('/timer-test/recordings', access, (_req, res) => {
     res.json({ items: recordings(), canSend: sender?.enabled ?? false });
+  });
+
+  // Event-day mode (P5.9, part 3b): an event's raw timer recordings and its runs. It speaks for
+  // the club (the agreement box), so it takes `events.manage` for the event's club: club and
+  // event admins, not volunteers signed in with a PIN. Never the demo club's events: its logins
+  // are public, and the recordings are the real timer's.
+  /** @param {import('express').Request} req */
+  const eventOf = (req) => {
+    const event = events.getById(Number(req.params.eventId));
+    const demo = /** @type {{ clubId?: number } | undefined} */ (settings.get(DEMO_SETTINGS_KEY));
+    if (!event || event.clubId === demo?.clubId) throw new HttpError('not_found', 'No such event');
+    return event;
+  };
+  const manageEvent = requirePermission('events.manage', {
+    resolve: (req) => {
+      const event = eventOf(req);
+      return { clubId: event.clubId, eventId: event.id };
+    },
+  });
+
+  /** The day's recordings and draft truth. @param {import('express').Request} req */
+  function eventDay(req) {
+    const event = eventOf(req);
+    const runs = runsRepo(db).listByEvent(event.id);
+    const timerEvents = timerEventsRepo(db).listByEvent(event.id);
+    /** @type {string[]} */
+    let names = [];
+    try {
+      names = readdirSync(capturesDir).filter(
+        (name) => name.startsWith(RECORDING_PREFIX) && CAPTURE_NAME.test(name),
+      );
+    } catch {
+      // No captures folder yet: nothing was recorded.
+    }
+    const spans = names
+      .map((name) => recordingSpan(capturesDir, name))
+      .filter((span) => span !== null);
+    const window = eventWindow({ timerEvents });
+    const picked = recordingsForDay(spans, window);
+    const files = picked.map((span) => span.name);
+    return {
+      event,
+      picked,
+      window: window ?? { from: 0, to: 0 },
+      runs: runs.length,
+      timerEvents: timerEvents.filter((e) => e.source === 'hardware').length,
+      files,
+      truth: eventDayTruth({ event, runs, timerEvents, recordings: files }),
+    };
+  }
+
+  router.get('/events/:eventId/timer-recording', manageEvent, (req, res) => {
+    const day = eventDay(req);
+    // Packed now to know its size: a day of timer bytes is small, but live takes at most 5 MB.
+    const zipBytes = sender && day.files.length > 0 ? sender.packEvent(day).length : 0;
+    res.json({
+      recordings: day.picked,
+      runs: day.runs,
+      timerEvents: day.timerEvents,
+      tooBig: zipBytes > MAX_SEND_BYTES,
+      canSend: sender?.enabled ?? false,
+      sent: sender?.eventReceipt(day.event.id) ?? null,
+    });
+  });
+
+  router.get('/events/:eventId/timer-recording/zip', manageEvent, (req, res) => {
+    if (!sender) throw new HttpError('not_found', 'No such recording');
+    const day = eventDay(req);
+    if (day.files.length === 0) {
+      throw new HttpError('not_found', 'There are no timer recordings from this event.');
+    }
+    const zip = sender.packEvent(day);
+    audit.record({
+      actor: authOf(req)?.user?.username ?? 'unknown',
+      clubId: day.event.clubId,
+      eventId: day.event.id,
+      action: 'timer_test.download_event',
+      detail: { files: day.files },
+    });
+    res.attachment(`event-${day.event.date}-${day.event.id}.zip`);
+    res.type('application/zip').send(Buffer.from(zip));
+  });
+
+  router.post('/events/:eventId/timer-recording/send', manageEvent, async (req, res) => {
+    const body = parseBody(SendSchema, req.body);
+    if (!sender) throw new HttpError('not_found', 'No such recording');
+    const day = eventDay(req);
+    let receipt;
+    try {
+      receipt = await sender.sendEvent(day.event.id, day, { club: body.club, note: body.note });
+    } catch (err) {
+      throw new HttpError('conflict', /** @type {Error} */ (err).message);
+    }
+    audit.record({
+      actor: authOf(req)?.user?.username ?? 'unknown',
+      clubId: day.event.clubId,
+      eventId: day.event.id,
+      action: 'timer_test.send_event',
+      detail: { files: day.files, receipt: receipt.id },
+    });
+    res.json(receipt);
   });
 
   /** A recording the list has, by its `.axtcap` name. @param {unknown} raw */

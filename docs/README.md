@@ -7,6 +7,7 @@ Guides for running AXti.me RM at your events. They're published at **[docs.axti.
 - [Raspberry Pi](raspberry-pi.md): every command from an empty Pi to AXti.me RM starting at boot.
 - [Event-day network](event-network.md): the Wi-Fi the timing computer and phones need.
 - [Timing hardware](timing-hardware.md): which timers work and how to connect them.
+- [Help us support your timer](timer-capture.md): record what your timer sends, in a guided test or at an event, and send it to the developers.
 - [The demo club](demo.md): a made-up club with a live event, to click through every screen.
 - [Public demo server](public-demo.md): running the demo club on the internet (demo.axti.me) for app reviewers and clubs trying RM.
 

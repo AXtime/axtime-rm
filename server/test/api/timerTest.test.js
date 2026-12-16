@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,10 @@ import { test } from 'node:test';
 import { isLoopbackAddress } from '../../src/api/timerTest.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
+import { settingsRepo } from '../../src/db/repos/settings.js';
+import { timerEventsRepo } from '../../src/db/repos/timerEvents.js';
 import { startServer } from '../../src/index.js';
+import { DEMO_SETTINGS_KEY } from '../../src/services/demo.js';
 import { aClub, anEvent, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 
@@ -44,7 +47,7 @@ async function start(t, env = {}) {
     await running.stop();
     rmSync(dataDir, { recursive: true, force: true });
   });
-  return { url: `http://127.0.0.1:${running.port}`, db: running.db, ports };
+  return { url: `http://127.0.0.1:${running.port}`, db: running.db, ports, dataDir };
 }
 
 test('only this computer counts as loopback', () => {
@@ -348,4 +351,114 @@ test('a recording zips, and sends to live.axti.me only with the box ticked', asy
   const list = await api.get('/timer-test/recordings');
   assert.equal(list.body.canSend, true);
   assert.equal(list.body.items[0].sent.id, 'CAP-7K3Q-M9XA');
+});
+
+test('an event day: its recordings and runs, to download or send, for that club’s admins', async (t) => {
+  /** @type {import('node:http').IncomingHttpHeaders[]} */
+  const received = [];
+  const live = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      received.push(req.headers);
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ receipt: 'CAP-EVNT-0001' }));
+    });
+  });
+  await new Promise((resolve) => live.listen(0, '127.0.0.1', () => resolve(undefined)));
+  t.after(() => live.close());
+  const address = /** @type {import('node:net').AddressInfo} */ (live.address());
+  const { url, db, dataDir } = await start(t, {
+    AXTIME_LIVE_URL: `http://127.0.0.1:${address.port}`,
+  });
+  const club = aClub(db);
+  const other = aClub(db);
+  const season = aSeason(db, club.id);
+  const event = anEvent(db, { clubId: club.id, seasonId: season.id });
+  const empty = anEvent(db, { clubId: club.id, seasonId: season.id });
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  for (const [username, role, clubId] of /** @type {const} */ ([
+    ['admin', 'club_admin', club.id],
+    ['queuer', 'car_queuer', club.id],
+    ['keeper', 'time_keeper', club.id],
+    ['away', 'club_admin', other.id],
+  ])) {
+    aUser(db, { clubId, username, role, passwordHash });
+  }
+  /** @param {string} username */
+  const loginAs = async (username) => {
+    const api = apiClient(url);
+    assert.equal((await api.post('/auth/login', { username, password: PASSWORD })).status, 200);
+    return api;
+  };
+  const at = Date.parse('2026-12-13T17:00:00.000Z');
+  timerEventsRepo(db).record({
+    eventId: event.id,
+    source: 'hardware',
+    kind: 'finish',
+    rawMs: 45_123,
+    stamp: '045123',
+    at,
+  });
+  const captures = path.join(dataDir, 'captures');
+  mkdirSync(captures, { recursive: true });
+  const header = (iso) =>
+    JSON.stringify({ device: 'tlink-direct', baud: 9600, splits: 0, capturedAt: iso, notes: '' });
+  writeFileSync(
+    path.join(captures, 'hw-20261213-163000-tlink-direct.axtcap'),
+    `${header('2026-12-13T16:30:00.000Z')}\n{"t":1000,"b":"QQ=="}\n{"t":1800000,"b":"QQ=="}\n`,
+  );
+  writeFileSync(
+    path.join(captures, 'hw-20261201-090000-tlink-direct.axtcap'),
+    `${header('2026-12-01T09:00:00.000Z')}\n{"t":1000,"b":"QQ=="}\n`,
+  );
+
+  const path_ = `/events/${event.id}/timer-recording`;
+  assert.equal((await apiClient(url).get(path_)).status, 401);
+  assert.equal((await (await loginAs('queuer')).get(path_)).status, 403);
+  // It speaks for the club: admins only, not the timing crew.
+  assert.equal((await (await loginAs('keeper')).get(path_)).status, 403);
+  const away = await loginAs('away');
+  assert.equal((await away.get(path_)).status, 403);
+  assert.equal((await away.post(`${path_}/send`, { consent: true })).status, 403);
+
+  const admin = await loginAs('admin');
+  assert.equal((await admin.get('/events/99999/timer-recording')).status, 404);
+  const summary = await admin.get(path_);
+  assert.equal(summary.status, 200);
+  assert.deepEqual(
+    summary.body.recordings.map((/** @type {{ name: string }} */ r) => r.name),
+    ['hw-20261213-163000-tlink-direct.axtcap'],
+  );
+  assert.equal(summary.body.timerEvents, 1);
+  assert.equal(summary.body.canSend, true);
+  assert.equal(summary.body.sent, null);
+  // A day with no timing has nothing to send.
+  assert.deepEqual((await admin.get(`/events/${empty.id}/timer-recording`)).body.recordings, []);
+  assert.equal(
+    (await admin.post(`/events/${empty.id}/timer-recording/send`, { consent: true })).status,
+    409,
+  );
+
+  const zip = await fetch(`${url}/api/v1${path_}/zip`, {
+    headers: { cookie: String(admin.cookie) },
+  });
+  assert.equal(zip.status, 200);
+  assert.equal(zip.headers.get('content-type'), 'application/zip');
+
+  assert.equal((await admin.post(`${path_}/send`, { consent: false })).status, 400);
+  assert.equal(received.length, 0);
+  const sent = await admin.post(`${path_}/send`, {
+    consent: true,
+    note: 'Two eyes swapped mid-day',
+  });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.id, 'CAP-EVNT-0001');
+  assert.equal(received[0]['x-capture-mode'], 'event-day');
+  assert.equal(received[0]['x-capture-timer'], 'tlink-direct');
+  const after = (await admin.get(path_)).body;
+  assert.equal(after.sent.id, 'CAP-EVNT-0001');
+  assert.equal(after.tooBig, false);
+  // Never the demo club's events: its logins are public and the recordings are the real timer's.
+  settingsRepo(db).set(DEMO_SETTINGS_KEY, { clubId: club.id });
+  assert.equal((await admin.get(path_)).status, 404);
 });

@@ -6,3 +6,7 @@
 
 export const CONSENT_TEXT =
   'This recording may be used, anonymized, as test data for AXti.me RM. It holds what the timer sent, the notes typed during the test, and the club name and note below if you add them.';
+
+/** The same agreement for an event day's recording, which also carries the day's run times. */
+export const EVENT_CONSENT_TEXT =
+  'This recording may be used, anonymized, as test data for AXti.me RM. It holds what the timer sent and the day’s run times (no driver names or car numbers), and the club name and note below if you add them.';

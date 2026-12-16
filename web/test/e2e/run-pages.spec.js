@@ -119,6 +119,11 @@ test('run pages: public run list and detail, raw times, audit log and run report
     'ascending',
   );
   await expect(raw.locator('tbody tr').first()).toContainText('45.123');
+  // These times were typed, not sent by a timer, so there is no timer recording to send (the
+  // API tests cover a day with one).
+  const recording = page.getByTestId('event-timer-recording');
+  await recording.getByRole('button', { name: 'Show' }).click();
+  await expect(recording.getByTestId('event-timer-recording-none')).toBeVisible();
 
   // The audit log, then the printable run report.
   await page.goto(base);
