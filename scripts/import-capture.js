@@ -15,7 +15,7 @@
 // The script prints every note typed during the test: make sure none holds a name or other
 // personal detail before committing (AGENTS.md §2.10).
 
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -89,10 +89,18 @@ export function parseCommand(argv) {
  * @returns {{ name: string, text: string }[]}
  */
 export function readInput(input) {
-  const stat = statSync(input);
   /** @type {{ name: string, text: string }[]} */
   const found = [];
-  if (stat.isDirectory()) {
+  // Read first and fall back to a folder, rather than stat then read (the path could change
+  // between the two).
+  /** @type {Buffer | null} */
+  let whole = null;
+  try {
+    whole = readFileSync(input);
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'EISDIR') throw err;
+  }
+  if (whole === null) {
     for (const name of readdirSync(input).sort()) {
       if (name.endsWith('.axtcap')) {
         // Read, then check what was read: a size checked first could change before the read.
@@ -103,7 +111,7 @@ export function readInput(input) {
       }
     }
   } else {
-    const bytes = readFileSync(input);
+    const bytes = whole;
     if (bytes.length > MAX_INPUT_BYTES) throw new Error(`${input} is too big to be a recording.`);
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
       const files = unzipSync(bytes, {
