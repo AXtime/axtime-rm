@@ -29,7 +29,9 @@ test('every derived fixture is built into the firmware, with all its bytes in or
     assert.ok(header.includes(cString(s.name)), `${s.name} missing`);
   }
   // The blob of one scenario is the capture's reads joined, read back out of the header.
-  const file = files.find((f) => f.endsWith('jacircuits-chrono/derived-ten-runs.axtcap'));
+  const file = files.find((f) =>
+    f.endsWith(path.join('jacircuits-chrono', 'derived-ten-runs.axtcap')),
+  );
   assert.ok(file);
   const { chunks } = parseCapture(readFileSync(file, 'utf8'));
   const index = files.indexOf(file);
