@@ -17,3 +17,6 @@ playwright-report/
 test-results/
 .axtime-bench-*/
 docs/.vitepress/cache/
+
+# Arduino build output of the ESP32 fake timer
+tools/fake-timer-esp32/fake_timer/build/
