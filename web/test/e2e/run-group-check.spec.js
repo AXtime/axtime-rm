@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Noticing a forgotten run group change: the Car Queuer flags a car from another run group, and
-// the Time Keeper gets a switch prompt after two in a row, can move a driver to the running group,
-// or ignore them.
+// Noticing a forgotten run group change: the Car Queuer flags a car from another run group and asks
+// before queuing it, and the Time Keeper gets a switch prompt after two in a row, can move a driver
+// to the running group, or ignore them.
 import { ADMIN, CLUB } from './accounts.js';
 import { expect, test } from './fixtures.js';
 
@@ -55,11 +55,14 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   });
   /** @type {Record<string, number>} */
   const ids = {};
+  /** @type {Record<string, string>} */
+  const codes = {};
   for (const [first, number, group] of [
     ['Avery', '51', red.id],
     ['Blake', '52', blue.id],
     ['Casey', '53', blue.id],
     ['Devon', '54', blue.id],
+    ['Emery', '55', red.id],
   ]) {
     const res = await api.post(`/api/v1/events/${event.id}/participants`, {
       data: {
@@ -70,22 +73,43 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
         runGroupId: group,
       },
     });
-    ids[number] = (await res.json()).participant.id;
+    const { participant } = await res.json();
+    ids[number] = participant.id;
+    codes[number] = participant.entryCode;
   }
   const queueCar = (/** @type {string} */ number) =>
     api.post(`/api/v1/events/${event.id}/queue`, { data: { participantId: ids[number] } });
   await queueCar('51');
   const base = `/c/${CLUB.shortName}/events/${event.id}`;
 
-  // Car Queuer: a Blue car is queued all the same, with a note and a flag in its row.
+  // Car Queuer: a Blue car is flagged in the search, and queuing it asks first. Cancel leaves it
+  // out (and clears the number); Queue anyway queues it, with a flag in its row.
   await page.goto(`${base}/queue`);
   const cqQueue = page.getByTestId('queue');
+  const pad = page.getByTestId('pad');
+  const ask = page.getByRole('dialog').filter({ hasText: 'Queue #52 anyway?' });
   await expect(cqQueue.locator('li.row')).toHaveCount(1);
-  for (const d of '52')
-    await page.getByTestId('pad').getByRole('button', { name: d, exact: true }).click();
+  await pad.getByRole('button', { name: '5', exact: true }).click();
   await expect(
-    page.getByText(/#52 Blake .* queued\. Blue group, but Red is running/),
-  ).toBeVisible();
+    page
+      .getByTestId('matches')
+      .getByRole('button', { name: /52 Blake/ })
+      .getByTestId('out-of-group'),
+  ).toContainText('Blue');
+  await pad.getByRole('button', { name: '2', exact: true }).click();
+  await expect(ask).toContainText(/Blake .* is in the Blue group, but Red is running/);
+  // A car scanned while the question is open is turned away, not lost to its Enter.
+  await page.keyboard.type(codes['53']);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Still queuing the last car. Scan #53 again')).toBeVisible();
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId('typed')).toHaveText('Car number');
+  await expect(cqQueue.locator('li.row')).toHaveCount(1);
+  for (const d of '52') await pad.getByRole('button', { name: d, exact: true }).click();
+  await ask.getByRole('button', { name: 'Queue anyway' }).click();
+  await expect(page.getByTestId('toasts').getByText(/#52 Blake .* queued/)).toBeVisible();
   await expect(cqQueue.locator('[data-car="52"]').getByTestId('out-of-group')).toContainText(
     'Blue',
   );
@@ -126,4 +150,16 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   await queue.locator('[data-car="51"]').getByTestId('ignore-group').click();
   await expect(queue.locator('[data-car="51"]').getByTestId('out-of-group')).toHaveCount(0);
   await expect(queue.locator('[data-car="52"]').getByTestId('out-of-group')).toBeVisible();
+
+  // Car Queuer right after a switch it hasn't seen yet (it looks every 30 s): it looks again
+  // before asking, so a car of the new run group goes straight in.
+  await page.goto(`${base}/queue`);
+  await expect(page.getByTestId('queue').locator('li.row')).toHaveCount(4);
+  await api.post(`/api/v1/events/${event.id}/session`, {
+    data: { session: 2, runGroupId: red.id },
+  });
+  for (const d of '55')
+    await page.getByTestId('pad').getByRole('button', { name: d, exact: true }).click();
+  await expect(page.getByTestId('toasts').getByText(/#55 Emery .* queued/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
