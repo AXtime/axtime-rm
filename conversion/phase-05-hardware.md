@@ -180,10 +180,14 @@ The parts of the test plan above that P5.1–P5.5 didn't build, tracked in issue
 Lets a club record what its timer really sends, labeled, and send it to us, so real captures can replace the derived fixtures (master plan §8). Plan, with the reasoning and Chris's additions (console buttons, no club needed, a plain live view): [Timer capture kit plan](https://claude.ai/artifact/Aq9d5Z8mtCJ4iXwQq74Krb). Built in parts:
 1. **Live view and recording, capture format 2, `axtime timer-test`** (this part).
 2. Guided test: scripts of steps per timer, the console button catalogue and "Record a button", display readings, a draft `.truth.json` and a report.
-3. Review screen, zip, a prefilled GitHub issue, event-day mode, a club guide.
+3. Review screen, zip download, Send to AXti.me (private upload to live.axti.me), event-day mode, a club guide.
 4. `scripts/import-capture.js` and `scripts/slice-capture.js`, a test that runs every real capture against its truth, the RA6X80 scoreboard script.
 
-The open decisions in the plan are taken as recommended there until Chris says otherwise: zip and GitHub issue first (live.axti.me upload later), clubs agree to publish captures as test data, event-day mode included, recording only with no car on course.
+Chris's answers to the plan's open decisions (2026-12-16):
+- **Sending:** both a zip download and "Send to AXti.me", an upload to live.axti.me with no account. Uploads stay private on live and never go to GitHub: readings are not public. No prefilled GitHub issue.
+- **Terms:** a club agrees its recording may be used, anonymized, as test data; only a capture a developer picks becomes a fixture in this repository.
+- Event-day mode is in; recording only with no car on course; built now, before the beta; display readings are asked for (for now).
+- The main point is hardware RM doesn't read yet (a console mode like FarmTek's TAG Heuer): it's recorded raw, with the volunteer's labels, so a parser can be written from it.
 
 *As built (part 1):*
 - `server/src/hardware/session.js` `createCaptureSessions`: one session at a time opens a port (at the chosen baud), writes a format 2 file `cap-<time>-<device or raw>.axtcap` in the captures folder, decodes what arrives with the same framing, parsers and timer as timing (when a timer type is chosen), and keeps the last 500 entries (reads as hex and text, decoded messages with the timer's events, markers, writes, port open/closed) for the page. If the hardware manager has the port, the session stops it and starts it again after; it refuses while the timer has cars on course or a replay runs. An unplugged port is opened again every second and the file marks when. `cap-` files are never pruned (the raw recorder only prunes `hw-`).

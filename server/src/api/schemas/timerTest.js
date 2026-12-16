@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as v from 'valibot';
+import { BUTTON_FUNCTIONS, CONSOLES } from '../../domain/captureKit/consoles.js';
 import { DEVICES } from '../../hardware/framing.js';
 
 // Bodies for the timer test API (P5.9, the timer capture kit).
 
 /** Speeds a serial port can be opened at; most timers use 9600. */
 export const BAUD_CHOICES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+
+const CONSOLE_IDS = CONSOLES.map((c) => c.id);
+const Id = (/** @type {string} */ what) =>
+  v.pipe(v.string(`Choose ${what}`), v.regex(/^[a-z0-9-]{1,40}$/, `Choose ${what} from the list`));
 
 const Text = (/** @type {number} */ max, /** @type {string} */ what) =>
   v.pipe(v.string(`${what} must be text`), v.trim(), v.maxLength(max, `${what} is too long`));
@@ -27,6 +32,9 @@ export const StartSessionSchema = v.strictObject({
   mode: v.optional(v.picklist(['live', 'guided'], 'Choose live or guided'), 'live'),
   console: v.optional(
     v.strictObject({
+      // The console from the catalogue (domain/captureKit/consoles.js) and its interface mode.
+      id: v.optional(v.picklist(CONSOLE_IDS, 'Choose a console from the list')),
+      modeId: v.optional(Text(40, 'The interface mode')),
       brand: v.optional(Text(80, 'The brand')),
       model: v.optional(Text(80, 'The model')),
       mode: v.optional(Text(80, 'The interface mode')),
@@ -41,5 +49,51 @@ export const MarkerSchema = v.variant('kind', [
   v.strictObject({
     kind: v.literal('note'),
     text: v.pipe(Text(1000, 'The note'), v.nonEmpty('Type a note')),
+  }),
+  // A guided step: begin before the volunteer acts, end with what they answered. The session
+  // checks the script and step exist.
+  v.variant('phase', [
+    v.strictObject({
+      kind: v.literal('step'),
+      phase: v.literal('begin'),
+      script: Id('a script'),
+      step: Id('a step'),
+      // Only for a button step: what the volunteer said about the button.
+      button: v.optional(
+        v.strictObject({
+          id: v.optional(Id('a button')),
+          label: v.pipe(Text(80, 'The label'), v.nonEmpty('Type the label on the key')),
+          shift: v.optional(v.boolean('Shift must be yes or no')),
+          does: v.optional(
+            v.picklist(
+              BUTTON_FUNCTIONS.map((f) => f.id),
+              'Choose what the button does from the list',
+            ),
+          ),
+          carOnCourse: v.optional(v.boolean('Car on course must be yes or no')),
+          display: v.optional(Text(200, 'What the display showed')),
+        }),
+      ),
+    }),
+    v.strictObject({
+      kind: v.literal('step'),
+      phase: v.literal('end'),
+      script: Id('a script'),
+      step: Id('a step'),
+      outcome: v.picklist(['done', 'skipped', 'other'], 'Choose done, skipped or other'),
+      note: v.optional(Text(1000, 'The note')),
+    }),
+  ]),
+  // A time read off the timer's own display, in ms.
+  v.strictObject({
+    kind: v.literal('display'),
+    script: Id('a script'),
+    step: Id('a step'),
+    ms: v.pipe(
+      v.number('Type the time on the display'),
+      v.integer('Type the time on the display'),
+      v.minValue(0, 'The time must be 0 or more'),
+      v.maxValue(9_999_999, 'That time is too long'),
+    ),
   }),
 ]);

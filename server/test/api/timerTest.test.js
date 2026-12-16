@@ -122,6 +122,92 @@ test('what is checked: bodies, a port that will not open', async (t) => {
   assert.equal((await api.post('/timer-test/stop', { now: true })).status, 400);
 });
 
+test('a guided step: begin, end with a verdict, and the draft truth and report to download', async (t) => {
+  const { url, ports } = await start(t);
+  const api = apiClient(url);
+  await api.post('/timer-test/start', {
+    port: '/dev/ttyUSB0',
+    device: 'jacircuits-chrono',
+    mode: 'guided',
+    console: { id: 'farmtek-polaris', modeId: 'jac-chrono' },
+  });
+  const step = { kind: 'step', script: 'basics', step: 'reset-start' };
+  assert.equal((await api.post('/timer-test/mark', { ...step, phase: 'begin' })).status, 200);
+  ports[0].emit('data', Buffer.from('A000100\r\nS000200\r\n', 'latin1'));
+  const ended = await api.post('/timer-test/mark', { ...step, phase: 'end', outcome: 'done' });
+  assert.equal(ended.status, 200);
+  assert.equal(ended.body.result.verdict, 'matched');
+  assert.equal(
+    (
+      await api.post('/timer-test/mark', {
+        kind: 'display',
+        script: 'display',
+        step: 'run-1',
+        ms: 45223,
+      })
+    ).status,
+    200,
+  );
+  // What is checked.
+  assert.equal(
+    (await api.post('/timer-test/mark', { ...step, phase: 'end', outcome: 'maybe' })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await api.post('/timer-test/mark', {
+        kind: 'display',
+        script: 'display',
+        step: 'run-1',
+        ms: 1.5,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await api.post('/timer-test/mark', {
+        kind: 'step',
+        phase: 'begin',
+        script: 'basics',
+        step: 'nope',
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await api.post('/timer-test/mark', { ...step, phase: 'end', outcome: 'done' })).status,
+    409,
+  );
+  assert.equal(
+    (
+      await api.post('/timer-test/start', {
+        port: 'COM3',
+        device: null,
+        console: { id: 'not-a-console' },
+      })
+    ).status,
+    400,
+  );
+
+  const stopped = await api.post('/timer-test/stop');
+  const { truth, report } = stopped.body.session.files;
+  const [item] = (await api.get('/timer-test/recordings')).body.items;
+  assert.equal(item.truth, truth);
+  assert.equal(item.report, report);
+  const draft = await fetch(`${url}/api/v1/timer-test/recordings/${truth}`);
+  assert.equal(draft.status, 200);
+  assert.deepEqual(/** @type {any} */ (await draft.json()).events, [
+    { type: 'start' },
+    { type: 'resetStart' },
+  ]);
+  assert.equal((await fetch(`${url}/api/v1/timer-test/recordings/${report}`)).status, 200);
+  assert.equal(
+    (await fetch(`${url}/api/v1/timer-test/recordings/cap-nope.truth.json`)).status,
+    404,
+  );
+});
+
 test('behind a proxy, nobody gets in before setup', async (t) => {
   const { url } = await start(t, { AXTIME_TRUST_PROXY: '1' });
   const res = await apiClient(url).get('/timer-test');

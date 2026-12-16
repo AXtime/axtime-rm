@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
@@ -7,13 +7,16 @@ import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { settingsRepo } from '../db/repos/settings.js';
 import { usersRepo } from '../db/repos/users.js';
-import { SESSION_PREFIX } from '../hardware/session.js';
+import { SESSION_PREFIX, sideFiles } from '../hardware/session.js';
 import { DEMO_SETTINGS_KEY } from '../services/demo.js';
 import { HttpError } from './errors.js';
 import { CAPTURE_NAME } from './schemas/hardware.js';
 import { MarkerSchema, StartSessionSchema } from './schemas/timerTest.js';
 import { NoBodySchema } from './schemas/timing.js';
 import { parseBody } from './validate.js';
+
+/** A draft truth or report beside a recording. */
+const SIDE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(truth|report)\.json$/;
 
 /**
  * Whether an address is this computer.
@@ -89,7 +92,15 @@ export function timerTestRouter({ db, sessions, listPorts, capturesDir, trustPro
         .filter((name) => name.startsWith(SESSION_PREFIX) && CAPTURE_NAME.test(name))
         .map((name) => {
           const stat = statSync(path.join(capturesDir, name));
-          return { name, size: stat.size, modifiedAt: stat.mtimeMs };
+          const side = sideFiles(name);
+          return {
+            name,
+            size: stat.size,
+            modifiedAt: stat.mtimeMs,
+            // The draft truth and report written when the recording stopped, if any.
+            truth: existsSync(path.join(capturesDir, side.truth)) ? side.truth : null,
+            report: existsSync(path.join(capturesDir, side.report)) ? side.report : null,
+          };
         })
         .sort((a, b) => b.modifiedAt - a.modifiedAt);
     } catch {
@@ -102,6 +113,7 @@ export function timerTestRouter({ db, sessions, listPorts, capturesDir, trustPro
     const code = /** @type {{ code?: string }} */ (err)?.code;
     const message = /** @type {Error} */ (err)?.message ?? String(err);
     if (code === 'conflict' || code === 'port') return new HttpError('conflict', message);
+    if (code === 'validation') return new HttpError('validation', message);
     return err;
   }
 
@@ -150,7 +162,10 @@ export function timerTestRouter({ db, sessions, listPorts, capturesDir, trustPro
 
   router.get('/timer-test/recordings/:name', access, (req, res) => {
     const name = String(req.params.name);
-    if (!CAPTURE_NAME.test(name) || !recordings().some((r) => r.name === name)) {
+    const known = recordings().some(
+      (r) => r.name === name || r.truth === name || r.report === name,
+    );
+    if (!(CAPTURE_NAME.test(name) || SIDE_NAME.test(name)) || !known) {
       throw new HttpError('not_found', 'No such recording');
     }
     res.download(path.join(capturesDir, name), name);

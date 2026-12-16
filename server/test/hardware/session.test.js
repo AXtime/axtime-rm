@@ -263,3 +263,112 @@ test('names taken in the same second get a number', (t) => {
   writeFileSync(path.join(dir, 'cap-20260102-030405-raw-2.axtcap'), '');
   assert.equal(sessionFileName(dir, ms, null), 'cap-20260102-030405-raw-3.axtcap');
 });
+
+test('a guided step is judged when it ends, and stop writes the draft truth and report', async (t) => {
+  const { dir, sessions, opened, tick } = setup(t);
+  const started = await sessions.start({
+    port: '/dev/ttyUSB0',
+    device: 'jacircuits-chrono',
+    mode: 'guided',
+    console: { id: 'farmtek-polaris', modeId: 'jac-chrono', brand: 'FarmTek' },
+  });
+  tick(1_000);
+  assert.deepEqual(
+    sessions.mark({ kind: 'step', phase: 'begin', script: 'basics', step: 'one-car' }),
+    {
+      t: 1_000,
+    },
+  );
+  assert.deepEqual(sessions.status().step, { script: 'basics', step: 'one-car', t: 1_000 });
+  tick(1_000);
+  opened[0].emit('data', Buffer.from('A100000\r\n', 'latin1'));
+  assert.deepEqual(sessions.status().clock, { stamp: '100000', t: 2_000 });
+  tick(45_223);
+  opened[0].emit('data', Buffer.from('B145223\r\n', 'latin1'));
+  tick(1_000);
+  const ended = sessions.mark({
+    kind: 'step',
+    phase: 'end',
+    script: 'basics',
+    step: 'one-car',
+    outcome: 'done',
+  });
+  assert.equal(ended.result?.verdict, 'matched');
+  assert.equal(sessions.status().step, null);
+
+  // A button from the catalogue that sends nothing.
+  sessions.mark({
+    kind: 'step',
+    phase: 'begin',
+    script: 'buttons',
+    step: 'horn',
+    button: { id: 'horn', label: 'Horn' },
+  });
+  tick(5_000);
+  const horn = sessions.mark({
+    kind: 'step',
+    phase: 'end',
+    script: 'buttons',
+    step: 'horn',
+    outcome: 'done',
+  });
+  assert.equal(horn.result?.button?.outcome, 'none');
+  assert.deepEqual(
+    sessions.status().steps.map((s) => s.verdict),
+    ['matched', 'recorded'],
+  );
+
+  // Steps the test doesn't have, and an end with no begin.
+  assert.throws(
+    () => sessions.mark({ kind: 'step', phase: 'begin', script: 'basics', step: 'nope' }),
+    (err) => /** @type {any} */ (err).code === 'validation',
+  );
+  assert.throws(
+    () => sessions.mark({ kind: 'step', phase: 'begin', script: 'buttons', step: 'not-a-key' }),
+    (err) => /** @type {any} */ (err).code === 'validation',
+  );
+  assert.throws(
+    () =>
+      sessions.mark({
+        kind: 'step',
+        phase: 'end',
+        script: 'basics',
+        step: 'idle',
+        outcome: 'done',
+      }),
+    (err) => /** @type {any} */ (err).code === 'conflict',
+  );
+
+  const summary = await sessions.stop();
+  const stem = started.file.replace(/\.axtcap$/, '');
+  assert.deepEqual(summary?.files, {
+    truth: `${stem}.truth.json`,
+    report: `${stem}.report.json`,
+  });
+  const truth = JSON.parse(readFileSync(path.join(dir, `${stem}.truth.json`), 'utf8'));
+  assert.deepEqual(truth.events, [
+    { type: 'start' },
+    { type: 'finish', rawMs: 45_223, splits: [] },
+  ]);
+  assert.deepEqual(
+    truth.steps.map((/** @type {any} */ s) => [s.step, s.verdict]),
+    [
+      ['one-car', 'matched'],
+      ['horn', 'recorded'],
+    ],
+  );
+  assert.equal(truth.console.id, 'farmtek-polaris');
+  const report = JSON.parse(readFileSync(path.join(dir, `${stem}.report.json`), 'utf8'));
+  assert.deepEqual(report.steps, { matched: 1, mismatch: 0, recorded: 1, skipped: 0 });
+  // The page still shows the steps after the recording stops.
+  assert.equal(sessions.status().steps.length, 2);
+});
+
+test('without a timer type only the report is written', async (t) => {
+  const { dir, sessions, opened } = setup(t);
+  const started = await sessions.start({ port: '/dev/ttyUSB0', device: null });
+  opened[0].emit('data', Buffer.from('hi\r\n', 'latin1'));
+  const summary = await sessions.stop();
+  assert.deepEqual(summary?.files, { report: started.file.replace(/\.axtcap$/, '.report.json') });
+  assert.ok(!existsSync(path.join(dir, started.file.replace(/\.axtcap$/, '.truth.json'))));
+});

@@ -9,22 +9,35 @@
 // An unplugged port is opened again every second until the session ends, so unplugging and
 // replugging the timer is something a capture can record.
 
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { CAPTURE_FORMAT, captureLine } from './capture.js';
+import { findConsole } from '../domain/captureKit/consoles.js';
+import {
+  BUTTON_SCRIPT,
+  buildReport,
+  buildTruth,
+  judgeCapture,
+  RECORD_BUTTON,
+} from '../domain/captureKit/judge.js';
+import { findStep } from '../domain/captureKit/scripts.js';
+import { CAPTURE_FORMAT, captureLine, parseCapture } from './capture.js';
 import { emptyFramer } from './framing.js';
 import { decodeChunk } from './parsers/index.js';
 import { openErrorHelp, openPort as openSerialPort } from './ports.js';
+import { decodeTimeline } from './timeline.js';
 import { applyMessage, createTimer } from './timer.js';
 
 /** @typedef {import('./framing.js').Device} Device */
 /** @typedef {import('./ports.js').PortLike} PortLike */
 /** @typedef {import('./capture.js').CaptureMarker} CaptureMarker */
+/** @typedef {import('../domain/captureKit/judge.js').StepResult} StepResult */
+/** @typedef {import('../domain/captureKit/judge.js').TimelineEntry} TimelineEntry */
 
 export const SESSION_PREFIX = 'cap-';
 /** Entries kept for the page; older ones are only in the file. */
 export const ENTRY_LIMIT = 500;
 export const REOPEN_MS = 1000;
+const NO_BYTES = new Uint8Array(0);
 
 /**
  * What the live view shows, newest last. `seq` counts up through the session, so a page asks
@@ -58,6 +71,10 @@ export const REOPEN_MS = 1000;
  * @property {boolean} connected the port is open right now
  * @property {boolean} pausedTiming timing stopped for this session and starts again after it
  * @property {{ reads: number, bytes: number, messages: number, unreadable: number, markers: number }} counts
+ * @property {import('./capture.js').CaptureHeader['console']} [console] what the person said
+ *   about their timer (the guided test's console buttons come from it)
+ * @property {{ truth?: string, report?: string }} [files] the draft truth and report written
+ *   beside the capture when it stopped
  */
 
 /** Two-digit hex of each byte, for the live view. @param {Uint8Array} bytes */
@@ -76,6 +93,15 @@ export function toText(bytes) {
     if (b === 10) return '␊';
     return b >= 32 && b < 127 ? String.fromCharCode(b) : '·';
   }).join('');
+}
+
+/**
+ * The draft truth and report files beside a capture: `cap-….axtcap` → `cap-….truth.json`.
+ * @param {string} file
+ */
+export function sideFiles(file) {
+  const stem = file.replace(/\.axtcap$/, '');
+  return { truth: `${stem}.truth.json`, report: `${stem}.report.json` };
 }
 
 /**
@@ -121,6 +147,10 @@ export function createCaptureSessions({
    *   info: Omit<SessionInfo, 'elapsedMs' | 'connected'>, filePath: string, port: PortLike | null,
    *   generation: number, framer: import('./framing.js').FramerState,
    *   timer: import('./timer.js').TimerState | null, retry: any, stopping: boolean,
+   *   header: import('../domain/captureKit/judge.js').CaptureInput['header'],
+   *   markers: { t: number, marker: CaptureMarker }[], readTimes: number[],
+   *   timeline: TimelineEntry[], step: { script: string, step: string, t: number } | null,
+   *   results: StepResult[], clock: { stamp: string, t: number } | null,
    * }}
    */
   let current = null;
@@ -130,6 +160,8 @@ export function createCaptureSessions({
   /** The last session's summary, so the page can offer its file after it ends. */
   /** @type {SessionInfo | null} */
   let last = null;
+  /** @type {StepResult[] | null} */
+  let lastResults = null;
 
   /** @param {EntryBody & { t?: number }} entry */
   function push(entry) {
@@ -144,6 +176,7 @@ export function createCaptureSessions({
   function append(line) {
     if (!current) return;
     appendFileSync(current.filePath, captureLine(line));
+    if (line.m) current.markers.push({ t: line.t, marker: line.m });
   }
 
   /** @param {Uint8Array} bytes */
@@ -155,12 +188,15 @@ export function createCaptureSessions({
     s.info.counts.reads += 1;
     s.info.counts.bytes += bytes.length;
     push({ kind: 'read', t, hex: toHex(bytes), text: toText(bytes) });
+    s.readTimes.push(t);
     if (!s.info.device || !s.timer) return;
     const decoded = decodeChunk(s.info.device, s.framer, bytes);
     s.framer = decoded.state;
     for (const message of decoded.messages) {
       const result = applyMessage(s.timer, message);
       s.timer = result.state;
+      s.timeline.push({ t, message, events: result.events });
+      if ('stamp' in message) s.clock = { stamp: message.stamp, t };
       s.info.counts.messages += 1;
       if (message.kind === 'malformed' || message.kind === 'unknown') s.info.counts.unreadable += 1;
       push({ kind: 'message', t, message, events: result.events });
@@ -222,6 +258,73 @@ export function createCaptureSessions({
       const error = await connect(s, s.generation);
       if (error && current === s && !s.stopping) scheduleReopen(s);
     }, REOPEN_MS);
+  }
+
+  /**
+   * Refuses a step the test doesn't have, or an end that isn't the step that began.
+   * @param {NonNullable<typeof current>} s
+   * @param {CaptureMarker} marker
+   */
+  function checkStep(s, marker) {
+    const script = String(marker.script);
+    const step = String(marker.step);
+    if (marker.phase === 'end') {
+      if (!s.step || s.step.script !== script || s.step.step !== step) {
+        throw codeError('conflict', 'That step has not begun.');
+      }
+      return;
+    }
+    const known =
+      script === BUTTON_SCRIPT
+        ? step === RECORD_BUTTON ||
+          Boolean(findConsole(s.header.console?.id)?.buttons.some((b) => b.id === step))
+        : Boolean(findStep(script, step));
+    if (!known) throw codeError('validation', 'The timer test has no such step.');
+  }
+
+  /**
+   * The steps judged so far, from what this session has kept in memory (the file has the same).
+   * @param {NonNullable<typeof current>} s
+   */
+  function judgeLive(s) {
+    const chunks = s.readTimes.map((t) => ({ t, bytes: NO_BYTES }));
+    const markers = s.markers.filter((m) => m.marker.kind !== 'port');
+    return judgeCapture({ header: s.header, chunks, markers }, s.timeline).filter(
+      (r) => r.outcome !== 'unfinished',
+    );
+  }
+
+  /**
+   * Writes the draft truth (with a timer type) and the report beside the capture, from the file
+   * itself, so they say exactly what a developer will get. A failure leaves the capture as it is.
+   * @param {NonNullable<typeof current>} s
+   * @returns {{ truth?: string, report?: string }}
+   */
+  function writeSideFiles(s) {
+    /** @type {{ truth?: string, report?: string }} */
+    const written = {};
+    try {
+      const capture = parseCapture(readFileSync(s.filePath, 'utf8'), { allowRaw: true });
+      const input = { header: s.header, chunks: capture.chunks, markers: capture.markers };
+      const timeline = decodeTimeline(input);
+      const steps = judgeCapture(input, timeline);
+      const names = sideFiles(s.info.file);
+      const write = (/** @type {string} */ name, /** @type {unknown} */ value) => {
+        writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`, {
+          flag: 'wx',
+          mode: 0o600,
+        });
+      };
+      if (s.info.device) {
+        write(names.truth, buildTruth(input, timeline, steps));
+        written.truth = names.truth;
+      }
+      write(names.report, buildReport(input, timeline, steps));
+      written.report = names.report;
+    } catch (err) {
+      log?.warn(`capture: could not write the truth and report for ${s.info.file}: ${err}`);
+    }
+    return written;
   }
 
   /** @returns {SessionInfo | null} */
@@ -295,6 +398,7 @@ export function createCaptureSessions({
           mode: options.mode ?? 'live',
           startedAt,
           pausedTiming,
+          ...(options.console ? { console: options.console } : {}),
           counts: { reads: 0, bytes: 0, messages: 0, unreadable: 0, markers: 0 },
         },
         filePath,
@@ -304,6 +408,20 @@ export function createCaptureSessions({
         timer: options.device ? createTimer({ device: options.device, splitCount: splits }) : null,
         retry: null,
         stopping: false,
+        header: {
+          device: options.device,
+          splits,
+          capturedAt: header.capturedAt,
+          notes: header.notes,
+          kit: version,
+          ...(options.console ? { console: options.console } : {}),
+        },
+        markers: [],
+        readTimes: [],
+        timeline: [],
+        step: null,
+        results: [],
+        clock: null,
       };
       current = s;
       entries = [];
@@ -317,7 +435,7 @@ export function createCaptureSessions({
       // The header is written once the port is open, so a port that fails leaves no empty file.
       // 'wx' creates the file only if no file has that name, so nothing else's file is overwritten.
       writeFileSync(filePath, `${JSON.stringify(header)}\n`, { flag: 'wx', mode: 0o600 });
-      appendFileSync(filePath, captureLine({ t: 0, m: { kind: 'port', state: 'open' } }));
+      append({ t: 0, m: { kind: 'port', state: 'open' } });
       log?.info(`capture: recording ${options.port} to ${file}`);
       return /** @type {SessionInfo} */ (info());
     },
@@ -327,11 +445,25 @@ export function createCaptureSessions({
      * @param {CaptureMarker} marker
      */
     mark(marker) {
-      if (!current) throw codeError('conflict', 'No recording is running.');
-      const t = clock() - current.info.startedAt;
+      const s = current;
+      if (!s) throw codeError('conflict', 'No recording is running.');
+      if (marker.kind === 'step') checkStep(s, marker);
+      const t = clock() - s.info.startedAt;
       append({ t, m: marker });
-      current.info.counts.markers += 1;
+      s.info.counts.markers += 1;
       push({ kind: 'marker', t, marker });
+      if (marker.kind === 'step' && marker.phase === 'begin') {
+        s.step = { script: String(marker.script), step: String(marker.step), t };
+        return { t };
+      }
+      if (marker.kind === 'step' || marker.kind === 'display') {
+        if (marker.kind === 'step') s.step = null;
+        s.results = judgeLive(s);
+        const result = s.results.findLast(
+          (r) => r.script === marker.script && r.step === marker.step,
+        );
+        return { t, ...(result ? { result } : {}) };
+      }
       return { t };
     },
 
@@ -360,6 +492,8 @@ export function createCaptureSessions({
       const port = s.port;
       s.port = null;
       if (port) await port.close();
+      summary.files = writeSideFiles(s);
+      lastResults = judgeLive(s);
       current = null;
       last = summary;
       log?.info(`capture: stopped, ${summary.counts.bytes} bytes in ${s.info.file}`);
@@ -373,11 +507,17 @@ export function createCaptureSessions({
      */
     status(since = 0) {
       const running = info();
+      const s = current;
       return {
         active: running !== null,
         session: running ?? last,
         entries: running ? entries.filter((e) => e.seq > since) : [],
         lastSeq: seq,
+        // The guided test: the step under way, the steps judged so far, and the last clock
+        // stamp the timer sent (the clock wrap step counts down from it).
+        step: s?.step ?? null,
+        steps: s ? s.results : (lastResults ?? []),
+        clock: s?.clock ?? null,
       };
     },
 
@@ -389,7 +529,7 @@ export function createCaptureSessions({
 }
 
 /**
- * @param {'conflict' | 'port'} code
+ * @param {'conflict' | 'port' | 'validation'} code
  * @param {string} message
  */
 function codeError(code, message) {
