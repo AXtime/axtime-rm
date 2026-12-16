@@ -86,7 +86,8 @@ test('tech takes a car photo; it shows on the car and in the entry list', async 
   await expect(view.getByRole('button', { name: 'Retake' })).toBeVisible();
   await view.getByRole('button', { name: 'Use for this car next time' }).click();
   await expect(page.getByTestId('toasts')).toContainText('Saved for car 42 next time');
-  await page.keyboard.press('Escape');
+  await view.getByRole('button', { name: 'Close' }).click();
+  await expect(view).toBeHidden();
   const saved = await (await api.get(`/api/v1/members/${member.id}`)).json();
   expect(saved.member.cars[0].photoId).not.toBeNull();
 
@@ -197,7 +198,21 @@ test('someone at the event sends a photo from the upload page; it waits for appr
   const viewer = page.getByRole('dialog', { name: 'Photo of car 42' });
   await expect(viewer.getByTestId('photo-viewer-img')).toBeVisible();
   await expect(viewer).toContainText('#42 SS');
-  await page.keyboard.press('Escape');
+  // The viewer closes with its Close button, Back (the photo is in the address) and a tap
+  // outside, so a phone needs no Escape key.
+  await expect(page).toHaveURL(/[?&]photo=\d+/);
+  await viewer.getByRole('button', { name: 'Close' }).click();
+  await expect(viewer).toBeHidden();
+  await expect(page).not.toHaveURL(/photo=/);
+  await tiles.first().getByRole('button').click();
+  await expect(viewer).toBeVisible();
+  await page.goBack();
+  await expect(viewer).toBeHidden();
+  await expect(page).toHaveURL(/\/photos$/);
+  await tiles.first().getByRole('button').click();
+  await expect(viewer).toBeVisible();
+  await page.mouse.click(4, 4);
+  await expect(viewer).toBeHidden();
   await page.getByLabel('Car number').fill('42');
   await page.getByRole('button', { name: '42 · SS' }).click();
   await expect(page.getByTestId('photo-filter')).toContainText('#42 SS');
