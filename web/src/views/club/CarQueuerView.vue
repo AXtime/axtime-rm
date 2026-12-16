@@ -334,7 +334,9 @@ async function overrideCheck(entry, message) {
 async function add(entry, { scanned = false, override = false } = {}) {
   const current = event.value;
   if (!current || busy.value) return;
-  const block = override ? null : blockOf(entry);
+  // This page's driver list and setting can be a few seconds old, so only someone who may
+  // override is asked here; for anyone else the server decides, and its refusal says why.
+  const block = override || !canOverride.value ? null : blockOf(entry);
   if (block) {
     if (await overrideCheck(entry, block.message)) await add(entry, { scanned, override: true });
     return;
@@ -369,6 +371,11 @@ async function add(entry, { scanned = false, override = false } = {}) {
     // Checked in or out since the list loaded: the server's answer is the one that counts.
     if (!override && isQueueRefusal(err)) refused = err;
     else toasts.error(err);
+    // The tags on the cards may be what was out of date.
+    if (isQueueRefusal(err)) {
+      loadEntries();
+      refreshEvent();
+    }
   } finally {
     busy.value = false;
   }
