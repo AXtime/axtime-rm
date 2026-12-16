@@ -102,3 +102,33 @@ export const ApprovePhotosSchema = v.strictObject({
 
 /** "Block this uploader" (P13.5): the photo whose session and device are blocked. */
 export const BlockUploaderSchema = v.strictObject({ photoId: PhotoIdSchema });
+
+/**
+ * Start a car photo from a member's page (Chris, 2026-12-16): the record only. The display copy
+ * and thumbnail follow with `PUT /photos/:id/display` and `/thumb`, then
+ * `PUT /members/:id/car-photo` puts it on the car. A saved car photo has no original.
+ */
+export const StartMemberCarPhotoSchema = v.strictObject({ takenAt: TakenAtSchema });
+
+const CarText = (/** @type {number} */ max) =>
+  v.optional(
+    v.pipe(v.string('Enter text'), v.trim(), v.maxLength(max, `Use at most ${max} characters`)),
+    '',
+  );
+
+/**
+ * Put a finished photo on one of the member's cars, named by what the page showed (year, make,
+ * model and color, ignoring case), so a car changed meanwhile on another screen isn't given it.
+ */
+export const SetMemberCarPhotoSchema = v.strictObject({
+  photoId: PhotoIdSchema,
+  car: v.strictObject({
+    year: v.optional(
+      v.nullable(v.pipe(v.number('Enter the year'), v.integer('Enter the year'))),
+      null,
+    ),
+    make: CarText(60),
+    model: CarText(60),
+    color: CarText(60),
+  }),
+});

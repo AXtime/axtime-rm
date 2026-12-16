@@ -135,6 +135,31 @@ async function remove() {
   }
 }
 
+/** @param {{ year: unknown, make: string, model: string, color: string }} car */
+const carKeyOf = (car) =>
+  [car.year ?? '', car.make, car.model, car.color]
+    .map((part) => String(part).trim().toLowerCase())
+    .join('|');
+
+/**
+ * A car photo was added, replaced or removed on the page. It is saved already, so the saved copy
+ * of the form changes with it and the form doesn't count it as an unsaved change. The rows are
+ * found by the car the photo was for (or the photo they showed), not by place: a row may have
+ * been removed or moved while the photo uploaded.
+ * @param {import('./member/MemberCarPhoto.vue').PhotoChange} change
+ */
+function onPhotoChanged({ photoId, car, previous }) {
+  const key = car ? carKeyOf(car) : null;
+  /** @param {{ year: unknown, make: string, model: string, color: string, photoId?: number | null }} row */
+  const matches = (row) =>
+    (key !== null && carKeyOf(row) === key) || (previous !== null && row.photoId === previous);
+  for (const row of form.cars) if (matches(row)) row.photoId = photoId;
+  const before = JSON.parse(saved.value);
+  for (const row of before.cars ?? []) if (matches(row)) row.photoId = photoId;
+  saved.value = JSON.stringify(before);
+  for (const row of member.value?.cars ?? []) if (matches(row)) row.photoId = photoId;
+}
+
 const merging = ref(false);
 /** @param {import('../../api/members.js').Member} merged */
 function onMerged(merged) {
@@ -193,7 +218,15 @@ async function loadHistory(id) {
       <div class="member-grid">
         <form class="form card" novalidate @submit.prevent="save">
           <p v-if="formError" class="alert" role="alert">{{ formError }}</p>
-          <MemberForm :form="form" :fields="fields" :club-id="club.id" :member-id="member.id" />
+          <MemberForm
+            :form="form"
+            :fields="fields"
+            :club-id="club.id"
+            :member-id="member.id"
+            :saved-cars="member.cars"
+            :photos="Boolean(club.photosEnabled)"
+            @photo-changed="onPhotoChanged"
+          />
           <div class="form-actions save-bar">
             <span v-if="dirty" class="muted">Unsaved changes</span>
             <button class="btn btn-primary" type="submit" :disabled="busy || !dirty">Save member</button>

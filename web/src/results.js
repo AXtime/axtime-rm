@@ -18,6 +18,7 @@ import { formatMs } from './timeKeeper.js';
  * @property {string} carNumber
  * @property {string} firstName
  * @property {string} lastName
+ * @property {string} [carColor] The car's color name, matched to the club's list for a swatch.
  * @property {string} className
  * @property {string} paxClass
  * @property {boolean} isLadies

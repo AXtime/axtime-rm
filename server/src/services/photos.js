@@ -15,10 +15,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { clubsRepo } from '../db/repos/clubs.js';
 import { memberCarsRepo } from '../db/repos/memberCars.js';
 import { participantsRepo } from '../db/repos/participants.js';
 import { photosRepo } from '../db/repos/photos.js';
-import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS } from '../domain/photos/settings.js';
+import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS, photoSettingsOf } from '../domain/photos/settings.js';
 
 export const PHOTOS_DIR = 'photos';
 
@@ -282,4 +283,31 @@ export function giveSavedCarPhoto({ db, files, participantId }) {
     files.remove(copied.files);
     throw err;
   }
+}
+
+/**
+ * New entries made in bulk (the CSV import, a multi-day event's entries carried to the next day)
+ * start with their member car's saved photo too, like one registered at the desk (Chris,
+ * 2026-12-16). Only while the club uses photos; a failure for one entry only means no photo.
+ * Call after the entries' transaction.
+ * @param {object} args
+ * @param {import('../db/sqlite.js').Db} args.db
+ * @param {PhotoFiles | undefined} args.files
+ * @param {number} args.clubId
+ * @param {Iterable<number>} args.entryIds
+ * @returns {number} How many entries got a photo.
+ */
+export function giveSavedCarPhotos({ db, files, clubId, entryIds }) {
+  if (!files) return 0;
+  const club = clubsRepo(db).getById(clubId);
+  if (!club || !photoSettingsOf(club).enabled) return 0;
+  let given = 0;
+  for (const participantId of entryIds) {
+    try {
+      if (giveSavedCarPhoto({ db, files, participantId })) given += 1;
+    } catch {
+      // The entry is saved either way.
+    }
+  }
+  return given;
 }

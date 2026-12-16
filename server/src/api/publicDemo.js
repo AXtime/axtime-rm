@@ -35,6 +35,11 @@ export const PUBLIC_DEMO_REFUSED = Object.freeze([
   },
   {
     method: '*',
+    path: /^\/members\/[^/]+\/(car-photos|car-photo)(\/.*)?$/,
+    message: 'Photos can only be looked at on this public demo.',
+  },
+  {
+    method: '*',
     path: /^\/demo(\/.*)?$/,
     message: 'The demo runs by itself on this public demo.',
   },

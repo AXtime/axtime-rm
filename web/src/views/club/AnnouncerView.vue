@@ -14,6 +14,7 @@ import { QUEUE_MESSAGES } from '../../carQueuer.js';
 import AnnouncerDriver from '../../components/AnnouncerDriver.vue';
 import AnnouncerFacts from '../../components/AnnouncerFacts.vue';
 import AppDialog from '../../components/AppDialog.vue';
+import CarColor from '../../components/CarColor.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import ResultsTable from '../../components/ResultsTable.vue';
@@ -210,7 +211,7 @@ watch(() => route.params.id, load);
               <button class="btn btn-link who" type="button" @click="shownId = last.run.participantId">
                 <strong>#{{ last.driver?.carNumber ?? '?' }}</strong> {{ last.driver?.firstName }} {{ last.driver?.lastName }}
               </button>
-              <span class="muted">{{ last.driver?.className }} · run {{ last.run.driverRunNumber || '–' }}</span>
+              <span class="muted">{{ last.driver?.className }}<template v-if="last.driver?.carColor"> · <CarColor :color="last.driver.carColor" /></template> · run {{ last.run.driverRunNumber || '–' }}</span>
               <TimeCell class="last-time" :run="last.run" />
             </div>
             <AnnouncerFacts :item="last" />
@@ -223,7 +224,7 @@ watch(() => route.params.id, load);
                 <button class="btn btn-link who" type="button" @click="shownId = item.run.participantId">
                   <strong>#{{ item.driver?.carNumber ?? '?' }}</strong> {{ item.driver?.firstName }} {{ item.driver?.lastName }}
                 </button>
-                <span class="muted">{{ item.driver?.className }} · run {{ item.run.driverRunNumber || '–' }}</span>
+                <span class="muted">{{ item.driver?.className }}<template v-if="item.driver?.carColor"> · <CarColor :color="item.driver.carColor" /></template> · run {{ item.run.driverRunNumber || '–' }}</span>
                 <TimeCell class="big-time" :run="item.run" />
               </div>
               <AnnouncerFacts :item="item" />
@@ -238,7 +239,7 @@ watch(() => route.params.id, load);
             <h2 id="next-title">Next to finish</h2>
             <p>
               <button class="btn btn-link who" type="button" @click="shownId = nextToFinish.id">{{ who(nextToFinish) }}</button>
-              <span class="muted next-class">{{ nextToFinish.className }}</span>
+              <span class="muted next-class">{{ nextToFinish.className }}<template v-if="nextToFinish.carColor"> · <CarColor :color="nextToFinish.carColor" /></template></span>
             </p>
             <p v-if="nextToFinish.bestMs > 0">
               Best {{ bestText(nextToFinish.bestMs) }} · P{{ nextToFinish.rankClass }} in class · P{{ nextToFinish.rankOverall }} overall<template v-if="nextToFinish.rankPax"> · P{{ nextToFinish.rankPax }} PAX</template>
@@ -253,7 +254,7 @@ watch(() => route.params.id, load);
             <ol class="list" data-testid="announcer-on-course">
               <li v-for="q in course.onCourse" :key="q.id">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
-                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
+                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template><template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
               </li>
             </ol>
             <p v-if="course.onCourse.length === 0" class="muted">Nobody on course.</p>
@@ -263,7 +264,7 @@ watch(() => route.params.id, load);
             <ol class="list" data-testid="announcer-up-next">
               <li v-for="q in course.upNext" :key="q.id">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
-                <span class="muted small">{{ q.driver.className }} · run {{ q.driverRunNumber || '–' }}</span>
+                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template> · run {{ q.driverRunNumber || '–' }}</span>
               </li>
             </ol>
             <p v-if="course.upNext.length === 0" class="muted">Nobody queued.</p>

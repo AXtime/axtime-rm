@@ -2,15 +2,14 @@
 <!-- The fields of one member: used by the New member dialog and the member page. It edits the
      `form` object it is given (from memberForm.js); the parent saves it. -->
 <script setup>
-import { ImageOff, Plus, Trash2 } from '@lucide/vue';
+import { Plus, Trash2 } from '@lucide/vue';
 import { ref } from 'vue';
 import * as membersApi from '../../../api/members.js';
-import * as photosApi from '../../../api/photos.js';
+import CarColorSelect from '../../../components/CarColorSelect.vue';
 import FormField from '../../../components/FormField.vue';
 import PhotoThumb from '../../../components/PhotoThumb.vue';
 import { blankAddress, blankCar, blankPhone } from '../../../memberForm.js';
-import { useConfirmStore } from '../../../stores/confirm.js';
-import { useToastsStore } from '../../../stores/toasts.js';
+import MemberCarPhoto from './MemberCarPhoto.vue';
 
 const props = defineProps({
   /** @type {import('vue').PropType<import('../../../memberForm.js').MemberForm>} */
@@ -20,7 +19,16 @@ const props = defineProps({
   clubId: { type: Number, required: true },
   /** The member being edited, so their own number doesn't count as taken. */
   memberId: { type: Number, default: undefined },
+  /**
+   * The member's cars as saved (the member page): a car row that still matches its saved car can
+   * be given a photo straight away.
+   * @type {import('vue').PropType<import('../../../api/members.js').Member['cars'] | null>}
+   */
+  savedCars: { type: Array, default: null },
+  /** The club uses photos: offer taking car photos. */
+  photos: { type: Boolean, default: false },
 });
+const emit = defineEmits(['photo-changed']);
 
 /** @param {string} key */
 const err = (key) => /** @type {Record<string, string>} */ (props.fields)[key] ?? '';
@@ -48,32 +56,25 @@ async function checkNumber() {
   }
 }
 
-const confirm = useConfirmStore();
-const toasts = useToastsStore();
+/** @param {{ year: unknown, make: string, model: string, color: string }} car */
+const keyOf = (car) =>
+  [car.year ?? '', car.make, car.model, car.color]
+    .map((part) => String(part).trim().toLowerCase())
+    .join('|');
 
 /**
- * Removes a car's saved photo straight away (it isn't part of the form's save): removing the
- * car row alone keeps the photo for a car added back later. Past entries keep their own copies.
- * @param {{ photoId?: number | null }} car
+ * The saved car a form row still shows (same place, same year, make, model and color), which
+ * names it when a photo is put on it; null for a new or edited row. A saved photo is changed
+ * straight away, not with the form's save: removing the car row alone keeps the photo for a car
+ * added back later, and past entries keep their own copies.
+ * @param {import('../../../memberForm.js').CarRow} car
  * @param {number} i
+ * @returns {import('../../../api/photos.js').CarIdentity | null}
  */
-async function removePhoto(car, i) {
-  const id = car.photoId;
-  if (!id) return;
-  const ok = await confirm.ask({
-    title: `Remove car ${i + 1}’s photo?`,
-    message: 'The saved photo is deleted now. Past events keep their own copies.',
-    confirmLabel: 'Remove photo',
-    danger: true,
-  });
-  if (!ok) return;
-  try {
-    await photosApi.deletePhoto(id);
-    car.photoId = null;
-    toasts.success('Photo removed');
-  } catch (err) {
-    toasts.error(err);
-  }
+function savedCarAt(car, i) {
+  const saved = props.savedCars?.[i];
+  if (!saved || keyOf(saved) !== keyOf(car)) return null;
+  return { year: saved.year, make: saved.make, model: saved.model, color: saved.color };
 }
 </script>
 
@@ -177,23 +178,24 @@ async function removePhoto(car, i) {
     <fieldset>
       <legend>Cars</legend>
       <p v-if="form.cars.length === 0" class="muted">No cars yet.</p>
-      <div v-for="(car, i) in form.cars" :key="`car-${i}`" class="row car" data-testid="car-row">
-        <PhotoThumb v-if="car.photoId" :photo-id="car.photoId" />
-        <button
-          v-if="car.photoId"
-          class="icon-btn"
-          type="button"
-          :aria-label="`Remove car ${i + 1}’s photo`"
-          data-testid="remove-car-photo"
-          @click="removePhoto(car, i)"
-        >
-          <ImageOff :size="16" aria-hidden="true" />
-        </button>
-        <FormField v-model="car.year" :label="`Car ${i + 1} year`" :error="err(`cars.${i}.year`)" />
-        <FormField v-model="car.make" :label="`Car ${i + 1} make`" :error="err(`cars.${i}.make`)" />
-        <FormField v-model="car.model" :label="`Car ${i + 1} model`" :error="err(`cars.${i}.model`)" />
-        <FormField v-model="car.color" :label="`Car ${i + 1} color`" :error="err(`cars.${i}.color`)" />
-        <button class="icon-btn" type="button" :aria-label="`Remove car ${i + 1}`" @click="form.cars.splice(i, 1)">
+      <div v-for="(car, i) in form.cars" :key="`car-${i}`" class="car" data-testid="car-row">
+        <MemberCarPhoto
+          v-if="memberId !== undefined && (photos || car.photoId)"
+          :member-id="memberId"
+          :photo-id="car.photoId ?? null"
+          :car="savedCarAt(car, i)"
+          :label="`car ${i + 1}`"
+          :can-take="photos"
+          @changed="(change) => emit('photo-changed', change)"
+        />
+        <PhotoThumb v-else-if="car.photoId" :photo-id="car.photoId" />
+        <div class="car-fields">
+          <FormField v-model="car.year" :label="`Car ${i + 1} year`" :error="err(`cars.${i}.year`)" />
+          <FormField v-model="car.make" :label="`Car ${i + 1} make`" :error="err(`cars.${i}.make`)" />
+          <FormField v-model="car.model" :label="`Car ${i + 1} model`" :error="err(`cars.${i}.model`)" />
+          <CarColorSelect v-model="car.color" :label="`Car ${i + 1} color`" :error="err(`cars.${i}.color`)" />
+        </div>
+        <button class="icon-btn remove-car" type="button" :aria-label="`Remove car ${i + 1}`" @click="form.cars.splice(i, 1)">
           <Trash2 :size="16" aria-hidden="true" />
         </button>
       </div>
@@ -216,13 +218,22 @@ fieldset {
   padding: 0;
   margin: 0;
 }
+/* Each section starts below a line, with room above its heading (UI polish, 2026-12-16). */
+fieldset + fieldset {
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
 fieldset > .btn {
   justify-self: start;
 }
+/* Floated, the legend is an ordinary first row of the grid instead of sitting on the fieldset's
+   top line. */
 legend {
+  float: left;
+  width: 100%;
+  padding: 0;
   font-weight: 600;
   font-size: var(--font-size-3);
-  margin-bottom: var(--space-2);
 }
 .grid {
   display: grid;
@@ -250,6 +261,45 @@ legend {
 .member-form :deep(.field input) {
   width: 100%;
   min-width: 0;
+}
+/* One car per row: its photo, then its fields, then remove. */
+.car {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-2);
+  background: var(--color-surface-2);
+}
+.car-fields {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-2) var(--space-3);
+  grid-template-columns: minmax(5rem, 0.6fr) repeat(3, minmax(0, 1fr));
+  min-width: 0;
+}
+@media (max-width: 48rem) {
+  .car-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.remove-car {
+  flex: none;
+  margin-top: var(--space-5);
+}
+@media (max-width: 30rem) {
+  .car {
+    flex-wrap: wrap;
+  }
+  .car-fields {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .remove-car {
+    margin-top: 0;
+    margin-left: auto;
+  }
 }
 .address {
   display: grid;

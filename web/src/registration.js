@@ -113,6 +113,15 @@ export function sortEntries(items, by, runGroups = []) {
 }
 
 /**
+ * The car without its color, "2019 Mazda MX-5", for screens that show the color as a swatch and
+ * name after it (CarColor).
+ * @param {Pick<Participant, 'carYear' | 'carMake' | 'carModel'>} p
+ */
+export function entryCarModel(p) {
+  return [p.carYear ?? '', p.carMake, p.carModel].filter(Boolean).join(' ');
+}
+
+/**
  * Car text for the list: "2019 Mazda MX-5 (Red)".
  * @param {Pick<Participant, 'carYear' | 'carMake' | 'carModel' | 'carColor'>} p
  */

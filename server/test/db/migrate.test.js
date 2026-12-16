@@ -167,6 +167,33 @@ test('020: the outbox takes photos and keeps its change ids growing (P13.7)', (t
   assert.equal(db.prepare('PRAGMA legacy_alter_table').get()?.legacy_alter_table, 0);
 });
 
+test('023: saved car colors take the standard spelling; others stay as typed', (t) => {
+  const db = testDb(t, { migrated: false });
+  const before = tempDir(t);
+  for (const m of listMigrations().filter((x) => x.version <= 22)) {
+    copyFileSync(m.file, path.join(before, path.basename(m.file)));
+  }
+  migrate(db, { dir: before });
+  const club = aClub(db);
+  const memberId = Number(
+    db
+      .prepare(
+        `INSERT INTO members (club_id, first_name, last_name, created_at, updated_at)
+         VALUES (?, 'Test', 'Driver', 0, 0)`,
+      )
+      .run(club.id).lastInsertRowid,
+  );
+  const typed = ['red', ' BLUE ', 'grey', 'Teal', 'red w/ stripes', '', 'Silver'];
+  const insert = db.prepare('INSERT INTO member_cars (member_id, color) VALUES (?, ?)');
+  for (const color of typed) insert.run(memberId, color);
+  migrate(db);
+  const colors = db
+    .prepare('SELECT color FROM member_cars ORDER BY id')
+    .all()
+    .map((r) => r.color);
+  assert.deepEqual(colors, ['Red', 'Blue', 'Gray', 'Teal', 'red w/ stripes', '', 'Silver']);
+});
+
 test('only unapplied migrations run, in number order', (t) => {
   const db = testDb(t, { migrated: false });
   const dir = migrationsDir(t, {

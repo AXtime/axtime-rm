@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ApiError } from '../../api/client.js';
 import { getClub, updateClub } from '../../api/clubs.js';
 import { fromClubForm, toClubForm } from '../../clubForm.js';
+import CarColorsCard from '../../components/CarColorsCard.vue';
 import ClubForm from '../../components/ClubForm.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import LiveConnectCard from '../../components/LiveConnectCard.vue';
@@ -54,6 +55,7 @@ async function load() {
     queueCheck.value = club.queueCheck ?? 'off';
     stations.value = (club.workerStations ?? []).join('\n');
     photos.value = club.photos ?? null;
+    carColors.value = club.carColors ?? null;
     loadedId.value = club.id;
   } catch (err) {
     if (count === loadCount) error.value = err instanceof Error ? err.message : String(err);
@@ -63,6 +65,10 @@ async function load() {
 }
 
 watch(() => route.params.clubShort, load, { immediate: true });
+
+/** The club's car colors, shown once its settings have loaded. */
+/** @type {import('vue').Ref<import('../../api/clubs.js').CarColor[] | null>} */
+const carColors = ref(null);
 
 /** Photo settings (phase-13), shown once the club's settings have loaded. */
 /** @type {import('vue').Ref<import('../../api/clubs.js').PhotoSettings | null>} */
@@ -151,6 +157,7 @@ async function save() {
           <button class="btn btn-primary" type="submit" :disabled="stationsBusy">Save stations</button>
         </div>
       </form>
+      <CarColorsCard v-if="carColors" :club-id="summary.id" :colors="carColors" />
       <PhotoSettingsCard v-if="photos" :club-id="summary.id" :settings="photos" />
       <LiveConnectCard :club-id="summary.id" />
       <MsrCard :club-id="summary.id" />
