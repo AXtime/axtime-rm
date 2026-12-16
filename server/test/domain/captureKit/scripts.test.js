@@ -19,6 +19,7 @@ test('each timer gets the scripts it can do', () => {
     'on-course',
     'faults',
     'clock-wrap',
+    'scoreboard',
   ]);
   assert.deepEqual(ids(scriptsFor({ device: 'jacircuits-chrono', splits: 2 })), [
     'basics',
@@ -27,15 +28,17 @@ test('each timer gets the scripts it can do', () => {
     'splits',
     'faults',
     'clock-wrap',
+    'scoreboard',
   ]);
   assert.deepEqual(ids(scriptsFor({ device: 'tlink-direct', splits: 0 })), [
     'basics',
     'display',
     'on-course',
     'faults',
+    'scoreboard',
   ]);
   const normal = scriptsFor({ device: 'jacircuits-normal', splits: 0 });
-  assert.deepEqual(ids(normal), ['basics', 'display', 'faults']);
+  assert.deepEqual(ids(normal), ['basics', 'display', 'faults', 'scoreboard']);
   // A Normal timer can't see starts, so there's no reset start step.
   assert.ok(!ids(normal[0].steps).includes('reset-start'));
   assert.deepEqual(scriptsFor({ device: null, splits: 0 }), []);
@@ -96,4 +99,17 @@ test('the console catalogue maps modes to timer types', () => {
     assert.ok(c.buttons.length > 0 || c.note, `${c.id} has buttons or says why not`);
     assert.equal(familyOf(c.modes[0].device) !== undefined, true);
   }
+});
+
+test('scoreboard steps send a time and ask what the board shows, both pad bytes', () => {
+  const steps = SCRIPTS.find((s) => s.id === 'scoreboard')?.steps ?? [];
+  assert.ok(steps.length > 0);
+  for (const step of steps) {
+    assert.equal(step.expect, null, step.id);
+    assert.equal(step.display, true, step.id);
+    assert.ok(step.send && Number.isInteger(step.send.rawMs), step.id);
+  }
+  // A time under 100 s leaves places to pad, sent as RM 2 did (30) and with the digit 0 (48).
+  const short = steps.filter((s) => (s.send?.rawMs ?? 0) < 100_000).map((s) => s.send?.padByte);
+  assert.deepEqual(short, [30, 48]);
 });

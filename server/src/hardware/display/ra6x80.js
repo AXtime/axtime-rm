@@ -22,15 +22,17 @@ export const DIGITS = 6;
  * last digit to the first, PAD_BYTE up to 6 places, then CR LF. 45.123 s → 0x80 "32154" 30 CR LF.
  * Like rm, a time of 1000 s or more sends all 7 digits.
  * @param {number} rawMs
+ * @param {{ padByte?: number }} [options] `padByte` for the empty places (the timer test tries 48,
+ *   the digit '0', to settle PAD_BYTE on a real board)
  * @returns {Uint8Array}
  */
-export function encodeTime(rawMs) {
+export function encodeTime(rawMs, { padByte = PAD_BYTE } = {}) {
   if (!Number.isInteger(rawMs) || rawMs < 0) throw new RangeError(`Not a time in ms: ${rawMs}`);
   // rm formatted seconds with three decimals and dropped the point: 0.5 s → "0500".
   const digits = `${Math.floor(rawMs / 1000)}${String(rawMs % 1000).padStart(3, '0')}`;
   const bytes = [START_BYTE];
   for (const digit of [...digits].reverse()) bytes.push(digit.charCodeAt(0));
-  for (let i = digits.length; i < DIGITS; i++) bytes.push(PAD_BYTE);
+  for (let i = digits.length; i < DIGITS; i++) bytes.push(padByte);
   bytes.push(13, 10);
   return Uint8Array.from(bytes);
 }

@@ -192,6 +192,17 @@ export function markerText(m) {
   return m.kind;
 }
 
+/**
+ * What a scoreboard step found, for a person.
+ * @param {{ sentMs: number, shownMs: number | null, agree: boolean }} board
+ */
+export function scoreboardText(board) {
+  if (board.shownMs === null)
+    return `The scoreboard showed nothing (RM sent ${seconds(board.sentMs)}).`;
+  if (board.agree) return `The scoreboard showed ${seconds(board.shownMs)}, as RM sent it.`;
+  return `The scoreboard showed ${seconds(board.shownMs)}, but RM sent ${seconds(board.sentMs)}.`;
+}
+
 /** Names of the events a step expects or got, for a person. @type {Record<string, string>} */
 const EVENT_NAMES = {
   start: 'start',
@@ -298,7 +309,7 @@ export function sizeText(bytes) {
 
 /**
  * The report saved beside a recording, as a few lines a person can read.
- * @param {{ durationMs?: number, line?: { bytes: number, unreadable: number, portClosed: number, endings: { crlf: number, cr: number, lf: number } }, steps?: Record<string, number>, display?: { readings: number, noTime?: number, agree: number, maxDiffMs: number | null }, timeFrames?: { count: number, agree: number }, clock?: { runs: number, driftPpm: number | null } }} report
+ * @param {{ durationMs?: number, line?: { bytes: number, unreadable: number, portClosed: number, endings: { crlf: number, cr: number, lf: number } }, steps?: Record<string, number>, display?: { readings: number, noTime?: number, agree: number, maxDiffMs: number | null }, scoreboard?: { readings: number, noTime: number, agree: number }, timeFrames?: { count: number, agree: number }, clock?: { runs: number, driftPpm: number | null } }} report
  * @returns {{ label: string, text: string, tone: 'ok' | 'warn' | 'muted' }[]}
  */
 export function reportLines(report) {
@@ -337,6 +348,14 @@ export function reportLines(report) {
       label: 'Display',
       text: `${display.agree} of ${display.readings} readings agree with RM${display.maxDiffMs ? ` (up to ${display.maxDiffMs} ms apart)` : ''}${display.noTime ? `; the display showed no time ${display.noTime === 1 ? 'once' : `${display.noTime} times`}` : ''}`,
       tone: display.agree === display.readings ? 'ok' : 'warn',
+    });
+  }
+  const board = report.scoreboard;
+  if (board?.readings) {
+    out.push({
+      label: 'Scoreboard',
+      text: `showed ${board.agree} of ${board.readings} times as RM sent them${board.noTime ? `; nothing ${board.noTime === 1 ? 'once' : `${board.noTime} times`}` : ''}`,
+      tone: board.agree === board.readings ? 'ok' : 'warn',
     });
   }
   if (report.timeFrames?.count) {

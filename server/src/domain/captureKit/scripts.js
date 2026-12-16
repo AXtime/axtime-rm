@@ -36,6 +36,9 @@
  * @property {number} [waitMs] the page counts this long down before Done is offered
  * @property {boolean} [display] ask for the time the timer's own display shows
  * @property {boolean} [beforeWrap] start only when the clock is about to wrap (the page says when)
+ * @property {{ rawMs: number, padByte: number }} [send] RM sends this time to an RA6X80 scoreboard
+ *   on the timer's port when the step begins (`padByte` in the empty places on the left: 30 as
+ *   RM 2 sent, or 48, the digit 0)
  *
  * @typedef {object} Script
  * @property {string} id
@@ -202,6 +205,39 @@ export const SCRIPTS = [
         text: 'When RM says the clock is about to wrap, start a car, then finish it after the wrap.',
         expect: [RUN],
         beforeWrap: true,
+      },
+    ],
+  },
+  {
+    id: 'scoreboard',
+    title: 'Scoreboard',
+    about:
+      'Only with a Race America RA6X80 scoreboard wired to the timer: whether it shows the times RM sends it.',
+    minutes: 2,
+    // RM 2 padded short times with byte 30, not the digit 0 (hardware/display/ra6x80.js
+    // PAD_BYTE); the last two steps send a time under 100 s both ways to settle which a board
+    // shows cleanly.
+    steps: [
+      {
+        id: 'long-time',
+        text: 'RM just sent 123.456 to the scoreboard. Press Done, then type what the board shows.',
+        expect: null,
+        send: { rawMs: 123_456, padByte: 30 },
+        display: true,
+      },
+      {
+        id: 'short-time',
+        text: 'RM just sent 45.123, the way RM 2 did. If the board shows anything odd on the left, use Something else happened and say what; otherwise press Done and type what it shows.',
+        expect: null,
+        send: { rawMs: 45_123, padByte: 30 },
+        display: true,
+      },
+      {
+        id: 'short-time-zeros',
+        text: 'RM just sent 45.123 again, with zeros on the left. If the board shows anything odd, use Something else happened; otherwise press Done and type what it shows.',
+        expect: null,
+        send: { rawMs: 45_123, padByte: 48 },
+        display: true,
       },
     ],
   },

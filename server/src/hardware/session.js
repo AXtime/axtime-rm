@@ -19,8 +19,9 @@ import {
   judgeCapture,
   RECORD_BUTTON,
 } from '../domain/captureKit/judge.js';
-import { scriptsFor } from '../domain/captureKit/scripts.js';
+import { findStep, scriptsFor } from '../domain/captureKit/scripts.js';
 import { CAPTURE_FORMAT, captureLine, parseCapture } from './capture.js';
+import { encodeTime } from './display/ra6x80.js';
 import { emptyFramer } from './framing.js';
 import { decodeChunk } from './parsers/index.js';
 import { openErrorHelp, openPort as openSerialPort } from './ports.js';
@@ -224,6 +225,30 @@ export function createCaptureSessions({
       );
       return false;
     }
+  }
+
+  /**
+   * Sends bytes to the scoreboard on the session's port and records them as written when sent,
+   * so the file has them in order with the step that sent them. A failed write is noted in the
+   * file and the live view; the step goes on, and the volunteer says the board showed nothing.
+   * @param {NonNullable<typeof current>} s
+   * @param {Uint8Array} bytes
+   */
+  function sendToBoard(s, bytes) {
+    const port = s.port;
+    if (!port?.write) return;
+    const t = clock() - s.info.startedAt;
+    if (!append({ t, o: bytes })) return;
+    push({ kind: 'write', t, hex: toHex(bytes) });
+    Promise.resolve(port.write(bytes)).catch((/** @type {unknown} */ err) => {
+      if (current !== s) return;
+      const marker = {
+        kind: 'note',
+        text: `RM could not send to the scoreboard: ${/** @type {Error} */ (err)?.message ?? err}`,
+      };
+      const at = clock() - s.info.startedAt;
+      if (append({ t: at, m: marker })) push({ kind: 'marker', t: at, marker });
+    });
   }
 
   /**
@@ -545,12 +570,19 @@ export function createCaptureSessions({
       const s = current;
       if (!s) throw codeError('conflict', 'No recording is running.');
       if (marker.kind === 'step') checkStep(s, marker);
+      // A scoreboard step sends its time as it begins, so the port must be open to begin it.
+      const send =
+        marker.kind === 'step' && marker.phase === 'begin'
+          ? findStep(String(marker.script), String(marker.step))?.send
+          : undefined;
+      if (send && !s.port?.write) throw codeError('conflict', 'The port is not open right now.');
       const t = clock() - s.info.startedAt;
       if (!append({ t, m: marker })) throw codeError('conflict', 'The recording stopped.');
       s.info.counts.markers += 1;
       push({ kind: 'marker', t, marker });
       if (marker.kind === 'step' && marker.phase === 'begin') {
         s.step = { script: String(marker.script), step: String(marker.step), t };
+        if (send) sendToBoard(s, encodeTime(send.rawMs, { padByte: send.padByte }));
         return { t };
       }
       if (marker.kind === 'step' || marker.kind === 'display') {

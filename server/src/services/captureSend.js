@@ -11,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import { CONSENT_TEXT, EVENT_CONSENT_TEXT } from '../domain/captureKit/terms.js';
+import { sliceCapture } from '../hardware/capture.js';
 import { sideFiles } from '../hardware/session.js';
 
 export { CONSENT_TEXT, EVENT_CONSENT_TEXT };
@@ -133,39 +134,15 @@ export function eventSentFile(eventId) {
 }
 
 /**
- * A raw recording cut to a window: its header (with `capturedAt` moved to the first read kept
- * and `slicedFrom` naming the file) and the reads inside the window, their times counted from
- * the new start. A recording runs until it reaches its size limit, so one file can hold several
- * days, and other clubs' events on this computer; only this event's part leaves it.
+ * A raw recording cut to a window (see `sliceCapture`). A recording runs until it reaches its
+ * size limit, so one file can hold several days, and other clubs' events on this computer; only
+ * this event's part leaves it.
  * @param {string} text the whole `.axtcap`
  * @param {string} name its file name
  * @param {{ from: number, to: number }} window epoch ms
  */
-export function sliceRecording(text, name, { from, to }) {
-  const lines = text.split('\n');
-  const header = JSON.parse(lines[0]);
-  const startMs = Date.parse(header.capturedAt);
-  /** @type {{ t: number, b: string }[]} */
-  const kept = [];
-  for (const line of lines.slice(1)) {
-    /** @type {any} */
-    let read;
-    try {
-      read = JSON.parse(line);
-    } catch {
-      continue; // empty, or still being written
-    }
-    const at = startMs + Number(read?.t);
-    if (Number.isFinite(at) && typeof read.b === 'string' && at >= from && at <= to) {
-      kept.push({ t: at, b: read.b });
-    }
-  }
-  const newStart = Math.max(startMs, from);
-  const out = [
-    JSON.stringify({ ...header, capturedAt: new Date(newStart).toISOString(), slicedFrom: name }),
-    ...kept.map((r) => JSON.stringify({ t: r.t - newStart, b: r.b })),
-  ];
-  return `${out.join('\n')}\n`;
+export function sliceRecording(text, name, window) {
+  return sliceCapture(text, name, window);
 }
 
 /**
