@@ -434,7 +434,7 @@ function securityHeaders(_req, res, next) {
  */
 export function toErrorResponse(err) {
   if (err instanceof HttpError) {
-    return { status: err.status, body: errorBody(err.code, err.message, err.fields) };
+    return { status: err.status, body: errorBody(err.code, err.message, err.fields, err.reason) };
   }
   // Errors raised by express.json() carry a `type`.
   if (err?.type === 'entity.parse.failed') {

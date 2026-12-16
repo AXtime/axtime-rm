@@ -3,12 +3,26 @@
 // Adding, ordering and removing queued cars (phase-04b P4B.1; rm `addQueue`, `addUnknownToQueue`,
 // `reorderQueue`, `deleteQueue`).
 
+import { queueRefusal } from './eligibility.js';
 import { queuedRuns, refuse, renumber, tempId } from './state.js';
 
 /** @typedef {import('./state.js').EventState} EventState */
 /** @typedef {import('./state.js').QueueRun} QueueRun */
 /** @typedef {import('./state.js').QueueParticipant} QueueParticipant */
 /** @typedef {import('./state.js').Refusal} Refusal */
+/** @typedef {import('./eligibility.js').QueueCheck} QueueCheck */
+
+/**
+ * The event's queue check as a refusal, unless someone allowed to has chosen to queue anyway.
+ * @param {QueueCheck | undefined} check
+ * @param {boolean | undefined} override
+ * @param {QueueParticipant | null} participant
+ * @returns {Refusal | null}
+ */
+function checkRefusal(check, override, participant) {
+  const refused = override ? null : queueRefusal(check ?? 'off', participant);
+  return refused ? { ...refuse('conflict', refused.message), reason: refused.reason } : null;
+}
 
 /**
  * Where a new car goes: the end of the line when `afterRunId` is left out, the front (the next car
@@ -59,11 +73,15 @@ function addRun(state, participant, { session, afterRunId }) {
 }
 
 /**
- * Queues a driver, found by participant id or car number. A driver can be in the queue once.
+ * Queues a driver, found by participant id or car number. A driver can be in the queue once, and
+ * must pass the event's queue check (`check`, off when left out) unless `override` is set.
  * @param {EventState} state
- * @param {{ participantId?: number, carNumber?: string, session: number, afterRunId?: number }} args
+ * @param {{ participantId?: number, carNumber?: string, session: number, afterRunId?: number, check?: QueueCheck, override?: boolean }} args
  */
-export function queueAdd(state, { participantId, carNumber, session, afterRunId }) {
+export function queueAdd(
+  state,
+  { participantId, carNumber, session, afterRunId, check, override },
+) {
   const matches =
     participantId !== undefined
       ? state.participants.filter((p) => p.id === participantId)
@@ -77,17 +95,22 @@ export function queueAdd(state, { participantId, carNumber, session, afterRunId 
   if (state.runs.some((r) => r.status === 'Q' && r.participantId === participant.id)) {
     return refuse('conflict', `Car ${participant.carNumber} is already in the queue.`);
   }
+  const refused = checkRefusal(check, override, participant);
+  if (refused) return refused;
   return addRun(state, participant, { session, afterRunId });
 }
 
 /**
  * Queues a car nobody can find, under a placeholder driver ("UNKNOWN DRIVER", car 0XXX, as rm) to
- * be swapped for the right one later.
+ * be swapped for the right one later. Refused when the event only queues registered cars, unless
+ * `override` is set.
  * @param {EventState} state
- * @param {{ session: number, runGroupId: number | null, afterRunId?: number }} args
+ * @param {{ session: number, runGroupId: number | null, afterRunId?: number, check?: QueueCheck, override?: boolean }} args
  * @returns {{ ok: true, state: EventState, runId: number, participantId: number } | Refusal}
  */
-export function queueAddUnknown(state, { session, runGroupId, afterRunId }) {
+export function queueAddUnknown(state, { session, runGroupId, afterRunId, check, override }) {
+  const refused = checkRefusal(check, override, null);
+  if (refused) return refused;
   /** @type {QueueParticipant} */
   const placeholder = {
     id: tempId(state.participants),

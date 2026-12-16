@@ -20,6 +20,7 @@
  * @property {string} numberOfSplits
  * @property {'basic' | 'advanced'} coneCounterMode
  * @property {boolean} uniqueNumberPerClass
+ * @property {import('./queueCheck.js').QueueCheck} queueCheck Who may be queued.
  * @property {string} courseDesigner
  * @property {boolean} [resultsSettled] Only on an event whose results are settled, to reopen them.
  */
@@ -40,7 +41,7 @@ export const RUN_GROUP_COLORS = Object.freeze([
 /**
  * An event as form values, or a new event's defaults.
  * @param {Event | null} event
- * @param {{ seasonId?: number, conePenaltyMs?: number, uniqueNumberPerClass?: boolean, date?: string }} [defaults]
+ * @param {{ seasonId?: number, conePenaltyMs?: number, uniqueNumberPerClass?: boolean, queueCheck?: import('./queueCheck.js').QueueCheck, date?: string }} [defaults]
  * @returns {EventForm}
  */
 export function toEventForm(event, defaults = {}) {
@@ -57,6 +58,7 @@ export function toEventForm(event, defaults = {}) {
     numberOfSplits: String(event?.numberOfSplits ?? 0),
     coneCounterMode: event?.coneCounterMode ?? 'advanced',
     uniqueNumberPerClass: event?.uniqueNumberPerClass ?? defaults.uniqueNumberPerClass ?? false,
+    queueCheck: event?.queueCheck ?? defaults.queueCheck ?? 'off',
     courseDesigner: event?.courseDesigner ?? '',
     // Present but undefined when not settled, so saving a reopened event hides the choice.
     resultsSettled: event?.resultsSettled || undefined,
@@ -115,6 +117,7 @@ export function fromEventForm(form) {
     numberOfSplits: whole('numberOfSplits', form.numberOfSplits, 0, 5, 'Enter 0 to 5'),
     coneCounterMode: form.coneCounterMode,
     uniqueNumberPerClass: form.uniqueNumberPerClass,
+    queueCheck: form.queueCheck,
     courseDesigner: form.courseDesigner.trim(),
     ...(form.resultsSettled === undefined ? {} : { resultsSettled: form.resultsSettled }),
   };

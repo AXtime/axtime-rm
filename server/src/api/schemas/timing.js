@@ -28,11 +28,16 @@ const Stamp = v.optional(v.pipe(v.string(), v.maxLength(20)));
 
 /**
  * Queue a car: by entry, by car number, or as an unknown car. `afterRunId` 0 puts it at the
- * front, an id after that queued car, nothing at the end.
+ * front, an id after that queued car, nothing at the end. `override` queues a car the event's
+ * queue check refuses (not registered, checked in or teched); only timing roles may send it.
  */
+const QueueWhere = {
+  afterRunId: v.optional(v.pipe(v.number(), v.integer())),
+  override: v.optional(v.boolean('Must be true or false')),
+};
 export const QueueAddSchema = v.union(
   [
-    v.object({ participantId: Id, afterRunId: v.optional(v.pipe(v.number(), v.integer())) }),
+    v.object({ participantId: Id, ...QueueWhere }),
     v.object({
       carNumber: v.pipe(
         v.string('Enter a car number'),
@@ -40,9 +45,9 @@ export const QueueAddSchema = v.union(
         v.minLength(1, 'Enter a car number'),
         v.maxLength(10),
       ),
-      afterRunId: v.optional(v.pipe(v.number(), v.integer())),
+      ...QueueWhere,
     }),
-    v.object({ unknown: v.literal(true), afterRunId: v.optional(v.pipe(v.number(), v.integer())) }),
+    v.object({ unknown: v.literal(true), ...QueueWhere }),
   ],
   'Give an entry, a car number or unknown: true',
 );

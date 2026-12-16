@@ -13,6 +13,7 @@ import { participantsRepo } from '../db/repos/participants.js';
 import { runGroupsRepo } from '../db/repos/runGroups.js';
 import { seasonsRepo } from '../db/repos/seasons.js';
 import { sessionsRepo } from '../db/repos/sessions.js';
+import { clubQueueCheck } from '../domain/queue/eligibility.js';
 import { createCombiner } from '../services/combined.js';
 import { SETTLED } from '../services/timing.js';
 import { HttpError } from './errors.js';
@@ -135,7 +136,7 @@ export function eventsRouter({ db, uploadsDir, timing, photoFiles }) {
     if (!club) throw new HttpError('not_found', 'Club not found');
     const event = db.transaction(() => {
       const season = seasonOfClub(clubId, seasonId);
-      // Defaults come from the season (cone penalty) and the club (car numbers).
+      // Defaults come from the season (cone penalty) and the club (car numbers, who may be queued).
       const created = events.create(
         {
           clubId,
@@ -143,6 +144,7 @@ export function eventsRouter({ db, uploadsDir, timing, photoFiles }) {
           ...settings,
           conePenaltyMs: settings.conePenaltyMs ?? season.conePenaltyMs,
           uniqueNumberPerClass: settings.uniqueNumberPerClass ?? club.uniqueNumberPerClass,
+          queueCheck: settings.queueCheck ?? clubQueueCheck(club),
         },
         groups,
       );

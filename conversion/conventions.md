@@ -66,7 +66,7 @@ Security level for the RM server on the club LAN: enough to stop snoopy people a
 
 - JSON over `/api/v1/...`. Resource-style routes: `GET /api/v1/events/:eventId/participants`, `POST /api/v1/events/:eventId/participants`, `PATCH /api/v1/participants/:id`, `DELETE ...`.
 - Every write route validates its body with a shared schema (`server/src/api/schemas/*.js`, using **valibot**, which is small and tree-shakable and runs in the browser too). Invalid input returns 400 with `{ error: { code: 'validation', message, fields } }`.
-- Errors use one shape: `{ error: { code, message } }`, with codes `validation`, `unauthorized`, `forbidden`, `not_found`, `conflict` and `internal`.
+- Errors use one shape: `{ error: { code, message } }`, with codes `validation`, `unauthorized`, `forbidden`, `not_found`, `conflict` and `internal`. Where an app must tell refusals with the same code apart, the error adds `reason`, a fixed word (for example `not_checked_in` when the queue check refuses a car).
 - Every route declares its permission with `requirePermission('event.timing')` and similar (see Phase 1). There are no unguarded write routes.
 - Lists that can grow large (members, runs) support `?limit=&offset=` and return `{ items, total }`.
 - File uploads (course maps, CSV imports) use `multipart/form-data`, parsed with Express 5 plus `busboy`, with size limits.

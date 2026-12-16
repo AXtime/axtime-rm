@@ -28,15 +28,21 @@ async function setup(t) {
   return { url, db, club, other, loginAs };
 }
 
-test('GET /clubs is public and returns only id, name, short name and photos on, sorted by name', async (t) => {
+test('GET /clubs is public and returns only id, name, short name, photos on and queue check, sorted by name', async (t) => {
   const { url, db, club, other } = await setup(t);
   clubsRepo(db).update(club.id, { settings: { photos: { enabled: true } } });
   const res = await apiClient(url).get('/clubs');
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, {
     items: [
-      { id: other.id, name: 'Away Solo', shortName: 'away', photosEnabled: false },
-      { id: club.id, name: 'Home Solo', shortName: 'home', photosEnabled: true },
+      {
+        id: other.id,
+        name: 'Away Solo',
+        shortName: 'away',
+        photosEnabled: false,
+        queueCheck: 'off',
+      },
+      { id: club.id, name: 'Home Solo', shortName: 'home', photosEnabled: true, queueCheck: 'off' },
     ],
   });
 });

@@ -24,6 +24,8 @@ test('a new event form starts from the defaults', () => {
   assert.equal(form.uniqueNumberPerClass, true);
   assert.equal(form.sessions, '1');
   assert.equal(form.coneCounterMode, 'advanced');
+  assert.equal(form.queueCheck, 'off');
+  assert.equal(toEventForm(null, { queueCheck: 'teched' }).queueCheck, 'teched', 'the club’s');
 });
 
 test('fromEventForm converts and checks the numbers', () => {
@@ -37,6 +39,7 @@ test('fromEventForm converts and checks the numbers', () => {
   assert.equal(body.conePenaltyMs, 2500);
   assert.equal(body.sessions, 3);
   assert.equal(body.seasonId, 3);
+  assert.equal(body.queueCheck, 'off');
 
   Object.assign(form, {
     name: '',

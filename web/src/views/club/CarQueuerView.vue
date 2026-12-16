@@ -35,11 +35,14 @@ import {
 import EmptyState from '../../components/EmptyState.vue';
 import OutOfGroupTag from '../../components/OutOfGroupTag.vue';
 import PhotoThumb from '../../components/PhotoThumb.vue';
+import QueueBlockTag from '../../components/QueueBlockTag.vue';
 import RunningClock from '../../components/RunningClock.vue';
 import { resolveEntryCode, SCAN_REFUSALS, scannedCode } from '../../entryCodes.js';
+import { isQueueRefusal, queueBlock } from '../../queueCheck.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
 import { isOutOfGroup } from '../../runGroupCheck.js';
+import { useAuthStore } from '../../stores/auth.js';
 import { useClubsStore } from '../../stores/clubs.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
@@ -53,6 +56,7 @@ const route = useRoute();
 const clubs = useClubsStore();
 const confirm = useConfirmStore();
 const toasts = useToastsStore();
+const auth = useAuthStore();
 const { status } = useConnectionStatus();
 
 const club = computed(() => clubs.byShort(String(route.params.clubShort)));
@@ -137,6 +141,17 @@ const outOfGroupOf = (id) =>
 /** Car photos by entry, for the queue rows (P13.2). */
 const photoByEntry = computed(
   () => new Map(entries.value.map((e) => [e.id, e.vehiclePhotoId ?? null])),
+);
+/**
+ * Why the event's queue check refuses a driver (null: an unknown car), or null when it doesn't.
+ * @param {QueuerEntry | null} entry
+ */
+const blockOf = (entry) => queueBlock(event.value?.queueCheck, entry);
+/** Whoever runs timing (Time Keeper, admins) may queue a refused car anyway; the Car Queuer can't. */
+const canOverride = computed(() =>
+  event.value
+    ? auth.can('timing.manage', { clubId: event.value.clubId, eventId: event.value.id })
+    : false,
 );
 /** @param {QueuerEntry} e */
 const carOf = (e) => [e.carColor, e.carMake, e.carModel].filter(Boolean).join(' ');
@@ -287,22 +302,49 @@ watch(
   () => [found.value.autoAdd, busy.value, refreshing.value],
   () => {
     const match = found.value.autoAdd;
-    if (match && !busy.value && !refreshing.value) add(match);
+    // A car the queue check refuses waits for a tap, which says why (its card shows it too).
+    if (match && !busy.value && !refreshing.value && !blockOf(match)) add(match);
   },
 );
 
 /**
- * @param {QueuerEntry | null} entry `null` queues an unknown car.
- * @param {{ scanned?: boolean }} [options] A scan has already taken its text off the screen, so
- *   what is there now (the next scan coming in) stays.
+ * Asks whoever may override to queue a car the queue check refuses; tells anyone else why not.
+ * @param {QueuerEntry | null} entry
+ * @param {string} message Why it is refused.
+ * @returns {Promise<boolean>} Whether to queue it anyway.
  */
-async function add(entry, { scanned = false } = {}) {
+async function overrideCheck(entry, message) {
+  if (!canOverride.value) {
+    toasts.push(message, { kind: 'error', timeoutMs: 8000 });
+    return false;
+  }
+  return confirm.ask({
+    title: entry ? `Queue #${entry.carNumber} anyway?` : 'Queue an unknown car anyway?',
+    message,
+    confirmLabel: 'Queue anyway',
+  });
+}
+
+/**
+ * @param {QueuerEntry | null} entry `null` queues an unknown car.
+ * @param {{ scanned?: boolean, override?: boolean }} [options] A scan has already taken its text
+ *   off the screen, so what is there now (the next scan coming in) stays. `override` queues a car
+ *   the event's queue check refuses (the Time Keeper's choice).
+ */
+async function add(entry, { scanned = false, override = false } = {}) {
   const current = event.value;
   if (!current || busy.value) return;
+  const block = override ? null : blockOf(entry);
+  if (block) {
+    if (await overrideCheck(entry, block.message)) await add(entry, { scanned, override: true });
+    return;
+  }
   busy.value = true;
   const at = keepInsertion(queue.value, insertAt.value, pendingIds.value);
-  const where = at === null ? {} : { afterRunId: at };
+  const where = { ...(at === null ? {} : { afterRunId: at }), ...(override ? { override } : {}) };
   const submitted = entry && !scanned ? text.value : '';
+  /** @type {unknown} */
+  let refused = null;
   try {
     const result = await timingApi.queueAdd(
       current.id,
@@ -324,9 +366,14 @@ async function add(entry, { scanned = false } = {}) {
       action: { label: 'Undo', run: () => undo(result.runId) },
     });
   } catch (err) {
-    toasts.error(err);
+    // Checked in or out since the list loaded: the server's answer is the one that counts.
+    if (!override && isQueueRefusal(err)) refused = err;
+    else toasts.error(err);
   } finally {
     busy.value = false;
+  }
+  if (refused instanceof Error && (await overrideCheck(entry, refused.message))) {
+    await add(entry, { scanned, override: true });
   }
 }
 
@@ -465,7 +512,7 @@ async function scan() {
     toasts.push(SCAN_REFUSALS[result.kind], {
       kind: 'error',
       timeoutMs: 6000,
-      ...(result.kind === 'not-registered'
+      ...(result.kind === 'not-registered' && (!blockOf(null) || canOverride.value)
         ? { action: { label: 'Queue unknown car', run: () => add(null) } }
         : {}),
     });
@@ -484,7 +531,7 @@ async function scan() {
     toasts.push(`Still queuing the last car. Scan #${entry.carNumber} again`, { kind: 'error', timeoutMs: 6000 });
     return;
   }
-  flash('ok');
+  flash(blockOf(entry) ? 'bad' : 'ok');
   await add(entry, { scanned: true });
 }
 
@@ -563,12 +610,12 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
           <ul class="matches" data-testid="matches" aria-live="polite">
             <li v-for="m in found.matches" :key="m.id">
-              <button class="match" type="button" :disabled="busy" @click="add(m)">
+              <button class="match" :class="{ blocked: blockOf(m) }" type="button" :disabled="busy" @click="add(m)">
                 <span class="stripe" :style="{ background: groupOf(m.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                 <strong class="num">{{ m.carNumber }}</strong>
                 <PhotoThumb :photo-id="m.vehiclePhotoId ?? null" />
                 <span class="who">
-                  {{ m.firstName }} {{ m.lastName }}
+                  <span>{{ m.firstName }} {{ m.lastName }} <QueueBlockTag v-if="blockOf(m)" :block="blockOf(m)" /></span>
                   <span class="muted small">{{ m.className }}<template v-if="carOf(m)"> · {{ carOf(m) }}</template><template v-if="groupOf(m.runGroupId)"> · {{ groupOf(m.runGroupId)?.label || groupOf(m.runGroupId)?.name }}</template></span>
                 </span>
               </button>
@@ -602,7 +649,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
             <button class="key" type="button" aria-label="Delete last" @click="backspace"><Delete :size="24" aria-hidden="true" /></button>
           </div>
 
-          <button class="btn unknown" type="button" :disabled="busy" @click="add(null)">
+          <button v-if="!blockOf(null) || canOverride" class="btn unknown" type="button" :disabled="busy" @click="add(null)">
             <UserRoundPlus :size="18" aria-hidden="true" /> Unknown car
           </button>
         </div>
@@ -798,6 +845,10 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 .match {
   cursor: pointer;
 }
+.match.blocked {
+  border-style: dashed;
+}
+
 .stripe {
   flex: none;
   align-self: stretch;

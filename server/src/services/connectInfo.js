@@ -28,6 +28,8 @@ export const CAPABILITIES = Object.freeze([
   // Photos (P13): car photos on the desks (P13.2) and event photo uploads + approval (P13.4–P13.5).
   'car-photos',
   'event-photos',
+  // Who may be queued: refusals carry `error.reason`, and `override: true` queues anyway.
+  'queue-check',
 ]);
 
 /**
