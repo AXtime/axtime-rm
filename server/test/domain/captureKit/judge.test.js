@@ -223,7 +223,7 @@ test('judges every step of a capture, with the display reading and button outcom
   const report = buildReport(session, timeline, steps);
   assert.deepEqual(report.steps, { matched: 3, mismatch: 0, recorded: 1, skipped: 2 });
   assert.deepEqual(report.line.endings, { crlf: 5, cr: 0, lf: 0 });
-  assert.deepEqual(report.display, { readings: 1, agree: 0, maxDiffMs: 3 });
+  assert.deepEqual(report.display, { readings: 1, noTime: 0, agree: 0, maxDiffMs: 3 });
   // The Chrono display frame says 45.223, as RM worked out.
   assert.deepEqual(report.timeFrames, { count: 1, agree: 1 });
   // 45,223 ms on the timer against 45,223 ms between the reads: no drift.
@@ -293,4 +293,44 @@ test('a display reading goes with the run it was typed after, not a later one', 
   const steps = judgeCapture(c, decodeTimeline(c));
   assert.deepEqual(steps[0].display, { displayMs: 45_000, rmMs: 45_000, diffMs: 0 });
   assert.equal(steps[1].display, undefined);
+});
+
+test('a display that showed no time is kept as such', () => {
+  const c = capture(
+    {},
+    [
+      [2_000, 'A100000\r\n'],
+      [47_223, 'B145223\r\n'],
+    ],
+    [
+      [1_000, begin('display', 'run-1')],
+      [48_000, end('display', 'run-1')],
+      [49_000, { kind: 'display', script: 'display', step: 'run-1', ms: null }],
+    ],
+  );
+  const timeline = decodeTimeline(c);
+  const steps = judgeCapture(c, timeline);
+  assert.deepEqual(steps[0].display, { displayMs: null, rmMs: 45_223, diffMs: null });
+  assert.deepEqual(buildReport(c, timeline, steps).display, {
+    readings: 1,
+    noTime: 1,
+    agree: 0,
+    maxDiffMs: null,
+  });
+});
+
+test('after the port closes, a finish never pairs with a car that started before it', () => {
+  const c = capture(
+    {},
+    [
+      [1_000, 'A100000\r\n'],
+      [9_000, 'B145223\r\n'],
+    ],
+    [[5_000, { kind: 'port', state: 'closed' }]],
+  );
+  const events = decodeTimeline(c).flatMap((e) => e.events);
+  assert.deepEqual(
+    events.map((e) => (e.type === 'warning' ? e.code : e.type)),
+    ['start', 'finish_without_start'],
+  );
 });

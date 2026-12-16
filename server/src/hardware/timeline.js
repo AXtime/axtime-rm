@@ -17,8 +17,9 @@ import { applyMessage, createTimer } from './timer.js';
 export function decodeTimeline(capture) {
   const { device, splits } = capture.header;
   if (!device) return [];
-  // A port that closed (unplugged) starts with an empty framer when it opens again, as in the
-  // capture session, so a frame cut short doesn't run into the next one.
+  // A port that closed (unplugged) starts with an empty framer and timer when it opens again, as
+  // in the capture session and the hardware manager: a frame cut short doesn't run into the next
+  // one, and a finish after the replug never pairs with a car that started before it.
   const closes = capture.markers
     .filter((m) => m.marker.kind === 'port' && m.marker.state === 'closed')
     .map((m) => m.t);
@@ -30,6 +31,7 @@ export function decodeTimeline(capture) {
   for (const chunk of capture.chunks) {
     while (nextClose < closes.length && closes[nextClose] < chunk.t) {
       framer = emptyFramer();
+      timer = createTimer({ device, splitCount: splits });
       nextClose += 1;
     }
     const decoded = decodeChunk(device, framer, chunk.bytes);

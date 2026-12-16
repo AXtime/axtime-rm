@@ -71,7 +71,10 @@ watch(
   () => [form.value.console, form.value.consoleMode],
   () => {
     const mode = chosenConsole.value?.modes.find((m) => m.id === form.value.consoleMode);
+    // A console with its mode left at "Not sure" is recorded raw, not read as whatever timer
+    // type the form had before.
     if (mode) form.value.device = mode.device ?? '';
+    else if (chosenConsole.value) form.value.device = '';
   },
 );
 const showGuided = ref(false);

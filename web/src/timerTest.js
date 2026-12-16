@@ -184,7 +184,9 @@ export function markerText(m) {
     const how = { done: 'done', skipped: 'skipped', other: 'something else happened' };
     return `Step ${how[/** @type {'done' | 'skipped' | 'other'} */ (m.outcome)] ?? m.outcome}${m.note ? `: ${m.note}` : ''}`;
   }
-  if (m.kind === 'display') return `Display showed ${seconds(m.ms)}`;
+  if (m.kind === 'display') {
+    return typeof m.ms === 'number' ? `Display showed ${seconds(m.ms)}` : 'Display showed no time';
+  }
   return m.kind;
 }
 

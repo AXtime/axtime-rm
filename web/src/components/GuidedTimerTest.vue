@@ -149,6 +149,17 @@ async function sendDisplay() {
   askDisplay.value = null;
 }
 
+/** The volunteer's answer that the display showed nothing is recorded too: it tells a missing
+ * time apart from a question left unanswered. */
+async function sendNoDisplay() {
+  const target = askDisplay.value;
+  if (!target) return;
+  const res = await send({ kind: 'display', ...target, ms: null });
+  if (!res) return;
+  lastResult.value = res.result ?? lastResult.value;
+  askDisplay.value = null;
+}
+
 async function recordButton() {
   const b = button.value;
   if (!b.label.trim()) {
@@ -223,7 +234,7 @@ const recorded = computed(() => props.status.steps.filter((r) => r.script === BU
           :error="displayError"
         />
         <button class="btn btn-primary" type="submit" :disabled="busy">Save</button>
-        <button class="btn" type="button" :disabled="busy" @click="askDisplay = null">It shows no time</button>
+        <button class="btn" type="button" :disabled="busy" data-testid="guided-display-none" @click="sendNoDisplay">It shows no time</button>
       </form>
     </div>
 
