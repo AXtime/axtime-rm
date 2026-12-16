@@ -14,6 +14,7 @@ import FilterChips from '../../components/FilterChips.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import PhotoViewer from '../../components/PhotoViewer.vue';
 import { useEventPage } from '../../composables/useEventPage.js';
+import { useOpenPhoto } from '../../composables/useOpenPhoto.js';
 import { usePhotoStream } from '../../composables/usePhotoStream.js';
 import {
   carsMatching,
@@ -74,8 +75,8 @@ async function approve(ids) {
   }
 }
 
-/** @type {import('vue').Ref<number | null>} */
-const viewing = ref(null);
+// The photo shown large, in the address, so Back closes it.
+const viewing = useOpenPhoto();
 /** @type {import('vue').Ref<{ id: number, carNumber: string, className: string }[]>} */
 const entries = ref([]);
 const edit = reactive({ caption: '', credit: '', typed: '' });

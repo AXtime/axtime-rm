@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- An event photo large (P13.5): the display copy, its caption, credit and cars, arrows (and
      the arrow keys, and a swipe) to the photo before or after it in the list. The approvers'
-     page puts its buttons in the slot. -->
+     page puts its buttons in the slot. It closes with its Close button, a tap outside, Escape,
+     or Back when the page keeps the photo in the address (useOpenPhoto). -->
 <script setup>
 import { ChevronLeft, ChevronRight } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
@@ -80,7 +81,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
-  <AppDialog v-if="photo" v-model:open="open" :title="title">
+  <AppDialog v-if="photo" v-model:open="open" :title="title" closable wide>
     <div ref="area" class="viewer">
       <img class="big" draggable="false" :src="photoUrl(photo.id, 'display')" :alt="photo.caption || title" data-testid="photo-viewer-img" />
     </div>

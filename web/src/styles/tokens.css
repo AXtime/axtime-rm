@@ -51,7 +51,8 @@
   --select-arrow-size: 0.375rem;
   /* Car photo thumbnails on the volunteer lists (P13.2), the size of a tap target. */
   --photo-thumb-size: 44px;
-  --photo-view-max-height: 70dvh;
+  /* The large photo leaves room for the viewer's title, caption and Newer/Older buttons. */
+  --photo-view-max-height: min(70dvh, calc(100dvh - 16rem));
   /* The Demo guide panel on a public demo: docked beside the page on a laptop, a bottom sheet on
      a phone. */
   --demo-guide-width: 22rem;

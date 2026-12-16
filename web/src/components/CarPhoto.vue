@@ -171,7 +171,7 @@ async function remove() {
       <button class="btn" type="button" :disabled="step !== ''" @click="retry"><RotateCw :size="16" aria-hidden="true" /> Try again</button>
     </span>
 
-    <AppDialog v-if="current !== null" v-model:open="viewOpen" :title="`Car ${carNumber}`">
+    <AppDialog v-if="current !== null" v-model:open="viewOpen" :title="`Car ${carNumber}`" closable>
       <img class="big" :src="photosApi.photoUrl(current, 'display')" :alt="`Photo of ${label}`" />
       <div v-if="canTake" class="form-actions">
         <button class="btn" type="button" @click="remove"><Trash2 :size="18" aria-hidden="true" /> Remove</button>
