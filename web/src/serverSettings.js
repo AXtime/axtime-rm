@@ -63,3 +63,18 @@ export function percent({ received, total }) {
 export function isPrerelease(version) {
   return version.includes('-');
 }
+
+/**
+ * The computer's details as plain text, for a bug report (Server settings, This computer).
+ * @param {Pick<import('./api/server.js').ServerInfo, 'version' | 'build' | 'dataDir' | 'node' | 'install' | 'photos'>} info
+ */
+export function supportText(info) {
+  return [
+    `AXti.me RM ${info.version}${info.build ? ` (${info.build.commit}, ${info.build.target})` : ''}`,
+    `Computer: ${computerText(info.install)}`,
+    `Runs: ${runsText(info.install)}`,
+    `Node.js: ${info.node}`,
+    `Data folder: ${info.dataDir}`,
+    `Disk: ${photoUseText(info.photos)}`,
+  ].join('\n');
+}

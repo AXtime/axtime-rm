@@ -118,7 +118,7 @@ const when = (/** @type {number} */ ms) =>
 </script>
 
 <template>
-  <section class="card stack usb" aria-labelledby="usb-title" data-testid="usb-backup">
+  <section id="usb-backup" class="card stack usb" aria-labelledby="usb-title" data-testid="usb-backup">
     <h2 id="usb-title"><Usb :size="20" aria-hidden="true" /> USB live backup</h2>
     <p class="muted">
       Keeps a copy of everything on a USB drive as it happens, so if this computer fails, another
