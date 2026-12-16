@@ -137,7 +137,10 @@ export function createCaptureSender({
   fetch: doFetch = fetch,
   clock = Date.now,
 }) {
-  const base = liveUrl.replace(/\/+$/, '');
+  // Trailing slashes off by hand: a regex here is slow on a long run of slashes (CodeQL).
+  let end = liveUrl.length;
+  while (end > 0 && liveUrl[end - 1] === '/') end -= 1;
+  const base = liveUrl.slice(0, end);
   return {
     enabled,
 
