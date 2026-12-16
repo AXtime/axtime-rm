@@ -59,7 +59,7 @@ onMounted(async () => {
   display: grid;
   gap: var(--space-3);
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
-  margin: 0;
+  margin-bottom: 0;
   padding: 0;
   list-style: none;
 }

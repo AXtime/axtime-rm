@@ -66,7 +66,9 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   // The same settings are on Server settings (this computer's), with the port's speed.
   await page.goto('/server/timer');
   const card = page.getByTestId('server-hardware');
-  await expect(card.getByTestId('server-hardware-state')).toHaveText('Off');
+  // Off shows once, on the switch, with no state pill beside it.
+  await expect(card.getByTestId('hardware-off-note')).toBeVisible();
+  await expect(card.getByTestId('server-hardware-state')).toBeHidden();
   await card.getByLabel('On', { exact: true }).check();
   await expect(card.getByLabel('Speed (baud)')).toHaveValue('9600');
   await card.getByLabel('Speed (baud)').selectOption('19200');

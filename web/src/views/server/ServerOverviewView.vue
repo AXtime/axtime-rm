@@ -247,7 +247,7 @@ onBeforeUnmount(() => clearInterval(timer));
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
   gap: var(--space-4);
-  margin: 0;
+  margin-bottom: 0;
   padding: 0;
   list-style: none;
 }
