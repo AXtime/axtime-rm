@@ -34,6 +34,7 @@ const hardware = ref(null);
 const timerLocked = ref(false);
 /** @type {import('vue').Ref<import('../../api/backups.js').Backup[] | null>} */
 const backups = ref(null);
+const backupsUnread = ref(false);
 /** @type {import('vue').Ref<import('../../api/usbBackup.js').UsbBackupStatus | null>} */
 const usb = ref(null);
 const making = ref(false);
@@ -65,9 +66,11 @@ const tiles = computed(() => {
       {
         key: 'backups',
         title: 'Backups',
-        tile: backups.value
-          ? backupTile(backups.value, now.value)
-          : { tone: 'muted', value: 'Loading…', detail: '' },
+        tile: backupsUnread.value
+          ? { tone: 'muted', value: 'Can’t be read', detail: 'Try again in a moment.' }
+          : backups.value
+            ? backupTile(backups.value, now.value)
+            : { tone: 'muted', value: 'Loading…', detail: '' },
         to: '/server/backups',
         action: 'All backups',
       },
@@ -121,7 +124,9 @@ async function loadHardware() {
 async function loadBackups() {
   if (!owner.value) return;
   const [list, status] = await Promise.allSettled([backupsApi.listBackups(), usbApi.getUsbBackup()]);
-  backups.value = list.status === 'fulfilled' ? list.value.items : [];
+  // A failed read must not look like "No backups yet".
+  backupsUnread.value = list.status === 'rejected';
+  if (list.status === 'fulfilled') backups.value = list.value.items;
   usb.value = status.status === 'fulfilled' ? status.value.status : null;
 }
 

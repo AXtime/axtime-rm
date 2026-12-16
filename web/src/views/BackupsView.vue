@@ -4,6 +4,7 @@
 <script setup>
 import { Download, FileUp, HardDriveDownload, RotateCcw } from '@lucide/vue';
 import { computed, nextTick, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import * as backupsApi from '../api/backups.js';
 import { ApiError } from '../api/client.js';
 import * as cloudApi from '../api/cloudBackups.js';
@@ -21,6 +22,7 @@ import { useUsbBackupStore } from '../stores/usbBackup.js';
 
 const toasts = useToastsStore();
 const usb = useUsbBackupStore();
+const route = useRoute();
 const clubs = useClubsStore();
 onMounted(() => clubs.load().catch(() => {}));
 
@@ -63,7 +65,15 @@ async function load() {
     loading.value = false;
   }
 }
-onMounted(load);
+// The Overview's USB tile links to #usb-backup: once the list above it has loaded and the page
+// has its height, bring the card into view (the router doesn't scroll to anchors by itself).
+onMounted(async () => {
+  await load();
+  if (route.hash === '#usb-backup') {
+    await nextTick();
+    document.getElementById('usb-backup')?.scrollIntoView({ block: 'start' });
+  }
+});
 
 async function makeOne() {
   busy.value = true;
