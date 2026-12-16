@@ -5,7 +5,7 @@
   as the results page links them); a photo opens large, with arrows and swipes to the next.
 -->
 <script setup>
-import { ImagePlus, X } from '@lucide/vue';
+import { Camera, ImagePlus, Images, X } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import * as participantsApi from '../../api/participants.js';
@@ -13,6 +13,7 @@ import * as photosApi from '../../api/photos.js';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import PhotoViewer from '../../components/PhotoViewer.vue';
+import SearchField from '../../components/SearchField.vue';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { useOpenPhoto } from '../../composables/useOpenPhoto.js';
 import { usePhotoStream } from '../../composables/usePhotoStream.js';
@@ -101,6 +102,24 @@ const hasMore = computed(() =>
       ? live.more.value
       : olderMore.value,
 );
+/** "12 photos", "3 photos of #42 SS": what's on the page now (older pages load on demand). */
+const countText = computed(() => {
+  const n = shown.value.length;
+  const photos = `${n} ${n === 1 ? 'photo' : 'photos'}`;
+  if (carId.value !== null) return car.value ? `${photos} of #${car.value.carNumber}` : photos;
+  return hasMore.value ? `Newest ${photos}` : photos;
+});
+/** A typed number that matches no car, so the box says so instead of doing nothing. */
+const noMatch = computed(() => typed.value.trim() !== '' && matches.value.length === 0);
+/** How many car tags a tile shows before "+N" (a group shot can have many). */
+const TILE_TAGS = 3;
+
+/** @param {import('../../api/photos.js').EventPhoto} p */
+function tileLabel(p) {
+  const cars = p.cars.map((c) => `#${c.carNumber}`).join(' ');
+  return p.caption || (cars ? `Photo of ${cars}` : 'Photo');
+}
+
 // The photo shown large, in the address, so Back closes it.
 const viewing = useOpenPhoto();
 
@@ -190,44 +209,70 @@ watch([carId, eventId], loadCar, { immediate: true });
         :back-label="event.name"
       >
         <template #actions>
-          <RouterLink class="btn" :to="`/c/${club.shortName}/events/${event.id}/photos/upload`">
+          <RouterLink class="btn btn-primary" :to="`/c/${club.shortName}/events/${event.id}/photos/upload`">
             <ImagePlus :size="18" aria-hidden="true" /> Send photos
           </RouterLink>
         </template>
       </PageHeader>
 
-      <div class="filter">
-        <template v-if="carId !== null">
-          <span class="chip" data-testid="photo-filter">
-            {{ car ? `#${car.carNumber} ${car.className}` : 'One car' }}
-            <button class="icon-btn" type="button" aria-label="Show every photo" @click="filterBy(null)">
-              <X :size="16" aria-hidden="true" />
+      <search class="gallery-tools" aria-label="Find a car's photos">
+        <div class="gallery-find">
+          <template v-if="carId !== null">
+            <span class="car-chip" data-testid="photo-filter">
+              <Camera :size="16" aria-hidden="true" />
+              {{ car ? `#${car.carNumber} ${car.className}` : 'One car' }}
+              <button class="icon-btn" type="button" aria-label="Show every photo" @click="filterBy(null)">
+                <X :size="16" aria-hidden="true" />
+              </button>
+            </span>
+          </template>
+          <template v-else>
+            <SearchField
+              v-model="typed"
+              class="gallery-search"
+              label="Car number"
+              placeholder="Car number"
+              inputmode="numeric"
+              @keydown.enter="matches.length === 1 && filterBy(matches[0].id)"
+            />
+            <button v-for="m in matches" :key="m.id" class="btn" type="button" @click="filterBy(m.id)">
+              {{ m.carNumber }} · {{ m.className }}
             </button>
-          </span>
-        </template>
-        <template v-else>
-          <label for="gallery-car">Car number</label>
-          <input id="gallery-car" v-model="typed" inputmode="numeric" autocomplete="off" />
-          <button v-for="m in matches" :key="m.id" class="btn" type="button" @click="filterBy(m.id)">
-            {{ m.carNumber }} · {{ m.className }}
-          </button>
-        </template>
-      </div>
+            <span v-if="noMatch" class="muted">No car #{{ typed.trim() }} at this event.</span>
+          </template>
+        </div>
+        <p v-if="shown.length > 0" class="muted gallery-count" data-testid="gallery-count">{{ countText }}</p>
+      </search>
 
       <p v-if="!live.loaded.value && carId === null" class="muted">Loading…</p>
       <EmptyState
         v-else-if="shown.length === 0 && !busy"
+        :icon="Images"
         :title="carId !== null ? 'No photos of this car yet' : 'No photos yet'"
-        text="Photos show here once they are approved."
-      />
+        :text="
+          carId !== null
+            ? 'Photos tagged with this car show here once they are approved.'
+            : 'Took pictures today? Send them with Send photos. They show here once they are approved.'
+        "
+      >
+        <button v-if="carId !== null" class="btn" type="button" @click="filterBy(null)">Show every photo</button>
+      </EmptyState>
       <ul v-else class="grid" data-testid="gallery">
         <li v-for="p in shown" :key="p.id">
-          <button class="tile" type="button" :aria-label="p.caption || `Photo ${p.cars.map((c) => `#${c.carNumber}`).join(' ')}`" @click="viewing = p.id">
+          <button class="tile" type="button" :aria-label="tileLabel(p)" @click="viewing = p.id">
             <img :src="photosApi.photoUrl(p.id, 'thumb')" alt="" loading="lazy" decoding="async" />
+            <span v-if="p.cars.length > 0" class="tile-tags" aria-hidden="true">
+              <span v-for="c in p.cars.slice(0, TILE_TAGS)" :key="c.participantId" class="tile-tag">#{{ c.carNumber }}</span>
+              <span v-if="p.cars.length > TILE_TAGS" class="tile-tag">+{{ p.cars.length - TILE_TAGS }}</span>
+            </span>
+            <span v-if="p.caption || p.credit" class="tile-caption" aria-hidden="true">
+              <span v-if="p.caption" class="tile-caption-text">{{ p.caption }}</span>
+              <span v-if="p.credit" class="tile-credit">Photo: {{ p.credit }}</span>
+            </span>
           </button>
         </li>
       </ul>
-      <div v-if="hasMore" class="form-actions">
+      <div v-if="hasMore" class="gallery-more">
         <button class="btn" type="button" :disabled="busy" @click="loadMore">
           {{ busy ? 'Loading…' : 'Show older photos' }}
         </button>
@@ -239,48 +284,135 @@ watch([carId, eventId], loadCar, { immediate: true });
 </template>
 
 <style scoped>
-.filter {
+/* Search on the left, the count on the right; they stack on a phone. */
+.gallery-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-3);
+  background: var(--color-surface);
+}
+.gallery-find {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
 }
-.filter label {
-  font-weight: 600;
+.gallery-search {
+  width: 14rem;
+  max-width: 100%;
 }
-.filter input {
-  width: 8rem;
+.gallery-count {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
-.chip {
+.car-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-2);
+  gap: var(--space-2);
+  min-height: var(--tap-target);
+  padding-inline: var(--space-3) var(--space-1);
+  border: var(--border-width) solid var(--color-accent);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  font-weight: 600;
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--photo-thumb-size), 1fr));
-  gap: var(--space-1);
-  margin: 0;
+  grid-template-columns: repeat(auto-fill, minmax(var(--photo-tile-min), 1fr));
+  gap: var(--space-2);
+  /* Only the sides and bottom: the page's .stack spaces it from the search bar above. */
+  margin-inline: 0;
+  margin-bottom: 0;
   padding: 0;
   list-style: none;
 }
+@media (min-width: 60rem) {
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(var(--photo-tile-min-wide), 1fr));
+    gap: var(--space-3);
+  }
+}
 .tile {
+  position: relative;
   display: block;
   width: 100%;
   padding: 0;
   border: 0;
   background: var(--color-surface-2);
-  border-radius: var(--radius-1);
+  border-radius: var(--radius-2);
   overflow: hidden;
   cursor: pointer;
+  color: var(--color-photo-label);
+}
+.tile:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: 2px;
 }
 .tile img {
   display: block;
   width: 100%;
-  aspect-ratio: 1;
+  aspect-ratio: 4 / 3;
   object-fit: cover;
+  transition: transform 0.2s ease;
+}
+@media (hover: hover) {
+  .tile:hover img {
+    transform: scale(1.04);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile img {
+    transition: none;
+  }
+}
+/* Car numbers sit on the photo's top corner, readable on any picture. */
+.tile-tags {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.tile-tag {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-photo-tag);
+  font-size: var(--font-size-0);
+  font-weight: 700;
+  line-height: var(--line-height);
+  font-variant-numeric: tabular-nums;
+}
+.tile-caption {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  padding: var(--space-5) var(--space-2) var(--space-2);
+  background: linear-gradient(to top, var(--color-photo-scrim), transparent);
+  font-size: var(--font-size-0);
+  text-align: left;
+}
+.tile-caption-text,
+.tile-credit {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tile-caption-text {
+  font-size: var(--font-size-1);
+  font-weight: 600;
+}
+.tile-credit {
+  opacity: 0.85;
+}
+.gallery-more {
+  display: flex;
+  justify-content: center;
 }
 </style>
