@@ -83,7 +83,7 @@ const current = (to) => (route.path === to ? 'page' : undefined);
   flex: 1;
   min-width: 0;
 }
-/* Phones: the menu scrolls sideways above the page; the occasional jobs stay out of the way. */
+/* Phones: the menu scrolls sideways above the page. */
 @media (max-width: 47.99rem) {
   .server-nav {
     overflow-x: auto;
@@ -93,8 +93,13 @@ const current = (to) => (route.path === to ? 'page' : undefined);
     border-bottom: var(--border-width) solid var(--color-border);
     scrollbar-width: thin;
   }
-  .server-nav .server-nav-more {
-    display: none;
+  /* Both lists in one row that scrolls sideways, the occasional jobs after the main pages. */
+  .server-nav {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .server-nav-more .server-nav-link {
+    color: var(--color-text-muted);
   }
   .server-nav-link[aria-current='page'] {
     box-shadow: inset 0 -3px 0 var(--color-accent);

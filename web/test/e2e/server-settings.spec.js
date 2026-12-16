@@ -41,6 +41,18 @@ test('server settings: the overview, its menu, the data folder, and an update ch
   await expect(page.getByTestId('tile-backups').getByTestId('tile-value')).toContainText('Today, ');
 
   const menu = page.getByRole('navigation', { name: 'Server settings' });
+  // Every page is in the menu, on a phone too (it scrolls sideways there).
+  for (const name of [
+    'Timer',
+    'Backups',
+    'Updates',
+    'Clubs',
+    'Timer test',
+    'Import from RM 2',
+    'Demo club',
+  ]) {
+    await expect(menu.getByRole('link', { name, exact: true })).toBeAttached();
+  }
   await menu.getByRole('link', { name: 'This computer' }).click();
   await expect(page.getByRole('heading', { name: 'This computer', level: 1 })).toBeVisible();
   await expect(page.getByTestId('data-dir')).not.toBeEmpty();
