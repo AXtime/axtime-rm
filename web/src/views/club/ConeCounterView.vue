@@ -194,7 +194,8 @@ async function load() {
 function setQueue(items) {
   queue.value = items;
   const next = new Map(drivers.value);
-  for (const item of items) next.set(item.driver.id, item.driver);
+  // Merged, not replaced: the queue's driver has no car photo, the entry list's has.
+  for (const item of items) next.set(item.driver.id, { ...next.get(item.driver.id), ...item.driver });
   drivers.value = next;
 }
 
