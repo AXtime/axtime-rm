@@ -2,17 +2,14 @@
 <script setup>
 import { Check } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ApiError } from '../../api/client.js';
 import * as hardwareApi from '../../api/hardware.js';
+import HardwareConnectionForm from '../../components/HardwareConnectionForm.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import SelectField from '../../components/SelectField.vue';
 import {
   batteryRows,
-  DISPLAY_OPTIONS,
-  INTERFACE_OPTIONS,
   interfaceLabel,
   logTime,
-  portOptions,
   SPEED_OPTIONS,
   setupSteps,
   sizeText,
@@ -20,6 +17,7 @@ import {
   stateHelp,
   stateLabel,
 } from '../../hardware.js';
+import { useAuthStore } from '../../stores/auth.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
 
@@ -31,6 +29,7 @@ import { useToastsStore } from '../../stores/toasts.js';
 // beside them on a laptop. The Recordings card is where the timer capture kit (P5.9) will go.
 
 const toasts = useToastsStore();
+const auth = useAuthStore();
 const confirm = useConfirmStore();
 
 /** @type {import('vue').Ref<import('../../api/hardware.js').HardwareReply | null>} */
@@ -46,14 +45,7 @@ const showSteps = computed(
   () => status.value?.state !== 'replaying' && steps.value.some((s) => !s.done),
 );
 
-/** @type {import('vue').Ref<import('../../hardware.js').HardwareSettings>} */
-const form = ref({ enabled: false, port: '', interface: '', recordRaw: true, display: '' });
-/** @type {import('vue').Ref<Record<string, string>>} */
-const fields = ref({});
 const busy = ref(false);
-/** @type {import('vue').Ref<{ path: string, manufacturer?: string }[]>} */
-const ports = ref([]);
-const portsNote = ref('');
 
 /** @type {import('vue').Ref<{ name: string, size: number, modifiedAt: number }[]>} */
 const captures = ref([]);
@@ -62,7 +54,6 @@ const replaySpeed = ref('1');
 
 const log = computed(() => (status.value?.log ?? []).slice().reverse());
 const battery = computed(() => batteryRows(status.value?.battery ?? null));
-const portChoices = computed(() => portOptions(ports.value, form.value.port));
 const captureChoices = computed(() => [
   { value: '', label: captures.value.length ? 'Choose a recording' : 'No recordings yet' },
   ...captures.value.map((c) => ({ value: c.name, label: `${c.name} (${sizeText(c.size)})` })),
@@ -95,16 +86,6 @@ function poll() {
   }, 2000);
 }
 
-async function loadPorts() {
-  try {
-    const result = await hardwareApi.listPorts();
-    ports.value = result.ports;
-    portsNote.value = result.error ? `Serial ports can’t be listed: ${result.error}` : '';
-  } catch (err) {
-    portsNote.value = err instanceof Error ? err.message : String(err);
-  }
-}
-
 async function loadCaptures() {
   try {
     captures.value = (await hardwareApi.listCaptures()).items;
@@ -115,8 +96,7 @@ async function loadCaptures() {
 
 onMounted(async () => {
   await refresh();
-  if (reply.value) form.value = { ...reply.value.status.settings };
-  await Promise.all([loadPorts(), loadCaptures()]);
+  await loadCaptures();
   poll();
 });
 onBeforeUnmount(() => {
@@ -135,19 +115,11 @@ async function act(call, done = '') {
     if (done) toasts.success(done);
     return true;
   } catch (err) {
-    if (err instanceof ApiError && err.fields) fields.value = err.fields;
     toasts.error(err instanceof Error ? err.message : String(err));
     return false;
   } finally {
     busy.value = false;
   }
-}
-
-async function save() {
-  fields.value = {};
-  const ok = await act(() => hardwareApi.saveHardware(form.value), 'Hardware settings saved');
-  // After a failed save the form keeps what was typed, so it can be sent again.
-  if (ok && reply.value) form.value = { ...reply.value.status.settings };
 }
 
 async function resetAll() {
@@ -190,7 +162,8 @@ async function startReplay() {
           <p v-if="status.error" class="alert" role="alert">{{ status.error }}</p>
           <p v-if="status.garbled" class="alert" role="alert" data-testid="garbled-hint">
             The timer is sending data that can't be read. Check that the interface below matches the
-            timer, that the timer is set to 9600 baud, and the cable.
+            timer, that the timer and the speed below are both {{ status.settings.baud ?? 9600 }} baud,
+            and the cable.
           </p>
           <dl class="facts">
             <div>
@@ -277,29 +250,18 @@ async function startReplay() {
       </div>
 
       <div class="hw-col hw-side">
-        <form id="connection" class="form card hw-connection" novalidate @submit.prevent="save">
-          <h2>Connection</h2>
-          <label class="check">
-            <input v-model="form.enabled" type="checkbox" />
-            Use timing hardware
-          </label>
-          <SelectField v-model="form.interface" label="Interface" :options="INTERFACE_OPTIONS" :error="fields.interface" />
-          <div class="port-row">
-            <SelectField v-model="form.port" label="Serial port" :options="portChoices" :error="fields.port" />
-            <button class="btn" type="button" @click="loadPorts">Refresh ports</button>
-          </div>
-          <p v-if="portsNote" class="muted">{{ portsNote }}</p>
-          <SelectField v-model="form.display" label="Scoreboard" :options="DISPLAY_OPTIONS" :error="fields.display" />
-          <p class="muted">The scoreboard shows each finish time. It is sent down the timer's cable, so the board must hang off the timer's interface.</p>
-          <label class="check">
-            <input v-model="form.recordRaw" type="checkbox" />
-            Keep recordings of what the timer sends (for replaying a problem later)
-          </label>
-          <p class="muted">Splits come from the live event's settings ({{ live?.numberOfSplits ?? 0 }}).</p>
-          <div class="form-actions">
-            <button class="btn btn-primary" type="submit" :disabled="busy">Save and connect</button>
-          </div>
-        </form>
+        <HardwareConnectionForm
+          :settings="status.settings"
+          :number-of-splits="live?.numberOfSplits ?? 0"
+          :disabled="busy"
+          @busy="(saving) => (busy = saving)"
+          @saved="(next) => (reply = next)"
+        >
+          <p v-if="auth.can('server.manage')" class="muted">
+            Also on <RouterLink to="/server">Server settings</RouterLink>, to set the timer up before
+            an event is live.
+          </p>
+        </HardwareConnectionForm>
 
         <div v-if="battery.length" class="card stack">
           <h2>Batteries</h2>
@@ -508,16 +470,6 @@ async function startReplay() {
 .hint {
   padding-top: var(--space-3);
   border-top: var(--border-width) solid var(--color-border-subtle);
-}
-.port-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: end;
-}
-.port-row > :first-child {
-  flex: 1 1 12rem;
-  min-width: 0;
 }
 .log {
   list-style: none;

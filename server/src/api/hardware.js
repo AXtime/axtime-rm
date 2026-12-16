@@ -3,7 +3,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
+import { can } from '../auth/permissions.js';
 import { auditRepo } from '../db/repos/audit.js';
+import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { machineSettingsRepo, settingsRepo } from '../db/repos/settings.js';
 import { parseCapture } from '../hardware/capture.js';
@@ -16,8 +18,9 @@ import { parseBody } from './validate.js';
 
 /**
  * The hardware API (phase 5, P5.5). The timer is one per install and feeds the live event, so
- * permission is checked against the live event's club; with no live event only the owner may
- * change it.
+ * permission is checked against the live event's club. Its connection settings (port, speed,
+ * interface) belong to this computer and are also on Server settings: with no live event, anyone
+ * with `server.manage` may see and change those, except the demo club's public logins.
  *
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
@@ -32,17 +35,37 @@ export function hardwareRouter({ db, hardware, capturesDir, installId }) {
   const settings = settingsRepo(db);
   const machineSettings = machineSettingsRepo(db, installId);
   const audit = auditRepo(db);
+  const clubs = clubsRepo(db);
 
-  const manage = requirePermission('timing.manage', {
-    resolve: () => {
-      const live = events.getLive();
-      // The demo club's logins are public (docs/demo.md), so while its event is live the
-      // install's real timer stays with the owner.
-      const demo = /** @type {{ clubId?: number } | undefined} */ (settings.get(DEMO_SETTINGS_KEY));
-      if (!live || live.clubId === demo?.clubId) return { clubId: null };
-      return { clubId: live.clubId, eventId: live.id };
-    },
-  });
+  const demoClubId = () =>
+    /** @type {{ clubId?: number } | undefined} */ (settings.get(DEMO_SETTINGS_KEY))?.clubId;
+
+  /** Whose timer it is now: the live event's club, or nobody's (the owner's) with none. */
+  function timerScope() {
+    const live = events.getLive();
+    // The demo club's logins are public (docs/demo.md), so while its event is live the
+    // install's real timer stays with the owner.
+    if (!live || live.clubId === demoClubId()) return { clubId: null };
+    return { clubId: live.clubId, eventId: live.id };
+  }
+
+  const manage = requirePermission('timing.manage', { resolve: timerScope });
+
+  /**
+   * The connection settings, from the event's Hardware page or from Server settings. While an
+   * event is live they are that club's (a change reconnects the timer mid-event); with none,
+   * they are this computer's, so Server settings' admins may set the timer up before race day.
+   * The demo club's admin login is public, so it never gets them.
+   * @type {import('express').RequestHandler}
+   */
+  const configure = (req, res, next) => {
+    const auth = authOf(req);
+    if (auth && !events.getLive() && auth.clubId !== demoClubId() && can(auth, 'server.manage')) {
+      next();
+      return;
+    }
+    manage(req, res, next);
+  };
 
   /** @param {import('express').Request} req @param {string} action @param {unknown} [detail] */
   function record(req, action, detail) {
@@ -61,7 +84,14 @@ export function hardwareRouter({ db, hardware, capturesDir, installId }) {
   const sendStatus = (res) => res.json({ status: hardware.status(), live: liveOf() });
   const liveOf = () => {
     const live = events.getLive();
-    return live ? { id: live.id, name: live.name, numberOfSplits: live.numberOfSplits } : null;
+    if (!live) return null;
+    const club = clubs.getById(live.clubId);
+    return {
+      id: live.id,
+      name: live.name,
+      numberOfSplits: live.numberOfSplits,
+      clubShort: club?.shortName ?? null,
+    };
   };
 
   function captures() {
@@ -86,18 +116,18 @@ export function hardwareRouter({ db, hardware, capturesDir, installId }) {
     return path.join(capturesDir, name);
   }
 
-  router.get('/hardware', manage, (_req, res) => sendStatus(res));
+  router.get('/hardware', configure, (_req, res) => sendStatus(res));
 
   router.get('/hardware/battery', manage, (_req, res) => {
     res.json({ battery: hardware.status().battery });
   });
 
-  router.get('/hardware/ports', manage, async (_req, res) => {
+  router.get('/hardware/ports', configure, async (_req, res) => {
     const result = await hardware.listPorts();
     res.json('error' in result ? { ports: [], error: result.error } : { ports: result.ports });
   });
 
-  router.put('/hardware', manage, async (req, res) => {
+  router.put('/hardware', configure, async (req, res) => {
     const body = parseBody(HardwareSettingsSchema, req.body);
     machineSettings.set(SETTINGS_KEY, body);
     record(req, 'settings', body);

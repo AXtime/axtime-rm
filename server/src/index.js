@@ -297,7 +297,8 @@ export async function startServer({
     getLiveEvent: () => events.getLive(),
     settings: machineSettings,
     log,
-    createRecorder: ({ device, splits }) => createRecorder({ dir: capturesDir, device, splits }),
+    createRecorder: ({ device, splits, baud }) =>
+      createRecorder({ dir: capturesDir, device, splits, baud }),
   });
   // Only when listening on every address: otherwise axtime.local would point phones at a server
   // that isn't listening for them.

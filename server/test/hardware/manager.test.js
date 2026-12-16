@@ -111,13 +111,16 @@ function setup({
   const statuses = [];
   /** @type {string[]} */
   const opened = [];
+  /** @type {number[]} */
+  const bauds = [];
   let failLeft = failures;
   const manager = createHardwareManager({
     timing: /** @type {any} */ (timing),
     getLiveEvent: () => world.live,
     settings: { get: () => ({ ...world.settings }) },
-    openPort: async (path) => {
+    openPort: async (path, { baudRate }) => {
       opened.push(path);
+      bauds.push(baudRate);
       if (failLeft > 0) {
         failLeft--;
         throw new Error('Error: Permission denied, cannot open /dev/ttyUSB0');
@@ -131,7 +134,7 @@ function setup({
     clock: () => 1000,
     onStatus: (s) => statuses.push(s),
   });
-  return { manager, timers, timing, statuses, opened, world };
+  return { manager, timers, timing, statuses, opened, bauds, world };
 }
 
 test('bytes from the timer become timing calls for the live event', async () => {
@@ -157,6 +160,18 @@ test('bytes from the timer become timing calls for the live event', async () => 
     ['reset_start', 7],
   ]);
   assert.equal(manager.status().onCourse, 0);
+});
+
+test('the port opens at the chosen speed, 9600 by default', async () => {
+  const first = setup();
+  await first.manager.start();
+  assert.deepEqual(first.bauds, [9600]);
+  assert.equal(first.manager.status().settings.baud, 9600);
+  await first.manager.stop();
+  const fast = setup({ settings: { baud: 19200 } });
+  await fast.manager.start();
+  assert.deepEqual(fast.bauds, [19200]);
+  await fast.manager.stop();
 });
 
 test('without a live event nothing is recorded and the log says so', async () => {

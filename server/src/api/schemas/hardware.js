@@ -2,6 +2,7 @@
 import * as v from 'valibot';
 import { DEVICES } from '../../hardware/framing.js';
 import { DISPLAYS } from '../../hardware/manager.js';
+import { BAUD, BAUD_RATES } from '../../hardware/ports.js';
 
 // Bodies for the hardware API (phase 5, P5.5).
 
@@ -15,6 +16,8 @@ export const HardwareSettingsSchema = v.strictObject({
   recordRaw: v.boolean('Choose on or off'),
   // Optional, so a page saved before the scoreboard setting existed still saves.
   display: v.optional(v.picklist(DISPLAYS, 'Choose no scoreboard or the RA6X80'), ''),
+  // Optional for the same reason: pages from before it existed read the port at 9600.
+  baud: v.optional(v.picklist(BAUD_RATES, 'Choose a speed from the list'), BAUD),
 });
 
 /** Recordings and captures are plain file names in the captures folder, never paths. */
