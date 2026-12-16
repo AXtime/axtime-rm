@@ -22,6 +22,7 @@ import * as participantsApi from '../../api/participants.js';
 import * as timingApi from '../../api/timing.js';
 import { matchesFor, moveInQueue, moveToIndex, QUEUE_MESSAGES } from '../../carQueuer.js';
 import AppDialog from '../../components/AppDialog.vue';
+import CarColor from '../../components/CarColor.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import OutOfGroupTag from '../../components/OutOfGroupTag.vue';
 import PhotoThumb from '../../components/PhotoThumb.vue';
@@ -34,7 +35,7 @@ import { timerBadge } from '../../hardware.js';
 import { isQueueRefusal, queueBlock } from '../../queueCheck.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
-import { entryCarText, searchEntries } from '../../registration.js';
+import { entryCarModel, entryCarText, searchEntries } from '../../registration.js';
 import {
   ignoreStorageKey,
   isOutOfGroup,
@@ -241,6 +242,11 @@ const driverOf = (participantId) => entryById.value.get(participantId);
 const carText = (participantId) => {
   const p = driverOf(participantId);
   return p ? entryCarText(p) : '';
+};
+/** @param {number} participantId */
+const carModelOf = (participantId) => {
+  const p = driverOf(participantId);
+  return p ? entryCarModel(p) : '';
 };
 /** @param {number} participantId */
 const nameOf = (participantId) => {
@@ -1036,7 +1042,7 @@ function saveKeys() {
               <span class="who">
                 <span class="name">{{ item.driver.firstName }} {{ item.driver.lastName }} <OutOfGroupTag v-if="outOfGroup(item) && groupOf(driverGroupId(item))" :group="groupOf(driverGroupId(item))" :running="runningGroup" /></span>
                 <span class="meta">
-                  <template v-if="index < onCourse.length">On course <RunningClock :start="onCourse[index]" :offset="clockOffset" /> · </template>{{ item.driver.className }}<template v-if="carText(item.participantId)"> · {{ carText(item.participantId) }}</template> · run {{ item.driverRunNumber }}
+                  <template v-if="index < onCourse.length">On course <RunningClock :start="onCourse[index]" :offset="clockOffset" /> · </template>{{ item.driver.className }}<template v-if="carText(item.participantId)"> · {{ carModelOf(item.participantId) }} <CarColor :color="driverOf(item.participantId)?.carColor" /></template> · run {{ item.driverRunNumber }}
                 </span>
               </span>
               <span class="q-actions">
@@ -1076,7 +1082,7 @@ function saveKeys() {
                   <strong class="num">{{ p.carNumber }}</strong>
                   <span class="who">
                     <span class="name">{{ p.firstName }} {{ p.lastName }} <QueueBlockTag v-if="blockOf(p)" :block="blockOf(p)" /></span>
-                    <span class="meta">{{ p.className }}<template v-if="entryCarText(p)"> · {{ entryCarText(p) }}</template> · {{ counted.get(p.id) ?? 0 }} counted</span>
+                    <span class="meta">{{ p.className }}<template v-if="entryCarText(p)"> · {{ entryCarModel(p) }} <CarColor :color="p.carColor" /></template> · {{ counted.get(p.id) ?? 0 }} counted</span>
                   </span>
                 </button>
               </li>

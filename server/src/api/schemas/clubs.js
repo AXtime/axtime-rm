@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as v from 'valibot';
+import { MAX_CAR_COLOR_NAME, MAX_CAR_COLORS } from '../../domain/clubs/carColors.js';
 import { PHOTO_SETTING_CHOICES } from '../../domain/photos/settings.js';
 import { MAX_STATIONS } from '../../domain/workers/stations.js';
 import { ClubShortNameSchema } from './auth.js';
@@ -30,6 +31,28 @@ const StationsSchema = v.pipe(
     'Must be a list of stations',
   ),
   v.maxLength(MAX_STATIONS, `Use at most ${MAX_STATIONS} stations`),
+);
+
+// Car colors (the list car color pickers offer). Tidied by normalizeCarColors after parsing; an
+// empty list means "use the standard list".
+const CarColorsSchema = v.pipe(
+  v.array(
+    v.strictObject(
+      {
+        name: v.pipe(
+          v.string('Must be text'),
+          v.maxLength(MAX_CAR_COLOR_NAME, `Use at most ${MAX_CAR_COLOR_NAME} characters per color`),
+        ),
+        hex: v.pipe(
+          v.string('Must be text'),
+          v.regex(/^#[0-9a-fA-F]{6}$/, 'Use a color like #c62828'),
+        ),
+      },
+      'Unknown color field',
+    ),
+    'Must be a list of colors',
+  ),
+  v.maxLength(MAX_CAR_COLORS, `Use at most ${MAX_CAR_COLORS} colors`),
 );
 
 // Photo settings (phase-13 P13.1): any of them, the rest keep their value.
@@ -66,6 +89,7 @@ export const UpdateClubSchema = v.pipe(
     defaultConePenaltyMs: v.optional(ConePenaltySchema),
     uniqueNumberPerClass: v.optional(Flag),
     workerStations: v.optional(StationsSchema),
+    carColors: v.optional(CarColorsSchema),
     photos: v.optional(PhotoSettingsSchema),
     queueCheck: v.optional(QueueCheckSchema),
   }),

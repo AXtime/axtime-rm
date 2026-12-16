@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { seqAction } from '../../../web/src/realtime/seq.js';
 import {
   byCarNumber,
+  entryCarModel,
   entryCarText,
   filterEntries,
   fromCheckinForm,
@@ -160,6 +161,14 @@ test('entryCarText', () => {
     '2019 Mazda MX-5 (Red)',
   );
   assert.equal(entryCarText(entry({})), '');
+});
+
+test('entryCarModel leaves the color to the swatch', () => {
+  assert.equal(
+    entryCarModel(entry({ carYear: 2019, carMake: 'Mazda', carModel: 'MX-5', carColor: 'Red' })),
+    '2019 Mazda MX-5',
+  );
+  assert.equal(entryCarModel(entry({ carColor: 'Red' })), '');
 });
 
 test('the entry form fills in from a member and checks its fields', () => {

@@ -5,6 +5,7 @@
 import { Plus, Trash2 } from '@lucide/vue';
 import { ref } from 'vue';
 import * as membersApi from '../../../api/members.js';
+import CarColorSelect from '../../../components/CarColorSelect.vue';
 import FormField from '../../../components/FormField.vue';
 import PhotoThumb from '../../../components/PhotoThumb.vue';
 import { blankAddress, blankCar, blankPhone } from '../../../memberForm.js';
@@ -192,7 +193,7 @@ function savedCarAt(car, i) {
           <FormField v-model="car.year" :label="`Car ${i + 1} year`" :error="err(`cars.${i}.year`)" />
           <FormField v-model="car.make" :label="`Car ${i + 1} make`" :error="err(`cars.${i}.make`)" />
           <FormField v-model="car.model" :label="`Car ${i + 1} model`" :error="err(`cars.${i}.model`)" />
-          <FormField v-model="car.color" :label="`Car ${i + 1} color`" :error="err(`cars.${i}.color`)" />
+          <CarColorSelect v-model="car.color" :label="`Car ${i + 1} color`" :error="err(`cars.${i}.color`)" />
         </div>
         <button class="icon-btn remove-car" type="button" :aria-label="`Remove car ${i + 1}`" @click="form.cars.splice(i, 1)">
           <Trash2 :size="16" aria-hidden="true" />

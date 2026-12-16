@@ -360,6 +360,7 @@ For Club Admins.
 - **Member directory** with count, search, **New Member**, **Export** (CSV) and **Import**.
 - **Member record:** first and last name, member number, current email, MotorsportReg ID, dedicated car number, dedicated class and PAX class, club region, mail and email newsletter preferences.
 - Lists on the member record: other email addresses, phone numbers, addresses, sponsors, cars (year, make, model, color), and every event they've entered (with links).
+  - *RM 3:* a car's color is picked from the club's car colors (Club settings).
   - *RM 3:* the event history lists the newest event first, each with the class and car number, best time, class place ("2 of 12"), points and number of runs and cones, and links to that event's results.
 - **Delete member.**
 - **Clean up / Merge:** combine duplicate member records into one. The kept record takes over all event history from the ones removed.
@@ -476,6 +477,7 @@ RM 3 is a rebuild of RM on current technology. It aims to keep every feature abo
 - **Photos (phase 13; guide: [Photos](photos.md)).** Event photos from anyone at the event, approved by club and event admins or the Photographer (an event-day role with its own PIN); an optional Photo PIN for uploads; a printable **photo sign** with a QR code on the Worker PINs page.
 - **Role PINs.** Event-day roles log in with a PIN per role (stored securely, with an expiry, and printable as QR cards) instead of a stored password. Scanning a card logs the phone in. A new PIN logs out whoever used the old one. A PIN sign-in lasts 12 hours (Time Keeper 24) or until the PIN expires, whichever is sooner; the screen warns 30 minutes ahead (Time Keeper 60) with a **Sign in again** button.
 - **Worker stations per club.** The station list is set once in club settings instead of for each event, and the driver check-in sheet can put a driver on a station (shown as assigned until they report at worker check-in).
+- **Car colors per club.** A car's color is picked from the club's list instead of typed (member cars, Registration and Driver check-in). Club admins manage the list in **Club settings**, **Car colors**: names with a swatch, in order (White, Black, Silver, Gray, Red, Blue, Green, Yellow, Orange, Purple, Brown, Tan and Gold to start). The swatch and name show beside the car on Registration, Driver check-in, Tech, the Car Queuer, the Time Keeper queue, Cone Counter tiles, On Course, the Announcer and live results. A color typed in RM 2 or brought in by an import is kept: one the list spells differently ("red", "grey") is matched to it, and any other stays as a choice on that car until someone picks another.
 - **Passwords are stored as one-way hashes.** After moving from RM 2.3, users set a new password.
 - **No automatic upgrades.** RM 3 tells you when a new version is out; you install it yourself.
 - **Moving from RM 2.3.** The install owner imports an RM 2.x backup (clubs, users, members, seasons, events, runs) on the **Import from RM 2** page or with `axtime import-rm`, sees what is in it first, and gets a report of every result RM 3 scores differently and why. See [Moving from RM 2.x](moving-from-rm2.md).

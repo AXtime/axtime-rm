@@ -7,6 +7,7 @@ import { CircleCheck, NotebookPen } from '@lucide/vue';
 import { computed, reactive, ref } from 'vue';
 import * as participantsApi from '../../api/participants.js';
 import AppDialog from '../../components/AppDialog.vue';
+import CarColor from '../../components/CarColor.vue';
 import CarPhoto from '../../components/CarPhoto.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
@@ -14,7 +15,7 @@ import FilterChips from '../../components/FilterChips.vue';
 import FormField from '../../components/FormField.vue';
 import SearchField from '../../components/SearchField.vue';
 import { useEventEntries } from '../../composables/useEventEntries.js';
-import { entryCarText, searchEntries } from '../../registration.js';
+import { entryCarModel, entryCarText, searchEntries } from '../../registration.js';
 import { useToastsStore } from '../../stores/toasts.js';
 
 /** @typedef {import('../../api/participants.js').Participant} Participant */
@@ -117,7 +118,7 @@ async function saveNote(passed) {
             />
             <span class="number">{{ entry.carNumber }}</span>
             <span class="details">
-              <strong>{{ entryCarText(entry) || 'Car not entered' }}</strong>
+              <strong><template v-if="entryCarText(entry)">{{ entryCarModel(entry) }} <CarColor :color="entry.carColor" /></template><template v-else>Car not entered</template></strong>
               <span class="muted">{{ entry.lastName }}, {{ entry.firstName }} · {{ entry.className }}</span>
               <span v-if="entry.techNote" class="note">{{ entry.techNote }}</span>
             </span>

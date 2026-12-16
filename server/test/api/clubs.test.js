@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
+import { DEFAULT_CAR_COLORS } from '../../src/domain/clubs/carColors.js';
 import { aClub, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
@@ -28,7 +29,7 @@ async function setup(t) {
   return { url, db, club, other, loginAs };
 }
 
-test('GET /clubs is public and returns only id, name, short name, photos on and queue check, sorted by name', async (t) => {
+test('GET /clubs is public and returns only id, name, short name, photos on, queue check and car colors, sorted by name', async (t) => {
   const { url, db, club, other } = await setup(t);
   clubsRepo(db).update(club.id, { settings: { photos: { enabled: true } } });
   const res = await apiClient(url).get('/clubs');
@@ -42,6 +43,7 @@ test('GET /clubs is public and returns only id, name, short name, photos on and 
         photosEnabled: false,
         photosOnScreens: false,
         queueCheck: 'off',
+        carColors: DEFAULT_CAR_COLORS,
       },
       {
         id: club.id,
@@ -50,6 +52,7 @@ test('GET /clubs is public and returns only id, name, short name, photos on and 
         photosEnabled: true,
         photosOnScreens: true,
         queueCheck: 'off',
+        carColors: DEFAULT_CAR_COLORS,
       },
     ],
   });
@@ -192,4 +195,57 @@ test('photo settings (phase-13): defaults, partial changes, validation and permi
   const timing = await loginAs('timing');
   const denied = await timing.patch(`/clubs/${club.id}`, { photos: { enabled: false } });
   assert.equal(denied.status, 403);
+});
+
+test('car colors: standard list, own list tidied, back to standard, validation and permission', async (t) => {
+  const { url, club, other, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+
+  const before = await admin.get(`/clubs/${club.id}`);
+  assert.deepEqual(before.body.club.carColors, DEFAULT_CAR_COLORS);
+
+  const own = await admin.patch(`/clubs/${club.id}`, {
+    carColors: [
+      { name: ' Teal ', hex: '#008080' },
+      { name: 'Hot  pink', hex: '#FF69B4' },
+      { name: 'teal', hex: '#000000' },
+      { name: '', hex: '#ffffff' },
+    ],
+  });
+  assert.equal(own.status, 200);
+  const want = [
+    { name: 'Teal', hex: '#008080' },
+    { name: 'Hot pink', hex: '#ff69b4' },
+  ];
+  assert.deepEqual(own.body.club.carColors, want);
+  assert.equal(own.body.club.workerStations.length > 0, true, 'other settings are untouched');
+
+  const list = await apiClient(url).get('/clubs');
+  assert.deepEqual(list.body.items.find((c) => c.id === club.id).carColors, want);
+  assert.deepEqual(
+    list.body.items.find((c) => c.id === other.id).carColors,
+    DEFAULT_CAR_COLORS,
+    'another club keeps its own list',
+  );
+
+  const reset = await admin.patch(`/clubs/${club.id}`, { carColors: [] });
+  assert.deepEqual(reset.body.club.carColors, DEFAULT_CAR_COLORS);
+
+  for (const carColors of [
+    [{ name: 'Red', hex: 'red' }],
+    [{ name: 'Red' }],
+    [{ name: 'x'.repeat(31), hex: '#ff0000' }],
+    [{ name: 'Red', hex: '#ff0000', extra: 1 }],
+    Array.from({ length: 41 }, (_, i) => ({ name: `C${i}`, hex: '#ff0000' })),
+    'Red',
+  ]) {
+    const bad = await admin.patch(`/clubs/${club.id}`, { carColors });
+    assert.equal(bad.status, 400, JSON.stringify(carColors).slice(0, 80));
+  }
+
+  const timing = await loginAs('timing');
+  const denied = await timing.patch(`/clubs/${club.id}`, { carColors: want });
+  assert.equal(denied.status, 403);
+  const elsewhere = await admin.patch(`/clubs/${other.id}`, { carColors: want });
+  assert.equal(elsewhere.status, 403);
 });

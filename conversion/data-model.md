@@ -55,7 +55,7 @@ CREATE TABLE clubs (
   short_name         TEXT NOT NULL UNIQUE,        -- used in URLs, lowercase slug
   unique_number_per_class INTEGER NOT NULL DEFAULT 0,
   default_cone_penalty_ms INTEGER NOT NULL DEFAULT 2000,
-  settings_json      TEXT NOT NULL DEFAULT '{}',   -- { workerStations?: string[] } (P3.7)
+  settings_json      TEXT NOT NULL DEFAULT '{}',   -- { workerStations?: string[] } (P3.7), carColors?: { name, hex }[] (car color list)
   legacy_id          TEXT,
   created_at         INTEGER NOT NULL,
   updated_at         INTEGER NOT NULL

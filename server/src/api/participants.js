@@ -82,6 +82,16 @@ const entryFor = (p, { full, queues, showPhoto }) => {
 
 const VALIDATION = 'Please check the highlighted fields';
 
+/** What the queue screens show of a driver (timing.js driverOf): an edit to one resends the queue. */
+const QUEUE_DRIVER_FIELDS = /** @type {const} */ ([
+  'carNumber',
+  'firstName',
+  'lastName',
+  'carColor',
+  'className',
+  'runGroupId',
+]);
+
 /** The most data rows one import takes. */
 const MAX_IMPORT_ROWS = 2000;
 const REQUIRED_MISSING = 'Choose the first name, last name, car number and class columns';
@@ -93,7 +103,7 @@ const REQUIRED_MISSING = 'Choose the first name, last name, car number and class
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {import('../realtime/hub.js').Hub} deps.hub
- * @param {Pick<ReturnType<typeof import('../services/timing.js').createTimingService>, 'publishResults' | 'afterDriverRemoved' | 'recombine' | 'apply'>} [deps.timing]
+ * @param {Pick<ReturnType<typeof import('../services/timing.js').createTimingService>, 'publishResults' | 'publishQueue' | 'afterDriverRemoved' | 'recombine' | 'apply'>} [deps.timing]
  *   Refreshes public results viewers after a change to who is entered (names, numbers, classes,
  *   run groups), rescores after a driver is removed, and combines a multi-day event's days again
  *   after an entry or its link to the day before changed.
@@ -733,6 +743,7 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
       classChanged,
       tagChanged,
       carChanged,
+      queueChanged,
     } = db.transaction(() => {
       const current = participantOf(req);
       const event = eventById(current.eventId);
@@ -796,6 +807,8 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
           (updated.carNumber !== current.carNumber ||
             updated.className !== current.className ||
             updated.photoOptOut !== current.photoOptOut),
+        queueChanged:
+          updated !== null && QUEUE_DRIVER_FIELDS.some((key) => updated[key] !== current[key]),
         carChanged:
           updated !== null &&
           ['carYear', 'carMake', 'carModel', 'carColor'].some(
@@ -813,6 +826,7 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
     // A new class brings a new PAX index and class group: rescore the event (and any later days
     // of a multi-day event) now rather than at its next timed run.
     if (classChanged) timing?.apply(eventId, 'recalc', {}, { actor: actorOf(req) });
+    if (queueChanged) timing?.publishQueue(eventId);
     refreshResults(eventId);
     res.json({ participant, seq });
   });

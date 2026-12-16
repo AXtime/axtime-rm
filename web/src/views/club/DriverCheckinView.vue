@@ -12,6 +12,7 @@ import * as participantsApi from '../../api/participants.js';
 import * as seasonsApi from '../../api/seasons.js';
 import * as workersApi from '../../api/workers.js';
 import AppDialog from '../../components/AppDialog.vue';
+import CarColor from '../../components/CarColor.vue';
 import CarPhoto from '../../components/CarPhoto.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
@@ -22,7 +23,7 @@ import { useEventEntries } from '../../composables/useEventEntries.js';
 import { findByEntryCode, SCAN_REFUSALS } from '../../entryCodes.js';
 import { labelTab } from '../../labelTab.js';
 import { labelUrl } from '../../printables.js';
-import { entryCarText, fromCheckinForm, searchEntries, toEntryForm } from '../../registration.js';
+import { entryCarModel, entryCarText, fromCheckinForm, searchEntries, toEntryForm } from '../../registration.js';
 import { useToastsStore } from '../../stores/toasts.js';
 import { stationBoard } from '../../workers.js';
 import EntryForm from './event/EntryForm.vue';
@@ -289,7 +290,7 @@ async function save({ checkIn, printLabel = false }) {
             <span class="details">
               <strong>{{ entry.lastName }}, {{ entry.firstName }}</strong>
               <span class="muted">
-                {{ entry.className }}<template v-if="entryCarText(entry)"> · {{ entryCarText(entry) }}</template>
+                {{ entry.className }}<template v-if="entryCarText(entry)"> · {{ entryCarModel(entry) }} <CarColor :color="entry.carColor" /></template>
               </span>
               <span v-if="entry.runGroupId !== null" class="group">
                 <span class="dot" :style="{ background: groupById.get(entry.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
