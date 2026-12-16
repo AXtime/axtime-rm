@@ -246,7 +246,30 @@ static void testTraffic() {
   }
 }
 
+// TLink's all-zero start (after a power cycle) is no car, as RM reads it.
+static void testTLinkZeroStartIsNoCar() {
+  Display d;
+  d.reset(Device::TLink);
+  const Frame zero = tlinkStampFrame('A', 0);
+  d.feed(zero.bytes, zero.len, 1000);
+  CHECK(d.onCourse() == 0 && d.warnings() == 1);
+  const Frame start = tlinkStampFrame('A', 5000);
+  const Frame finish = tlinkStampFrame('B', 50000);
+  d.feed(start.bytes, start.len, 5000);
+  d.feed(finish.bytes, finish.len, 50000);
+  CHECK(d.lastMs() == 45000 && d.onCourse() == 0);
+  if (const Scenario *s = find("tlink-direct/errors-and-duplicates")) {
+    Display e;
+    e.reset(s->device);
+    for (uint16_t j = 0; j < s->count; j++) {
+      e.feed(s->blob + s->chunks[j].off, s->chunks[j].len, s->chunks[j].t);
+    }
+    CHECK(e.onCourse() == 0);
+  }
+}
+
 int main() {
+  testTLinkZeroStartIsNoCar();
   testFrames();
   testPlayerReplaysEveryFixture();
   testDisplayReadsFixtures();

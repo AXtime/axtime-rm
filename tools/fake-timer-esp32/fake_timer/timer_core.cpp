@@ -299,6 +299,12 @@ void Display::frame(const uint8_t *f, size_t n, uint32_t nowMs) {
   uint32_t value = 0;
   if (device_ == Device::TLink) {
     if (n == 10 && (f[0] == 'A' || f[0] == 'B') && digits(f + 1, 9, &value)) {
+      if (f[0] == 'A' && value == 0) {
+        // An all-zero start is what TLink sends after a power cycle; RM ignores it (invalid start).
+        warnings_++;
+        strcpy(lastEvent_, "invalid start (0)");
+        return;
+      }
       if (f[0] == 'A') {
         // TLink resends the last start after a sensor error; a repeat of the newest stamp is not
         // a second car.
