@@ -314,7 +314,8 @@ export function createCaptureSessions({
         throw codeError('port', error);
       }
       // The header is written once the port is open, so a port that fails leaves no empty file.
-      writeFileSync(filePath, `${JSON.stringify(header)}\n`);
+      // 'wx' creates the file only if no file has that name, so nothing else's file is overwritten.
+      writeFileSync(filePath, `${JSON.stringify(header)}\n`, { flag: 'wx', mode: 0o600 });
       appendFileSync(filePath, captureLine({ t: 0, m: { kind: 'port', state: 'open' } }));
       log?.info(`capture: recording ${options.port} to ${file}`);
       return /** @type {SessionInfo} */ (info());
