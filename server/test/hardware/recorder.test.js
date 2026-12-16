@@ -18,6 +18,7 @@ test('recordings are .axtcap files a replay can read', (t) => {
   const capture = parseCapture(readFileSync(recorder.file, 'utf8'));
   assert.equal(capture.header.device, 'tlink-direct');
   assert.equal(capture.header.capturedAt, '2026-05-01T09:30:00.000Z');
+  assert.equal(capture.header.baud, 9600);
   assert.deepEqual(
     capture.chunks.map((c) => [c.t, Buffer.from(c.bytes).toString()]),
     [
@@ -25,6 +26,13 @@ test('recordings are .axtcap files a replay can read', (t) => {
       [45000, 'B000046000\r'],
     ],
   );
+});
+
+test('a recording notes the speed the port was read at', (t) => {
+  const dir = tempDir(t);
+  const recorder = createRecorder({ dir, device: 'tlink-direct', baud: 19200 });
+  recorder.write(Buffer.from('A000001000\r'));
+  assert.equal(parseCapture(readFileSync(recorder.file, 'utf8')).header.baud, 19200);
 });
 
 test('recordings rotate at the size limit and only the newest are kept', (t) => {

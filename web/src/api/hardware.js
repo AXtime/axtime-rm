@@ -4,7 +4,7 @@ import { get, post, put } from './client.js';
 // The hardware API (phase 5, P5.5): one timer per install, feeding the live event.
 
 /** @typedef {import('../hardware.js').HardwareStatus} HardwareStatus */
-/** @typedef {{ status: HardwareStatus, live: { id: number, name: string, numberOfSplits: number } | null }} HardwareReply */
+/** @typedef {{ status: HardwareStatus, live: { id: number, name: string, numberOfSplits: number, clubShort: string | null } | null }} HardwareReply */
 
 /** @returns {Promise<HardwareReply>} */
 export const getHardware = () => get('/hardware');

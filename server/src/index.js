@@ -304,7 +304,8 @@ export async function startServer({
     getLiveEvent: () => events.getLive(),
     settings: machineSettings,
     log,
-    createRecorder: ({ device, splits }) => createRecorder({ dir: capturesDir, device, splits }),
+    createRecorder: ({ device, splits, baud }) =>
+      createRecorder({ dir: capturesDir, device, splits, baud }),
   });
   // The timer test's live view and guided test (P5.9) borrow the timer's port when they need it.
   const captureSessions = createCaptureSessions({
