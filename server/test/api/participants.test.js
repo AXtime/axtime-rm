@@ -499,6 +499,28 @@ test('registration changes refresh the public results stream', async (t) => {
   assert.deepEqual((await snapshot).items, [], 'a removed driver goes away');
 });
 
+test('a car color fixed at registration reaches the queue screens', async (t) => {
+  const { db, url, event, loginAs } = await setup(t);
+  const id = aParticipant(db, event.id, { carNumber: '61', carColor: 'Red' });
+  const queuer = await loginAs('queuer');
+  assert.equal((await queuer.post(`/events/${event.id}/queue`, { participantId: id })).status, 201);
+  const viewer = connect(url, { transports: ['websocket'], reconnection: false });
+  t.after(() => viewer.close());
+  await new Promise((resolve) => viewer.once('connect', () => resolve(undefined)));
+  /** @returns {Promise<any>} */
+  const nextSnapshot = () => new Promise((resolve) => viewer.once(EVENTS.QUEUE_INIT, resolve));
+  const first = nextSnapshot();
+  await viewer
+    .timeout(2000)
+    .emitWithAck(EVENTS.STREAM_JOIN, { eventId: event.id, stream: STREAMS.QUEUE });
+  assert.equal((await first).items[0].driver.carColor, 'Red');
+
+  const snapshot = nextSnapshot();
+  const reg = await loginAs('reg');
+  assert.equal((await reg.patch(`/participants/${id}`, { carColor: 'Blue' })).status, 200);
+  assert.equal((await snapshot).items[0].driver.carColor, 'Blue');
+});
+
 test('an entry code finds the entry in its own event only', async (t) => {
   const { db, url, club, season, event, other, loginAs } = await setup(t);
   const repo = participantsRepo(db);

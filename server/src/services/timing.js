@@ -870,7 +870,7 @@ export function createTimingService({ db, hub, clock = Date.now }) {
         if (removedRunIds.length > 0) {
           hub.publish(eventId, STREAMS.RUNS, EVENTS.RUNS_REMOVE, { ids: [...removedRunIds] });
         }
-        hub.publish(eventId, STREAMS.QUEUE, EVENTS.QUEUE_INIT, { items: queueItems(eventId) });
+        this.publishQueue(eventId);
       }
       // A results update only carries changed places, so the removed driver's line needs a new
       // snapshot to go.
@@ -907,6 +907,16 @@ export function createTimingService({ db, hub, clock = Date.now }) {
         }
         return n;
       });
+    },
+
+    /**
+     * Sends the queue stream a fresh snapshot, after a registration edit to a driver the queue
+     * screens show (name, number, class, run group or car color), so they don't keep the old one
+     * until the queue next changes.
+     * @param {number} eventId
+     */
+    publishQueue(eventId) {
+      hub?.publish(eventId, STREAMS.QUEUE, EVENTS.QUEUE_INIT, { items: queueItems(eventId) });
     },
 
     /**
