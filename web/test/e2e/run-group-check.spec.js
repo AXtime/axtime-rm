@@ -55,6 +55,8 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   });
   /** @type {Record<string, number>} */
   const ids = {};
+  /** @type {Record<string, string>} */
+  const codes = {};
   for (const [first, number, group] of [
     ['Avery', '51', red.id],
     ['Blake', '52', blue.id],
@@ -71,7 +73,9 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
         runGroupId: group,
       },
     });
-    ids[number] = (await res.json()).participant.id;
+    const { participant } = await res.json();
+    ids[number] = participant.id;
+    codes[number] = participant.entryCode;
   }
   const queueCar = (/** @type {string} */ number) =>
     api.post(`/api/v1/events/${event.id}/queue`, { data: { participantId: ids[number] } });
@@ -94,6 +98,11 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   ).toContainText('Blue');
   await pad.getByRole('button', { name: '2', exact: true }).click();
   await expect(ask).toContainText(/Blake .* is in the Blue group, but Red is running/);
+  // A car scanned while the question is open is turned away, not lost to its Enter.
+  await page.keyboard.type(codes['53']);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Still queuing the last car. Scan #53 again')).toBeVisible();
+  await expect(ask).toBeVisible();
   await ask.getByRole('button', { name: 'Cancel' }).click();
   await expect(ask).toHaveCount(0);
   await expect(page.getByTestId('typed')).toHaveText('Car number');

@@ -101,6 +101,10 @@ let eventTimer = null;
 const EVENT_REFRESH_MS = 30_000;
 /** A driver list older than this is fetched again when a new search starts. */
 const ENTRIES_FRESH_MS = 5_000;
+/** How long the out-of-run-group question waits for a fresh look at the run group on course. */
+const GROUP_REFRESH_MS = 1_500;
+/** The out-of-run-group question is open (or about to be): a scan then is caught, not lost. */
+const groupAsking = ref(false);
 
 const groupById = computed(() => new Map((event.value?.runGroups ?? []).map((g) => [g.id, g])));
 const runningGroup = computed(() =>
@@ -334,7 +338,8 @@ async function overrideCheck(entry, message) {
  * @returns {Promise<boolean>} Whether to queue it.
  */
 async function groupCheck(entry) {
-  await refreshEvent();
+  // Weak start-line Wi-Fi mustn't hold the line up: after a moment, ask with what the page has.
+  await Promise.race([refreshEvent(), new Promise((done) => setTimeout(done, GROUP_REFRESH_MS))]);
   const other = outOfGroupOf(entry.runGroupId);
   if (!other) return true;
   return confirm.ask({
@@ -354,6 +359,8 @@ async function groupCheck(entry) {
 async function add(entry, { scanned = false, override = false, grouped = false } = {}) {
   const current = event.value;
   if (!current || busy.value) return;
+  // What was typed for this car, before any question: the next car may be typed meanwhile.
+  const submitted = entry && !scanned ? text.value : '';
   // This page's driver list and setting can be a few seconds old, so only someone who may
   // override is asked here; for anyone else the server decides, and its refusal says why.
   const block = override || !canOverride.value ? null : blockOf(entry);
@@ -364,17 +371,18 @@ async function add(entry, { scanned = false, override = false, grouped = false }
     return;
   }
   if (entry && !grouped && outOfGroupOf(entry.runGroupId)) {
-    const submittedNow = scanned ? '' : text.value;
     busy.value = true;
+    groupAsking.value = true;
     let ok = false;
     try {
       ok = await groupCheck(entry);
     } finally {
       busy.value = false;
+      groupAsking.value = false;
     }
     if (!ok) {
       // Not this car: what was typed for it goes, so a one-match number isn't asked about again.
-      text.value = textAfterAdd(text.value, submittedNow);
+      text.value = textAfterAdd(text.value, submitted);
       return;
     }
     grouped = true;
@@ -382,7 +390,6 @@ async function add(entry, { scanned = false, override = false, grouped = false }
   busy.value = true;
   const at = keepInsertion(queue.value, insertAt.value, pendingIds.value);
   const where = { ...(at === null ? {} : { afterRunId: at }), ...(override ? { override } : {}) };
-  const submitted = entry && !scanned ? text.value : '';
   /** @type {unknown} */
   let refused = null;
   /** @type {number | null} */
@@ -588,11 +595,26 @@ function moveInsert(delta) {
   insertAt.value = moveInsertion(queue.value, currentInsert.value, delta);
 }
 
+/**
+ * Whether a key is part of a scan coming in while "Queue anyway?" is open. The question has the
+ * focus, so the scanner's Enter would press its button and the scanned car would be lost; caught
+ * here, the scan is turned away with "Scan again" instead. Entry codes start with "axt".
+ * @param {KeyboardEvent} e
+ */
+function scanDuringGroupQuestion(e) {
+  if (!groupAsking.value || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.key === 'Enter') return scanning.value;
+  // Digits typed for the car being asked about may come before the code.
+  const typed = text.value + e.key;
+  return e.key.length === 1 && (/axt/i.test(typed) || /ax?$/i.test(typed));
+}
+
 /** @param {KeyboardEvent} e */
 function onKey(e) {
   // Leave typing in fields and open dialogs (remove confirmation) alone.
   const target = /** @type {HTMLElement | null} */ (e.target);
-  if (target?.closest('input, textarea, select, dialog, [role="dialog"]')) return;
+  if (target?.closest('input, textarea, select')) return;
+  if (target?.closest('dialog, [role="dialog"]') && !scanDuringGroupQuestion(e)) return;
   // Space and Enter on a focused button, link or the help toggle press it, as usual.
   // But a scanner's Enter ends its code even when a button (Unknown car) still has the focus.
   const scanEnter = e.key === 'Enter' && scanning.value;
