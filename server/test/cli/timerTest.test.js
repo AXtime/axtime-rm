@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
@@ -53,6 +53,14 @@ test('Send to AXti.me follows the real install’s live.axti.me settings', (t) =
   );
   // Read only: nothing was written for the real install.
   assert.equal(existsSync(path.join(cwd, 'none')), false);
+  // Settings that can't be read keep Send off: they may say live.axti.me is turned off.
+  const broken = path.join(cwd, 'broken');
+  mkdirSync(broken);
+  writeFileSync(path.join(broken, 'axtime.config.json'), '{ "liveEnabled": false,');
+  assert.deepEqual(sendSettings({ AXTIME_DATA_DIR: broken }, cwd), {
+    liveUrl: 'https://live.axti.me',
+    enabled: false,
+  });
 });
 
 test('opening the browser on each system', () => {
