@@ -15,7 +15,7 @@ Closes #
 - [ ] Works offline (no external URLs or requests)
 - [ ] UI checked at phone width (if applicable)
 - [ ] `conversion/feature-inventory.md` updated (if an rm feature was ported or dropped)
-- [ ] Docs / plan / CHANGELOG updated (if behaviour or decisions changed)
+- [ ] Docs / plan updated, and a `changelog.d/` entry added instead of editing CHANGELOG.md (if behaviour or decisions changed)
 - [ ] No secrets or real personal data in code, fixtures or screenshots
 
 ## AI assistance

@@ -78,7 +78,8 @@ web/test/e2e/  Playwright
 | ESP32 fake timer (a USB device that sends timer bytes; [tools/fake-timer-esp32](tools/fake-timer-esp32/README.md)): rebuild its data after changing a timer fixture / its logic tests | `node scripts/build-fake-timer.js` / `sh tools/fake-timer-esp32/test/run.sh` |
 | Health report / reset a password from source | `node server/src/cli.js doctor` / `node server/src/cli.js reset-password <user>` |
 | Import an RM 2.x backup (zip or folder; server stopped) | `node server/src/cli.js import-rm <backup> --dry-run` (then without `--dry-run`); in the app: `/import-rm` |
-| Release notes for a tag / pack a built executable | `node scripts/release-notes.js v3.0.0` / `node scripts/package-release.js dist/release/axtime-<ver>-<target> <target>` (a release is a `v*` tag; the CHANGELOG needs a `## [<version>]` section first) |
+| Changelog: waiting entries / move them into CHANGELOG.md in the release PR | `npm run changelog` / `npm run changelog:release -- 3.0.0` (gathers `changelog.d/*.md` under `## [3.0.0] - today` and deletes them; run again after merging `main` into the release PR) |
+| Release notes for a tag / pack a built executable | `node scripts/release-notes.js v3.0.0` / `node scripts/package-release.js dist/release/axtime-<ver>-<target> <target>` (a release is a `v*` tag; the CHANGELOG needs a `## [<version>]` section first, from `npm run changelog:release`) |
 | Benchmarks and real-hardware checks (Pi speed, load test, executable memory) | see [docs/benchmarks.md](docs/benchmarks.md) |
 | Docs site (docs.axti.me) preview / build | `npm ci --prefix docs` once, then `npm run docs:dev` / `npm run docs:build` |
 | Dependency licenses / SPDX headers (both part of `check`) | `npm run check:licenses` / `npm run check:spdx` |
@@ -94,7 +95,7 @@ Gotchas: Biome 2 also formats Markdown, so `biome.json` excludes `*.md` to keep 
 3. **Check rm only for behaviour.** When the plan points to rm files, read them to learn what the feature did. Note the bugs listed in `rm-findings.md` §2 and don't reproduce them.
 4. **Write tests first or alongside.** Domain logic: table-driven `node:test` cases. API: request tests against a server on a random port with a temp database. UI: a Playwright smoke path if the chunk adds a screen.
 5. **Keep the change to the chunk.** Don't refactor unrelated code or reformat files you didn't change. If you notice something else that needs fixing, mention it at the end instead of doing it.
-6. **Update the paperwork:** tick the chunk's rows in `feature-inventory.md`, update their status in `feature-parity.md` (and `docs/features.md` if user-visible behaviour changed), add a `CHANGELOG.md` line under Unreleased, and update the phase plan if what you built differs from it (say why).
+6. **Update the paperwork:** tick the chunk's rows in `feature-inventory.md`, update their status in `feature-parity.md` (and `docs/features.md` if user-visible behaviour changed), add a changelog entry as a new file `changelog.d/<short-name>.<type>.md` (never edit `CHANGELOG.md` itself outside a release PR; see `changelog.d/README.md`), and update the phase plan if what you built differs from it (say why).
 7. **Run `npm run check`** and fix everything it reports.
 8. **Summarize** what you changed, how you tested it, anything you weren't sure about, and any follow-ups.
 
