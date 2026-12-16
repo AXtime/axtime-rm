@@ -43,14 +43,6 @@ test('GET /clubs is public and returns only id, name, short name, photos on, que
         photosEnabled: false,
         photosOnScreens: false,
         queueCheck: 'off',
-      },
-      {
-        id: club.id,
-        name: 'Home Solo',
-        shortName: 'home',
-        photosEnabled: true,
-        photosOnScreens: true,
-        queueCheck: 'off',
         carColors: DEFAULT_CAR_COLORS,
       },
       {
@@ -58,6 +50,7 @@ test('GET /clubs is public and returns only id, name, short name, photos on, que
         name: 'Home Solo',
         shortName: 'home',
         photosEnabled: true,
+        photosOnScreens: true,
         queueCheck: 'off',
         carColors: DEFAULT_CAR_COLORS,
       },
