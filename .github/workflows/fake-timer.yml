@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The ESP32 fake timer (tools/fake-timer-esp32): its logic tested on the runner, and the firmware
+# built for the boards in its README. The built firmware is kept as an artifact, ready to flash
+# from a browser (README, "Flash from a browser").
+name: Fake timer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &paths
+      - tools/fake-timer-esp32/**
+      - server/test/fixtures/hardware/**
+      - scripts/build-fake-timer.js
+      - .github/workflows/fake-timer.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fake-timer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARDUINO_CLI_VERSION: 1.4.1
+  ESP32_CORE_VERSION: 3.3.13
+  ESP32_INDEX: https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+
+jobs:
+  host-test:
+    name: logic tests (host)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh tools/fake-timer-esp32/test/run.sh
+
+  firmware:
+    name: firmware (${{ matrix.board.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - { name: esp32-devkit-v1, fqbn: "esp32:esp32:esp32doit-devkit-v1" }
+          - { name: esp32-s3-native-usb, fqbn: "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install arduino-cli and the ESP32 core
+        run: |
+          mkdir -p "$RUNNER_TEMP/arduino-cli"
+          curl -fsSL "https://github.com/arduino/arduino-cli/releases/download/v${ARDUINO_CLI_VERSION}/arduino-cli_${ARDUINO_CLI_VERSION}_Linux_64bit.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP/arduino-cli"
+          echo "$RUNNER_TEMP/arduino-cli" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/arduino-cli/arduino-cli" core update-index --additional-urls "$ESP32_INDEX"
+          "$RUNNER_TEMP/arduino-cli/arduino-cli" core install "esp32:esp32@${ESP32_CORE_VERSION}" --additional-urls "$ESP32_INDEX"
+      - name: Build
+        run: |
+          arduino-cli compile --fqbn "${{ matrix.board.fqbn }}" --warnings all \
+            --additional-urls "$ESP32_INDEX" --output-dir build tools/fake-timer-esp32/fake_timer
+          ls -l build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fake-timer-${{ matrix.board.name }}
+          path: build/fake_timer.ino.merged.bin
+          if-no-files-found: error
+          retention-days: 30
