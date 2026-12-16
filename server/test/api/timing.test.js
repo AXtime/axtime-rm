@@ -82,6 +82,47 @@ test('queueing: permissions, validation, by number, by entry, unknown car, confl
   );
 });
 
+test('the queue check refuses cars that aren’t ready; the Time Keeper can queue them anyway', async (t) => {
+  const { url, event, ids, loginAs, keeper } = await setup(t);
+  const path = `/events/${event.id}/queue`;
+  const admin = await loginAs('admin');
+  assert.equal(
+    (await admin.patch(`/events/${event.id}`, { queueCheck: 'checked_in' })).status,
+    200,
+  );
+
+  const queuer = await loginAs('queuer');
+  // The Car Queuer sees who is checked in (the rest of the entry stays private).
+  const list = await queuer.get(`/events/${event.id}/participants`);
+  const ada = list.body.items.find((/** @type {any} */ p) => p.id === ids.ada);
+  assert.equal(ada.checkedIn, false);
+  assert.equal(ada.teched, false);
+  assert.equal(ada.notes, undefined);
+  const publicList = await apiClient(url).get(`/events/${event.id}/participants`);
+  assert.equal(publicList.body.items[0].checkedIn, undefined, 'not on the public list');
+
+  const refused = await queuer.post(path, { carNumber: '1' });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error.reason, 'not_checked_in');
+  assert.match(refused.body.error.message, /isn’t checked in/);
+  const unknown = await queuer.post(path, { unknown: true });
+  assert.equal(unknown.status, 409);
+  assert.equal(unknown.body.error.reason, 'not_registered');
+
+  // Only someone who runs timing may override; the Car Queuer is told so.
+  assert.equal((await queuer.post(path, { carNumber: '1', override: true })).status, 403);
+  assert.equal((await queuer.post(path, { carNumber: '1', override: 'yes' })).status, 400);
+  const anyway = await keeper.post(path, { carNumber: '1', override: true });
+  assert.equal(anyway.status, 201);
+  // Check-in moves the timing service's copy of the drivers, so the next add sees it.
+  const reg = await loginAs('reg');
+  assert.equal((await reg.post(`/participants/${ids.bea}/check-in`, { value: true })).status, 200);
+  assert.equal((await queuer.post(path, { carNumber: '2' })).status, 201);
+
+  assert.equal((await admin.patch(`/events/${event.id}`, { queueCheck: 'off' })).status, 200);
+  assert.equal((await queuer.post(path, { unknown: true })).status, 201, 'off again: anyone');
+});
+
 test('reorder and remove: stale lists are refused', async (t) => {
   const { event, loginAs, queue } = await setup(t);
   const [a, b] = await queue('1', '2');

@@ -68,6 +68,7 @@ Status as of 2026-12-06: Phase 0 merged; Phase 1 (#9–#13), Phase 2 (#18–#22)
 | CQ-11 | Help text (queue at most 3 cars) | P4B.4 | Done |
 | CQ-12 | Three layouts (`carqueuer1/2/3`) | P4B.4 | Changed: one screen (P4B open question 1) |
 | CQ-13 | Scan the entry code on a car label (USB or Bluetooth scanner) | Issue #157 | New in RM 3: the scan queues that exact driver; already queued, another event's code or an unknown driver get a clear toast |
+| CQ-14 | Refuse cars that aren't registered, checked in or teched (event setting, club default) | P4B (Chris, 2026-12-16) | New in RM 3: off by default; refused cards carry a tag and a tap says why; the Time Keeper and admins can queue anyway |
 
 ## Cone Counter (`conecounter2.jade`, `conecounter2.js`; older `conecounter`)
 | ID | Feature | RM 3 | Status |

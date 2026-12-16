@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as v from 'valibot';
+import { QUEUE_CHECKS } from '../../domain/queue/eligibility.js';
 
 /** @param {number} min @param {number} max @param {string} message */
 const int = (min, max, message) =>
@@ -14,6 +15,12 @@ const NameSchema = v.pipe(
   v.trim(),
   v.minLength(1, 'Enter a name'),
   v.maxLength(100, 'Use at most 100 characters'),
+);
+
+/** Who may be queued at an event, and the club's choice for new events. */
+export const QueueCheckSchema = v.picklist(
+  QUEUE_CHECKS,
+  'Choose anyone, registered, checked in or checked in and teched',
 );
 
 export const RunGroupSchema = v.object({
@@ -56,6 +63,7 @@ const Settings = {
   numberOfSplits: int(0, 5, 'Enter 0 to 5 splits'),
   coneCounterMode: v.picklist(['basic', 'advanced'], 'Choose basic or advanced'),
   uniqueNumberPerClass: v.boolean('Must be true or false'),
+  queueCheck: QueueCheckSchema,
   courseDesigner: text(100),
 };
 
@@ -72,6 +80,7 @@ export const CreateEventSchema = v.object({
   numberOfSplits: v.optional(Settings.numberOfSplits),
   coneCounterMode: v.optional(Settings.coneCounterMode),
   uniqueNumberPerClass: v.optional(Settings.uniqueNumberPerClass),
+  queueCheck: v.optional(Settings.queueCheck),
   courseDesigner: v.optional(Settings.courseDesigner),
   runGroups: v.optional(RunGroupsSchema),
 });
@@ -90,6 +99,7 @@ export const UpdateEventSchema = v.pipe(
     numberOfSplits: v.optional(Settings.numberOfSplits),
     coneCounterMode: v.optional(Settings.coneCounterMode),
     uniqueNumberPerClass: v.optional(Settings.uniqueNumberPerClass),
+    queueCheck: v.optional(Settings.queueCheck),
     courseDesigner: v.optional(Settings.courseDesigner),
     resultsSettled: v.optional(v.boolean('Must be true or false')),
   }),

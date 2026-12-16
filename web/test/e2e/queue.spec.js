@@ -179,3 +179,99 @@ test('car queuer: a volunteer queues cars by number, name and keyboard, and fixe
   await volunteer.close();
   expect(outsideRequests).toEqual([]);
 });
+
+test('car queuer: an event that queues checked-in cars only refuses the rest; an admin can override', async ({
+  page,
+  browser,
+  outsideRequests,
+}, testInfo) => {
+  const phone = testInfo.project.name === 'phone';
+  const year = phone ? 2039 : 2038;
+  const last = phone ? 'Kphone' : 'Kdesk';
+  await logInAsAdmin(page);
+  await page.goto(`/c/${CLUB.shortName}`);
+  const api = page.request;
+  const clubs = await (await api.get('/api/v1/clubs')).json();
+  const clubId = clubs.items.find((/** @type {any} */ c) => c.shortName === CLUB.shortName).id;
+  const season = (
+    await (await api.post(`/api/v1/clubs/${clubId}/seasons`, { data: { year } })).json()
+  ).season;
+  await api.put(`/api/v1/seasons/${season.id}/classes`, {
+    data: {
+      classes: [{ name: 'SS', paxClass: '', paxIndexE4: 8570, category: '', description: '' }],
+    },
+  });
+  const event = (
+    await (
+      await api.post(`/api/v1/clubs/${clubId}/events`, {
+        data: { seasonId: season.id, name: `Check ${last}`, date: tomorrow() },
+      })
+    ).json()
+  ).event;
+  /** @type {Record<string, number>} */
+  const ids = {};
+  for (const [first, number] of [
+    ['Ellis', '41'],
+    ['Frankie', '42'],
+  ]) {
+    const res = await api.post(`/api/v1/events/${event.id}/participants`, {
+      data: { firstName: first, lastName: last, carNumber: number, className: 'SS' },
+    });
+    ids[number] = (await res.json()).participant.id;
+  }
+  await api.post(`/api/v1/participants/${ids['41']}/check-in`, { data: { value: true } });
+
+  // The setting, on Event setup.
+  const base = `/c/${CLUB.shortName}/events/${event.id}`;
+  await page.goto(`${base}/setup`);
+  await page.getByLabel('Who can be queued').selectOption('checked_in');
+  await page.getByRole('button', { name: 'Save event' }).click();
+  await expect
+    .poll(async () => (await (await api.get(`/api/v1/events/${event.id}`)).json()).event.queueCheck)
+    .toBe('checked_in');
+
+  await page.goto(`${base}/pins`);
+  await page.getByTestId('pin-roles').getByLabel('Car Queuer').check();
+  await page.getByRole('button', { name: 'Make 1 PIN' }).click();
+  const pin = await page
+    .getByTestId('pin-cards')
+    .locator('[data-role="car_queuer"]')
+    .getByTestId('pin')
+    .textContent();
+
+  const volunteer = await browser.newContext({ ...testInfo.project.use });
+  const q = await volunteer.newPage();
+  await q.goto(`${base}/login#role=car_queuer&pin=${pin}`);
+  await expect(q.getByRole('heading', { name: 'Car Queuer', level: 1 })).toBeVisible();
+  const queue = q.getByTestId('queue');
+  const pad = q.getByTestId('pad');
+  const matches = q.getByTestId('matches');
+
+  // 42 isn't checked in: its card says so, it isn't queued at once, and a tap says why.
+  await expect(q.getByRole('button', { name: 'Unknown car' })).toHaveCount(0);
+  await pad.getByRole('button', { name: '4', exact: true }).click();
+  await pad.getByRole('button', { name: '2', exact: true }).click();
+  await expect(matches.getByTestId('queue-block')).toHaveText('Not checked in');
+  await matches.getByRole('button', { name: /Frankie/ }).click();
+  await expect(q.getByTestId('toasts')).toContainText('isn’t checked in');
+  await expect(queue.locator('li.row')).toHaveCount(0);
+
+  // 41 is checked in: queued as usual.
+  await pad.getByRole('button', { name: 'Delete last' }).click();
+  await pad.getByRole('button', { name: '1', exact: true }).click();
+  await expect(queue.locator('[data-car="41"]')).toBeVisible();
+
+  // An admin on the same screen can queue 42 anyway, after saying so.
+  await page.goto(`${base}/queue`);
+  await page.getByTestId('pad').getByRole('button', { name: '4', exact: true }).click();
+  await page.getByTestId('pad').getByRole('button', { name: '2', exact: true }).click();
+  await page
+    .getByTestId('matches')
+    .getByRole('button', { name: /Frankie/ })
+    .click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Queue anyway' }).click();
+  await expect(queue.locator('[data-car="42"]')).toBeVisible();
+
+  await volunteer.close();
+  expect(outsideRequests).toEqual([]);
+});

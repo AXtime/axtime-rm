@@ -85,6 +85,7 @@ test('creating an event: defaults from season and club, validation, permissions'
   assert.equal(event.name, 'Round 1');
   assert.equal(event.conePenaltyMs, 1000, 'from the season');
   assert.equal(event.uniqueNumberPerClass, true, 'from the club');
+  assert.equal(event.queueCheck, 'off', 'anyone can be queued unless the club says otherwise');
   assert.equal(event.runGroups.length, 7);
   assert.equal(audits('event.create'), 1);
 
@@ -111,6 +112,7 @@ test('creating an event: defaults from season and club, validation, permissions'
     [{ ...body, sessions: 0 }, 'sessions'],
     [{ ...body, conePenaltyMs: 1.5 }, 'conePenaltyMs'],
     [{ ...body, coneCounterMode: 'fancy' }, 'coneCounterMode'],
+    [{ ...body, queueCheck: 'paid' }, 'queueCheck'],
     [{ ...body, runGroups: [] }, 'runGroups'],
     [{ ...body, runGroups: [{ name: 'Red', color: 'red' }] }, 'runGroups.0.color'],
     [
@@ -405,4 +407,34 @@ test('seasons with events and members with entries are protected; merge moves en
     .prepare('SELECT member_id FROM participants WHERE event_id = ?')
     .get(event.id)?.member_id;
   assert.equal(moved, keep.id);
+});
+
+test('who may be queued: the club’s choice for new events, changed per event', async (t) => {
+  const { url, club, season, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+  assert.equal((await admin.get(`/clubs/${club.id}`)).body.club.queueCheck, 'off');
+  assert.equal((await admin.patch(`/clubs/${club.id}`, { queueCheck: 'paid' })).status, 400);
+  assert.equal(
+    (await (await loginAs('tk')).patch(`/clubs/${club.id}`, { queueCheck: 'teched' })).status,
+    403,
+  );
+  const changed = await admin.patch(`/clubs/${club.id}`, { queueCheck: 'checked_in' });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.club.queueCheck, 'checked_in');
+
+  const body = { seasonId: season.id, name: 'Round 2', date: '2026-06-07' };
+  const created = await admin.post(`/clubs/${club.id}/events`, body);
+  assert.equal(created.body.event.queueCheck, 'checked_in', 'from the club');
+  const own = await admin.post(`/clubs/${club.id}/events`, { ...body, queueCheck: 'teched' });
+  assert.equal(own.body.event.queueCheck, 'teched');
+
+  const id = created.body.event.id;
+  assert.equal(
+    (await (await loginAs('reg')).patch(`/events/${id}`, { queueCheck: 'off' })).status,
+    403,
+  );
+  assert.equal((await admin.patch(`/events/${id}`, { queueCheck: 'nope' })).status, 400);
+  const off = await admin.patch(`/events/${id}`, { queueCheck: 'off' });
+  assert.equal(off.status, 200);
+  assert.equal((await apiClient(url).get(`/events/${id}`)).body.event.queueCheck, 'off');
 });

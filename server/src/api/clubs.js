@@ -4,6 +4,7 @@ import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { changePhotoSettings, photoSettingsOf } from '../domain/photos/settings.js';
+import { clubQueueCheck } from '../domain/queue/eligibility.js';
 import { normalizeStations, stationsOf } from '../domain/workers/stations.js';
 import { HttpError } from './errors.js';
 import { CreateClubSchema, UpdateClubSchema } from './schemas/clubs.js';
@@ -11,13 +12,14 @@ import { parseBody } from './validate.js';
 
 /**
  * A club for its settings page, with the worker stations in use (its own list or the standard one)
- * and its photo settings with defaults filled in.
+ * and its photo settings and who may be queued at new events, with defaults filled in.
  * @param {import('../db/repos/clubs.js').Club} club
  */
 const withStations = (club) => ({
   ...club,
   workerStations: stationsOf(club),
   photos: photoSettingsOf(club),
+  queueCheck: clubQueueCheck(club),
 });
 
 const SHORT_NAME_TAKEN = 'Another club already uses this short name';
@@ -52,7 +54,8 @@ export function clubsRouter({ db }) {
   }
 
   // Public: the club chooser and `/c/:clubShort` URLs need it before anyone logs in. Whether
-  // photos are on tells the volunteer screens to offer the car photo button (P13.2).
+  // photos are on tells the volunteer screens to offer the car photo button (P13.2); who may be
+  // queued is the New event page's starting choice (event admins can't read club settings).
   router.get('/clubs', (_req, res) => {
     res.json({
       items: clubs.list().map((club) => ({
@@ -60,6 +63,7 @@ export function clubsRouter({ db }) {
         name: club.name,
         shortName: club.shortName,
         photosEnabled: photoSettingsOf(club).enabled,
+        queueCheck: clubQueueCheck(club),
       })),
     });
   });
@@ -93,7 +97,7 @@ export function clubsRouter({ db }) {
       const current = clubs.getById(id);
       if (!current) throw new HttpError('not_found', 'Club not found');
       if (changes.shortName !== undefined) assertShortNameFree(changes.shortName, id);
-      const { workerStations, photos, ...fields } = changes;
+      const { workerStations, photos, queueCheck, ...fields } = changes;
       const updated = clubs.update(id, {
         ...fields,
         settings: {
@@ -101,6 +105,7 @@ export function clubsRouter({ db }) {
             workerStations === undefined ? undefined : normalizeStations(workerStations),
           photos:
             photos === undefined ? undefined : changePhotoSettings(current.settings.photos, photos),
+          queueCheck,
         },
       });
       audit.record({ actor: actorOf(req), clubId: id, action: 'club.update', detail: changes });

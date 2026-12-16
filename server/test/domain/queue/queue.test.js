@@ -169,3 +169,29 @@ test('queue operations do not change their input', () => {
   queueRemove(state, { runId: 13 });
   assert.deepEqual(state, copy);
 });
+
+test('queueAdd and queueAddUnknown follow the event queue check, unless overridden', () => {
+  const state = event();
+  state.participants[4] = { ...state.participants[4], checkedIn: false, teched: false };
+  const notIn = queueAdd(state, { carNumber: '5', session: 1, check: 'checked_in' });
+  assert.deepEqual(
+    {
+      ok: notIn.ok,
+      code: /** @type {any} */ (notIn).code,
+      reason: /** @type {any} */ (notIn).reason,
+    },
+    { ok: false, code: 'conflict', reason: 'not_checked_in' },
+  );
+  ok(queueAdd(state, { carNumber: '5', session: 1, check: 'registered' }));
+  ok(queueAdd(state, { carNumber: '5', session: 1, check: 'checked_in', override: true }));
+  // Off when the check is left out: rm queued anyone.
+  ok(queueAdd(state, { carNumber: '5', session: 1 }));
+  // Being in the queue already is said first: the check would only confuse.
+  const twice = queueAdd(state, { carNumber: '3', session: 1, check: 'teched' });
+  assert.equal(/** @type {any} */ (twice).reason, undefined);
+
+  const unknown = queueAddUnknown(state, { session: 1, runGroupId: 1, check: 'registered' });
+  assert.equal(/** @type {any} */ (unknown).reason, 'not_registered');
+  ok(queueAddUnknown(state, { session: 1, runGroupId: 1, check: 'off' }));
+  ok(queueAddUnknown(state, { session: 1, runGroupId: 1, check: 'teched', override: true }));
+});

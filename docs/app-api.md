@@ -22,7 +22,7 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
   "app": "axtime-rm",
   "version": "3.0.0",
   "api": "/api/v1",
-  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos"],
+  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos", "queue-check"],
   "liveEvent": {
     "id": 12,
     "name": "Event 3",
@@ -94,3 +94,18 @@ Strip the location and other metadata before sending (RM also drops metadata blo
 - **Event photo uploads:** `GET /api/v1/events/<id>/photo-upload` says whether uploads are on (`enabled`), need the Photo PIN (`needsPin`), are open now, need approval, and the limits. Without the PIN setting, `POST /api/v1/events/<id>/photo-sessions` with `{}` gives an upload session; with it, sign in with the Photo PIN as for any role (role `photo_uploader`). `GET /api/v1/events/<id>/photos?mine=1` lists this phone's own uploads.
 - **Approval** (`photos.moderate`: club and event admins, Photographer): `GET /api/v1/events/<id>/photos?status=waiting` (or `approved`, `hidden`, `rejected`, comma separated), `PATCH /api/v1/photos/<id>` with `{ "status": "approved" }` (or `hidden`, `rejected`, and `caption`, `credit`, `participantIds`), and `POST /api/v1/events/<id>/photos/approve` with `{ "photoIds": [1, 2] }`.
 - **Gallery:** `GET /api/v1/events/<id>/photos?public=1`, approved photos 60 at a time as `{ "items", "more" }` (`before=<last id>` for the next page, `car=<entry id>` for one car).
+
+## Who can be queued
+An event can refuse cars that aren't ready (Event setup, **Who can be queued**). The capability is `queue-check`.
+
+- `GET /api/v1/events/<id>` has `queueCheck`: `off` (anyone, unknown cars too), `registered` (no unknown car), `checked_in`, or `teched` (checked in and passed tech).
+- For the queue roles (Car Queuer, Time Keeper, admins), `GET /events/<id>/participants` and the entry code lookup add `checkedIn` and `teched` to each entry, so an app can tag drivers it will refuse before they're tapped.
+- A refused `POST /events/<id>/queue` answers 409 with a reason an app can act on, beside the message to show:
+
+  ```json
+  { "error": { "code": "conflict", "message": "Car 42 isn’t checked in yet. Send the driver to check-in.", "reason": "not_checked_in" } }
+  ```
+
+  `reason` is `not_registered`, `not_checked_in` or `not_teched`. Show the message; it isn't worth retrying.
+- `{ "participantId": 345, "override": true }` (or with `unknown: true`) queues the car anyway. Only roles that run timing (Time Keeper and admins) may send it: a Car Queuer gets 403.
+
