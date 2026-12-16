@@ -4,7 +4,7 @@ import { expect, test } from './fixtures.js';
 
 // The update check's answers are mocked in the browser, so the test server never asks GitHub;
 // the check, download and checksum are covered in server/test/services/updates.test.js.
-test('server settings: data folder, and an update check that finds a release or no internet', async ({
+test('server settings: the overview, its menu, the data folder, and an update check that finds a release or no internet', async ({
   page,
   outsideRequests,
 }) => {
@@ -14,10 +14,43 @@ test('server settings: data folder, and an update check that finds a release or 
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
 
+  // One club: / opens it, and its footer leads to Server settings.
   await page.goto('/');
   await page.getByRole('link', { name: 'Server settings' }).click();
+  await expect(page).toHaveURL('/server');
   await expect(page.getByRole('heading', { name: 'Server settings', level: 1 })).toBeVisible();
+
+  // The overview: a tile per race-day check, each linking to its page.
+  const tiles = page.getByTestId('server-tiles');
+  // The timer is one per install and another project's test may be changing it, so only its tile.
+  await expect(page.getByTestId('tile-timer').getByTestId('tile-value')).not.toBeEmpty();
+  await expect(page.getByTestId('tile-disk')).toContainText('free');
+  await expect(tiles.getByRole('heading')).toHaveText([
+    'Timer',
+    'Backups',
+    'USB live backup',
+    'Updates',
+    'Disk and photos',
+    'Clubs',
+  ]);
+  const made = page.waitForResponse(
+    (res) => res.url().endsWith('/api/v1/backups') && res.request().method() === 'POST',
+  );
+  await page.getByTestId('overview-make-backup').click();
+  expect((await made).status()).toBe(201);
+  await expect(page.getByTestId('tile-backups').getByTestId('tile-value')).toContainText('Today, ');
+
+  const menu = page.getByRole('navigation', { name: 'Server settings' });
+  await menu.getByRole('link', { name: 'This computer' }).click();
+  await expect(page.getByRole('heading', { name: 'This computer', level: 1 })).toBeVisible();
   await expect(page.getByTestId('data-dir')).not.toBeEmpty();
+  await expect(menu.getByRole('link', { name: 'This computer' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+
+  await menu.getByRole('link', { name: 'Updates' }).click();
+  await expect(page.getByRole('heading', { name: 'Updates', level: 1 })).toBeVisible();
   await expect(page.getByText('Never upgrade on race day')).toBeVisible();
 
   let answer = /** @type {object} */ ({ ok: false, problem: 'Could not reach GitHub.' });

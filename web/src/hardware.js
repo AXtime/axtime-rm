@@ -195,7 +195,7 @@ export function setupSteps(status, live) {
     },
     {
       key: 'connect',
-      label: 'Switch on Use timing hardware and press Save and connect',
+      label: 'Turn timing hardware On and press Save and connect',
       done: status.state === 'connected' || status.state === 'replaying',
       detail: settings.enabled ? stateLabel(status.state).label : 'Not switched on yet',
     },

@@ -33,18 +33,18 @@ onMounted(async () => {
       </li>
     </ul>
     <EmptyState v-if="!error && clubs.items.length === 0" title="No clubs yet" />
+    <!-- One way in to the computer's jobs: Server settings has the timer, backups, updates and
+         clubs behind its own menu, instead of a row of equal buttons here. -->
     <section
-      v-if="auth.can('clubs.create') || auth.can('backups.manage') || auth.can('server.manage')"
+      v-if="auth.can('clubs.create') || auth.can('server.manage')"
       class="card stack owner"
       aria-labelledby="owner-title"
     >
       <h2 id="owner-title">This server</h2>
+      <p class="muted">The timer, backups, updates and clubs on this computer.</p>
       <p class="owner-links">
+        <RouterLink v-if="auth.can('server.manage')" class="btn btn-primary" to="/server">Server settings</RouterLink>
         <RouterLink v-if="auth.can('clubs.create')" class="btn" to="/clubs/new">Add a club</RouterLink>
-        <RouterLink v-if="auth.can('backups.manage')" class="btn" to="/backups">Backups</RouterLink>
-        <RouterLink v-if="auth.can('server.manage')" class="btn" to="/server">Server settings</RouterLink>
-        <RouterLink v-if="auth.can('clubs.create')" class="btn" to="/import-rm">Import from RM 2</RouterLink>
-        <RouterLink v-if="auth.can('clubs.create')" class="btn" to="/demo">Demo club</RouterLink>
       </p>
     </section>
     <p><RouterLink to="/about">About this server</RouterLink></p>
