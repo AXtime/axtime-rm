@@ -19,6 +19,7 @@ export { CONSENT_TEXT, EVENT_CONSENT_TEXT } from '../../server/src/domain/captur
  * @property {string} port
  * @property {number} baud
  * @property {number} splits
+ * @property {boolean} [scoreboard] the volunteer said an RA6X80 is wired to the timer
  * @property {'live' | 'guided'} mode
  * @property {number} startedAt
  * @property {number} elapsedMs

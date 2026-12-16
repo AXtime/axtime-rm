@@ -134,7 +134,7 @@ export function eventSentFile(eventId) {
 }
 
 /**
- * A raw recording cut to a window (see `sliceCapture`). A recording runs until it reaches its
+ * A raw recording cut to a window (see `sliceCapture`), with only what the timer sent. A recording runs until it reaches its
  * size limit, so one file can hold several days, and other clubs' events on this computer; only
  * this event's part leaves it.
  * @param {string} text the whole `.axtcap`
@@ -142,7 +142,7 @@ export function eventSentFile(eventId) {
  * @param {{ from: number, to: number }} window epoch ms
  */
 export function sliceRecording(text, name, window) {
-  return sliceCapture(text, name, window);
+  return sliceCapture(text, name, window, { readsOnly: true });
 }
 
 /**

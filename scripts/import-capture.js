@@ -30,7 +30,7 @@ export const FIXTURES = fileURLToPath(
 );
 /** Fixture files this script writes start with this, as the derived ones start with `derived-`. */
 export const CAPTURED_PREFIX = 'captured-';
-/** A zip from RM is at most 5 MB (live's limit); anything far bigger isn't one. */
+/** A zip from RM is at most 5 MB (live's limit); a recording far bigger than this isn't one. */
 const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 
 /**
@@ -95,6 +95,9 @@ export function readInput(input) {
   if (stat.isDirectory()) {
     for (const name of readdirSync(input).sort()) {
       if (name.endsWith('.axtcap')) {
+        if (statSync(path.join(input, name)).size > MAX_INPUT_BYTES) {
+          throw new Error(`${name} is too big to be a recording.`);
+        }
         found.push({ name, text: readFileSync(path.join(input, name), 'utf8') });
       }
     }
@@ -102,7 +105,14 @@ export function readInput(input) {
     if (stat.size > MAX_INPUT_BYTES) throw new Error(`${input} is too big to be a recording.`);
     const bytes = readFileSync(input);
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-      const files = unzipSync(bytes, { filter: (f) => f.name.endsWith('.axtcap') });
+      const files = unzipSync(bytes, {
+        filter: (f) => {
+          if (!f.name.endsWith('.axtcap')) return false;
+          if (f.originalSize > MAX_INPUT_BYTES)
+            throw new Error(`${f.name} is too big to be a recording.`);
+          return true;
+        },
+      });
       for (const name of Object.keys(files).sort()) {
         // Only the file name: a zip entry's folders are never trusted.
         found.push({ name: path.basename(name), text: strFromU8(files[name]) });

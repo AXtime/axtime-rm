@@ -48,6 +48,8 @@
  * @property {boolean} [asked] one of the two we ask every club for
  * @property {Family[]} [families]
  * @property {number} [minSplits]
+ * @property {boolean} [scoreboard] only when the volunteer said a scoreboard is wired to the timer
+ *   (its steps write to the timer's port)
  * @property {Step[]} steps
  */
 
@@ -214,6 +216,7 @@ export const SCRIPTS = [
     about:
       'Only with a Race America RA6X80 scoreboard wired to the timer: whether it shows the times RM sends it.',
     minutes: 2,
+    scoreboard: true,
     // RM 2 padded short times with byte 30, not the digit 0 (hardware/display/ra6x80.js
     // PAD_BYTE); the last two steps send a time under 100 s both ways to settle which a board
     // shows cleanly.
@@ -244,26 +247,32 @@ export const SCRIPTS = [
 ];
 
 /**
- * @param {{ families?: Family[], minSplits?: number }} item
+ * @param {{ families?: Family[], minSplits?: number, scoreboard?: boolean }} item
  * @param {Family | null} family
  * @param {number} splits
+ * @param {boolean} scoreboard
  */
-function fits(item, family, splits) {
+function fits(item, family, splits, scoreboard) {
   if (item.families && (!family || !item.families.includes(family))) return false;
+  if (item.scoreboard && !scoreboard) return false;
   return (item.minSplits ?? 0) <= splits;
 }
 
 /**
  * The scripts and steps for this timer. With no timer type RM can't decode anything, so there
  * are no scripts (the live view and Record a button still work).
- * @param {{ device: Device | null, splits: number }} options
+ * @param {{ device: Device | null, splits: number, scoreboard?: boolean }} options `scoreboard`:
+ *   the volunteer said one is wired to the timer, so the Scoreboard steps may write to its port
  * @returns {Script[]}
  */
-export function scriptsFor({ device, splits }) {
+export function scriptsFor({ device, splits, scoreboard = false }) {
   const family = familyOf(device);
   if (!family) return [];
-  return SCRIPTS.filter((script) => fits(script, family, splits))
-    .map((script) => ({ ...script, steps: script.steps.filter((s) => fits(s, family, splits)) }))
+  return SCRIPTS.filter((script) => fits(script, family, splits, scoreboard))
+    .map((script) => ({
+      ...script,
+      steps: script.steps.filter((s) => fits(s, family, splits, scoreboard)),
+    }))
     .filter((script) => script.steps.length > 0);
 }
 

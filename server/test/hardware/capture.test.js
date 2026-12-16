@@ -96,6 +96,14 @@ test('a slice keeps the reads, writes and markers in its window, counted from it
     capture.writes.map((w) => [w.t, [...w.bytes]]),
     [[1_000, [0x80]]],
   );
+  // Only the reads, rebuilt, for an event's recording leaving the club.
+  const reads = sliceCapture(
+    text.replace('"b":"Qg=="', '"b":"Qg==","extra":"x"'),
+    'cap-a.axtcap',
+    { from: start + 1_000, to: start + 2_000 },
+    { readsOnly: true },
+  );
+  assert.deepEqual(reads.trimEnd().split('\n').slice(1), ['{"t":500,"b":"Qg=="}']);
   // A window that starts before the capture keeps its start.
   const whole = parseCapture(sliceCapture(text, 'cap-a.axtcap', { from: 0, to: start + 10_000 }));
   assert.equal(whole.header.capturedAt, '2026-12-16T01:00:00.000Z');

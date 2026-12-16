@@ -19,7 +19,6 @@ test('each timer gets the scripts it can do', () => {
     'on-course',
     'faults',
     'clock-wrap',
-    'scoreboard',
   ]);
   assert.deepEqual(ids(scriptsFor({ device: 'jacircuits-chrono', splits: 2 })), [
     'basics',
@@ -28,20 +27,27 @@ test('each timer gets the scripts it can do', () => {
     'splits',
     'faults',
     'clock-wrap',
-    'scoreboard',
   ]);
   assert.deepEqual(ids(scriptsFor({ device: 'tlink-direct', splits: 0 })), [
     'basics',
     'display',
     'on-course',
     'faults',
-    'scoreboard',
   ]);
   const normal = scriptsFor({ device: 'jacircuits-normal', splits: 0 });
-  assert.deepEqual(ids(normal), ['basics', 'display', 'faults', 'scoreboard']);
+  assert.deepEqual(ids(normal), ['basics', 'display', 'faults']);
   // A Normal timer can't see starts, so there's no reset start step.
   assert.ok(!ids(normal[0].steps).includes('reset-start'));
   assert.deepEqual(scriptsFor({ device: null, splits: 0 }), []);
+  // The Scoreboard steps write to the timer's port, so only when one is said to be wired.
+  for (const device of /** @type {const} */ ([
+    'jacircuits-chrono',
+    'jacircuits-normal',
+    'tlink-direct',
+  ])) {
+    assert.equal(ids(scriptsFor({ device, splits: 0, scoreboard: true })).at(-1), 'scoreboard');
+  }
+  assert.deepEqual(scriptsFor({ device: null, splits: 0, scoreboard: true }), []);
 });
 
 test('script and step ids are unique and look like ids', () => {

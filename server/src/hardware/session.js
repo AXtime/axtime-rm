@@ -55,6 +55,7 @@ const NO_BYTES = new Uint8Array(0);
  * @property {Device | null} device how to decode the bytes; null shows and records them only
  * @property {number} [baud]
  * @property {number} [splits]
+ * @property {boolean} [scoreboard] an RA6X80 is wired to the timer: offers the Scoreboard steps
  * @property {string} [notes]
  * @property {'live' | 'guided'} [mode]
  * @property {import('./capture.js').CaptureHeader['console']} [console]
@@ -66,6 +67,7 @@ const NO_BYTES = new Uint8Array(0);
  * @property {string} port
  * @property {number} baud
  * @property {number} splits
+ * @property {boolean} [scoreboard]
  * @property {'live' | 'guided'} mode
  * @property {number} startedAt
  * @property {number} elapsedMs
@@ -367,9 +369,11 @@ export function createCaptureSessions({
           Boolean(findConsole(s.header.console?.id)?.buttons.some((b) => b.id === step))
         : // Only steps this timer can do, as the page lists them (no reset start on a Normal
           // timer, no split steps without split eyes).
-          scriptsFor({ device: s.info.device, splits: s.info.splits }).some(
-            (sc) => sc.id === script && sc.steps.some((st) => st.id === step),
-          );
+          scriptsFor({
+            device: s.info.device,
+            splits: s.info.splits,
+            scoreboard: s.info.scoreboard,
+          }).some((sc) => sc.id === script && sc.steps.some((st) => st.id === step));
     if (!known) throw codeError('validation', 'The timer test has no such step.');
   }
 
@@ -464,6 +468,7 @@ export function createCaptureSessions({
           ...(options.usb?.manufacturer ? { manufacturer: options.usb.manufacturer } : {}),
         },
         ...(options.console ? { console: options.console } : {}),
+        ...(options.scoreboard ? { scoreboard: true } : {}),
       };
       /** @type {NonNullable<typeof current>} */
       const s = {
@@ -477,6 +482,7 @@ export function createCaptureSessions({
           startedAt,
           pausedTiming,
           ...(options.console ? { console: options.console } : {}),
+          ...(options.scoreboard ? { scoreboard: true } : {}),
           counts: { reads: 0, bytes: 0, messages: 0, unreadable: 0, markers: 0 },
         },
         filePath,

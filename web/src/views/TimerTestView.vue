@@ -53,6 +53,7 @@ const form = ref({
   consoleMode: '',
   firmware: '',
   adapter: '',
+  scoreboard: false,
 });
 const MODE_OPTIONS = [
   { value: 'guided', label: 'Guided test: RM asks for one thing at a time (about 20 minutes)' },
@@ -196,6 +197,7 @@ async function start() {
       splits: form.value.device === 'jacircuits-chrono' ? Number(form.value.splits) : 0,
       notes: form.value.notes,
       mode: /** @type {'live' | 'guided'} */ (form.value.mode),
+      scoreboard: form.value.mode === 'guided' && form.value.device !== '' && form.value.scoreboard,
       ...(Object.keys(timerConsole).length ? { console: timerConsole } : {}),
     });
     showGuided.value = form.value.mode === 'guided';
@@ -289,6 +291,10 @@ async function addNote() {
             :options="SPLIT_OPTIONS"
             :error="fields.splits"
           />
+          <label v-if="form.mode === 'guided' && form.device" class="check">
+            <input v-model="form.scoreboard" type="checkbox" data-testid="timer-test-scoreboard" />
+            A Race America RA6X80 scoreboard is wired to this timer (adds steps that send it times)
+          </label>
           <div class="two-up">
             <FormField v-model="form.firmware" label="Firmware version (optional)" :error="fields['console.firmware']" />
             <FormField
@@ -388,6 +394,11 @@ async function addNote() {
 </template>
 
 <style scoped>
+.check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: start;
+}
 .tt-grid {
   display: grid;
   gap: var(--space-4);

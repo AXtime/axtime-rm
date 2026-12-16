@@ -448,6 +448,7 @@ test('a scoreboard step sends its time as it begins and records the bytes in the
     port: '/dev/ttyUSB0',
     device: 'tlink-direct',
     mode: 'guided',
+    scoreboard: true,
   });
   tick(1_000);
   sessions.mark({ kind: 'step', phase: 'begin', script: 'scoreboard', step: 'short-time-zeros' });
@@ -481,6 +482,7 @@ test('a scoreboard step sends its time as it begins and records the bytes in the
   assert.equal(opened[0].written.length, 1);
   await sessions.stop();
   const capture = parseCapture(readFileSync(path.join(dir, started.file), 'utf8'));
+  assert.equal(/** @type {any} */ (capture.header).scoreboard, true);
   assert.deepEqual(
     capture.writes.map((w) => ({ t: w.t, bytes: [...w.bytes] })),
     [{ t: 1_000, bytes: sent }],
@@ -489,7 +491,12 @@ test('a scoreboard step sends its time as it begins and records the bytes in the
 
 test('a scoreboard step can’t begin while the port is unplugged, and a failed send is noted', async (t) => {
   const { sessions, opened, tick } = setup(t);
-  await sessions.start({ port: '/dev/ttyUSB0', device: 'tlink-direct', mode: 'guided' });
+  await sessions.start({
+    port: '/dev/ttyUSB0',
+    device: 'tlink-direct',
+    mode: 'guided',
+    scoreboard: true,
+  });
   opened[0].write = async () => {
     throw new Error('write EIO');
   };
@@ -507,4 +514,14 @@ test('a scoreboard step can’t begin while the port is unplugged, and a failed 
     () => sessions.mark({ kind: 'step', phase: 'begin', script: 'scoreboard', step: 'short-time' }),
     /port is not open/,
   );
+});
+
+test('without a scoreboard said to be wired, its steps can’t begin and nothing is sent', async (t) => {
+  const { sessions, opened } = setup(t);
+  await sessions.start({ port: '/dev/ttyUSB0', device: 'tlink-direct', mode: 'guided' });
+  assert.throws(
+    () => sessions.mark({ kind: 'step', phase: 'begin', script: 'scoreboard', step: 'long-time' }),
+    /no such step/,
+  );
+  assert.deepEqual(opened[0].written, []);
 });

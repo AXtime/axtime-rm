@@ -34,7 +34,11 @@ const session = computed(() => /** @type {import('../timerTest.js').SessionInfo}
 const consoleInfo = computed(() => session.value?.console ?? null);
 const catalogue = computed(() => findConsole(consoleInfo.value?.id));
 const scripts = computed(() =>
-  scriptsFor({ device: /** @type {any} */ (session.value?.device ?? null), splits: session.value?.splits ?? 0 }),
+  scriptsFor({
+    device: /** @type {any} */ (session.value?.device ?? null),
+    splits: session.value?.splits ?? 0,
+    scoreboard: Boolean(session.value?.scoreboard),
+  }),
 );
 const open = computed(() => props.status.step);
 const busy = ref(false);

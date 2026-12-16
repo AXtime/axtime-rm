@@ -103,9 +103,11 @@ export function captureLine({ t, b, o, m }) {
  * @param {string} text the whole `.axtcap`
  * @param {string} name its file name
  * @param {{ from: number, to: number }} window epoch ms, both ends kept
+ * @param {{ readsOnly?: boolean }} [options] keep only what the timer sent (an event's recording
+ *   leaving the club: its terms speak only of that)
  * @returns {string}
  */
-export function sliceCapture(text, name, { from, to }) {
+export function sliceCapture(text, name, { from, to }, { readsOnly = false } = {}) {
   const lines = text.split('\n');
   const header = JSON.parse(lines[0]);
   const startMs = Date.parse(header.capturedAt);
@@ -123,12 +125,14 @@ export function sliceCapture(text, name, { from, to }) {
       continue;
     }
     const at = startMs + Number(entry?.t);
-    const known =
-      typeof entry?.b === 'string' ||
-      typeof entry?.o === 'string' ||
-      (entry?.m && typeof entry.m === 'object' && typeof entry.m.kind === 'string');
-    if (known && Number.isFinite(at) && at >= from && at <= to) {
-      out.push(JSON.stringify({ ...entry, t: at - newStart }));
+    if (!Number.isFinite(at) || at < from || at > to) continue;
+    const t = at - newStart;
+    // Rebuilt from the fields an entry may have, so nothing else in a line is carried along.
+    if (typeof entry?.b === 'string') out.push(JSON.stringify({ t, b: entry.b }));
+    else if (readsOnly) continue;
+    else if (typeof entry?.o === 'string') out.push(JSON.stringify({ t, o: entry.o }));
+    else if (entry?.m && typeof entry.m === 'object' && typeof entry.m.kind === 'string') {
+      out.push(JSON.stringify({ t, m: entry.m }));
     }
   }
   return `${out.join('\n')}\n`;
