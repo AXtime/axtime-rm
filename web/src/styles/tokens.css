@@ -70,6 +70,10 @@
   --color-photo-scrim: rgb(0 0 0 / 0.7);
   --color-photo-label: #ffffff;
   --color-photo-tag: rgb(0 0 0 / 0.6);
+  /* The RM wordmark in the header (RmWordmark.vue): the brand's orange gradient, top to bottom.
+     It reads on the dark themes and on white; Sunlight darkens it for screens in direct sun. */
+  --color-rm-logo-top: #fec315;
+  --color-rm-logo-bottom: #f0572a;
 
   /* Light theme (the default). */
   --color-bg: #f6f7f9;
@@ -191,6 +195,8 @@
   --color-field: #ffffff;
   --color-field-border: #3b4048;
   --color-field-border-hover: #000000;
+  --color-rm-logo-top: #c2410c;
+  --color-rm-logo-bottom: #8a2c08;
 }
 
 /* High contrast dark: white and amber on black, for dim places (a timing trailer at dawn) and for

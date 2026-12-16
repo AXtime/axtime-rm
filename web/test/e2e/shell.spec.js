@@ -11,9 +11,15 @@ async function logInAsAdmin(page) {
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
 }
 
-test('the header shows the club name and the theme choice sticks', async ({ page }) => {
+test('the header shows the club name and the theme choice sticks', async ({ page }, info) => {
   await page.goto('/about');
   await expect(page.getByTestId('header-club')).toHaveText(CLUB.name);
+  // The RM wordmark is drawn inline (nothing to download); the link around it is named. Phones
+  // hide it when a club name is showing, to leave room for the name.
+  await expect(page.getByRole('link', { name: 'AXti.me RM home' })).toBeVisible();
+  await expect(page.getByTestId('rm-wordmark')).toBeVisible({
+    visible: info.project.name !== 'phone',
+  });
 
   const button = page.getByTestId('theme-menu');
   const html = page.locator('html');
