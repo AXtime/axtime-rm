@@ -96,7 +96,7 @@ RM works the standings out (Phase 7) and sends each season whole; live only stor
 
 ## Cloud backups (P10.6)
 Same key; the server only ever shows the key's own club's backups.
-- `POST /api/v1/backups`: the raw backup file as the body, headers `X-Backup-Label` (URL-encoded, since header values are ASCII; at most 100 characters once decoded, and RM sends at most 60) and `X-Backup-Format: axtbak`, at most 200 MB. Answers `201 { item }`.
+- `POST /api/v1/backups`: the raw backup file as the body, headers `X-Backup-Label` (URL-encoded, since header values are ASCII; at most 100 characters once decoded, and RM sends at most 60) and `X-Backup-Format: axtbak`, at most 95 MB (under Cloudflare's 100 MB request limit, since live.axti.me runs behind Cloudflare). Answers `201 { item }`.
 - `GET /api/v1/backups` → `{ items: [{ id, label, format, createdAt, size, sha256 }] }`, where `format` is `axtbak` (RM 3) or `rm2` (an RM 2.3 cloud backup moved from the old site, restored through the Phase 9 importer).
 - `GET /api/v1/backups/:id` → the file. `DELETE /api/v1/backups/:id` → `200 { ok: true }` (RM reads the JSON body).
 

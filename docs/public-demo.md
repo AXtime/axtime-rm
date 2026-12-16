@@ -38,8 +38,8 @@ Results, run lists and the announcer screens need no PIN.
 
 A small Linux machine is enough: RM runs on a Raspberry Pi. Any cloud server with 1 GB of memory and Ubuntu or Debian works (for example, the smallest AWS Lightsail plan). Keep it on its own machine, not on a server that runs other services, so nothing a visitor does can reach them.
 
-1. **Point the name at the machine.** Add an `A` record (and `AAAA` for IPv6) for the demo's name, such as `demo.axti.me`, to the machine's address. Allow ports 80 and 443 in the machine's firewall, and nothing else besides SSH.
-2. **Install RM as a service.** Download the Linux executable from the [releases page](https://github.com/AXtime/axtime-rm/releases), unpack it and run `sudo ./axtime install-service`, as in the [quick start](quick-start.md). The data lives in `/var/lib/axtime`.
+1. **Point the name at the machine.** Add an `A` record (and `AAAA` for IPv6) for the demo's name, such as `demo.axti.me`, to the machine's address. Allow ports 80 and 443 in the machine's firewall, and nothing else besides SSH. (Using a Cloudflare Tunnel instead, step 4? Skip this step: the tunnel makes the DNS record, and the firewall allows only SSH.)
+2. **Install RM as a service.** On a cloud server's minimal Ubuntu, first run `sudo apt-get install -y libatomic1`: the executable needs it, and it isn't there by default. Download the Linux executable from the [releases page](https://github.com/AXtime/axtime-rm/releases), unpack it and run `sudo ./axtime install-service`, as in the [quick start](quick-start.md). The data lives in `/var/lib/axtime`.
 3. **Turn on the public demo.** Edit `/var/lib/axtime/axtime.config.json` and add:
 
    ```json
@@ -60,6 +60,8 @@ A small Linux machine is enough: RM runs on a Raspberry Pi. Any cloud server wit
    ```
 
    and run `sudo systemctl reload caddy`. Caddy gets the certificate by itself and passes live results' WebSocket connections through.
+
+   **Or, with the domain's DNS on Cloudflare, use a Cloudflare Tunnel instead of Caddy** (demo.axti.me runs this way). In the Cloudflare dashboard, Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared), run the install command it shows on the machine, and add the public hostname `demo.axti.me` → `http://127.0.0.1:5181`. Cloudflare serves HTTPS, passes WebSockets through, and the machine opens no web ports. Give the demo its own tunnel rather than sharing one with another server, so the demo machine holds nothing that reaches anything else. `trustProxy` works as with Caddy, because `cloudflared` runs on the same machine. Leave Cloudflare's Bot Fight Mode off: it challenges the app's requests.
 5. **Check it.** Open `https://demo.axti.me/api/v1/connect`: it should list the demo event and `"publicDemo": true`. Open `https://demo.axti.me`, pick the Car Queuer and enter `333333`.
 
 ## Looking after it
