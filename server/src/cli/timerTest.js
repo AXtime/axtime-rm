@@ -39,7 +39,8 @@ export function timerTestEnv(env, dataDir) {
 
 /**
  * Where Send to AXti.me goes, and whether it may: the real install's live.axti.me settings (its
- * config file and AXTIME_ variables), read without writing anything. Defaults if there is none.
+ * config file and AXTIME_ variables), read without writing anything. Defaults if there is none;
+ * off if they can't be read, so a broken file never overrides `liveEnabled: false`.
  * @param {Record<string, string | undefined>} env
  * @param {string} cwd
  * @returns {{ liveUrl: string, enabled: boolean }}
@@ -49,7 +50,7 @@ export function sendSettings(env, cwd) {
     const real = loadConfig({ env, cwd, write: false });
     return { liveUrl: real.liveUrl, enabled: real.liveEnabled };
   } catch {
-    return { liveUrl: DEFAULT_LIVE_URL, enabled: true };
+    return { liveUrl: DEFAULT_LIVE_URL, enabled: false };
   }
 }
 

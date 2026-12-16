@@ -5,4 +5,4 @@
 // Recordings sent stay private; only one a developer picks becomes a test fixture, anonymized.
 
 export const CONSENT_TEXT =
-  'This recording may be used, anonymized, as test data for AXti.me RM. It holds what the timer sent and the notes typed here, and no names.';
+  'This recording may be used, anonymized, as test data for AXti.me RM. It holds what the timer sent, the notes typed during the test, and the club name and note below if you add them.';
