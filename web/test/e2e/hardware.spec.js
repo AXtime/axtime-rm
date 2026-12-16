@@ -19,7 +19,7 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   await page.goto(`/c/${CLUB.shortName}/admin/hardware`);
   await expect(page.getByRole('heading', { name: 'Timing hardware', level: 1 })).toBeVisible();
   await expect(page.getByTestId('hardware-state')).toBeVisible();
-  await expect(page.getByLabel('Interface')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Timing hardware' })).toBeVisible();
   // Until the timer is connected, the steps to get it going are listed.
   await expect(page.getByTestId('hardware-steps')).toContainText('Choose the serial port');
   // The timer is one per install, so only one project changes its settings.
@@ -32,7 +32,7 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   }
 
   // No timer is plugged in here: the saved port is kept and the page says what is wrong.
-  await page.getByLabel('Use timing hardware').check();
+  await page.getByLabel('On', { exact: true }).check();
   await page.getByLabel('Interface').selectOption('tlink-direct');
   await page.getByLabel('Scoreboard').selectOption('ra6x80');
   await page.getByLabel('Serial port').evaluate((select) => {
@@ -55,15 +55,21 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   await expect(page.getByLabel('Scoreboard')).toHaveValue('ra6x80');
 
   // Back to off, so the install is as the other tests expect.
-  await page.getByLabel('Use timing hardware').uncheck();
+  // Off hides the timer's choices (they are kept for next time).
   await page.getByLabel('Scoreboard').selectOption('');
-  await page.getByRole('button', { name: 'Save and connect' }).click();
+  await page.getByLabel('Off', { exact: true }).check();
+  await expect(page.getByLabel('Scoreboard')).toBeHidden();
+  await expect(page.getByTestId('hardware-off-note')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByTestId('hardware-state')).toHaveText('Off');
 
   // The same settings are on Server settings (this computer's), with the port's speed.
-  await page.goto('/server');
+  await page.goto('/server/timer');
   const card = page.getByTestId('server-hardware');
-  await expect(card.getByTestId('server-hardware-state')).toHaveText('Off');
+  // Off shows once, on the switch, with no state pill beside it.
+  await expect(card.getByTestId('hardware-off-note')).toBeVisible();
+  await expect(card.getByTestId('server-hardware-state')).toBeHidden();
+  await card.getByLabel('On', { exact: true }).check();
   await expect(card.getByLabel('Speed (baud)')).toHaveValue('9600');
   await card.getByLabel('Speed (baud)').selectOption('19200');
   const saved = page.waitForResponse(
@@ -73,14 +79,17 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   expect((await saved).status()).toBe(200);
   await page.goto(`/c/${CLUB.shortName}/admin/hardware`);
   await expect(page.getByLabel('Speed (baud)')).toHaveValue('19200');
-  // Back to the usual speed for the other tests.
+  // Back to the usual speed, and off, for the other tests.
   await page.getByLabel('Speed (baud)').selectOption('9600');
+  await page.getByLabel('Off', { exact: true }).check();
   const reset = page.waitForResponse(
     (res) => res.url().endsWith('/api/v1/hardware') && res.request().method() === 'PUT',
   );
-  await page.getByRole('button', { name: 'Save and connect' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   expect((await reset).status()).toBe(200);
   await page.reload();
+  await expect(page.getByTestId('hardware-state')).toHaveText('Off');
+  await page.getByLabel('On', { exact: true }).check();
   await expect(page.getByLabel('Speed (baud)')).toHaveValue('9600');
   expect(outsideRequests).toEqual([]);
 });

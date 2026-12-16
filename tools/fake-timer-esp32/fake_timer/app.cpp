@@ -266,41 +266,135 @@ static void readPort() {
 
 // ---- Wi-Fi ----
 
-static String wifiMode = "off";
+// The board's own network is always on, so its page can always be reached at 192.168.4.1. With a
+// network saved, it also joins that one (station); if that fails for 30 s it stops trying, so
+// the retries don't keep moving its own network's channel, and the page says why.
+static const uint32_t JOIN_TIMEOUT_MS = 30000;
+static String apName;
+static bool joining = false;
+static uint32_t joinStartedAt = 0;
+static String joinProblem;  // why the saved network couldn't be joined ("" when it was, or none)
+// From the Wi-Fi driver while joining: the last disconnect reason, and whether it got as far as
+// the network accepting it (so a failure after that is the router not giving an address).
+static volatile uint8_t joinReason = 0;
+static volatile bool joinAssociated = false;
+
+/** Words for why a join failed, from the driver's reason code. */
+static String joinFailure(uint8_t reason, bool associated) {
+  switch (reason) {
+    case WIFI_REASON_NO_AP_FOUND:
+      return "network not found. The ESP32 only sees 2.4 GHz networks: check the name and that "
+             "2.4 GHz is on";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_AUTH_EXPIRE:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+      return "the password was refused (names and passwords are case-sensitive)";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+      return "its security isn't one the ESP32 can use (try WPA2, or WPA2/WPA3 mixed)";
+    default:
+      break;
+  }
+  if (associated) return "it joined, but the router gave it no address (DHCP)";
+  return reason ? "no answer (reason " + String(reason) + ")" : "no answer";
+}
+
+static void startJoin() {
+  if (settings.ssid.length() == 0) return;
+  joinReason = 0;
+  joinAssociated = false;
+  joinProblem = "";
+  // Older routers (WPA/TKIP) too; the core's default refuses anything below WPA2. An open
+  // network only when no password is saved, so a look-alike open network can't take its place.
+  WiFi.setMinSecurity(settings.password.length() ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
+  joining = true;
+  joinStartedAt = millis();
+}
 
 static void startWifi() {
   WiFi.persistent(false);
-  if (settings.ssid.length() > 0) {
-    WiFi.mode(WIFI_STA);
-    WiFi.setHostname(HOST_NAME);
-    WiFi.begin(settings.ssid.c_str(), settings.password.c_str());
-    const uint32_t until = millis() + 15000;
-    while (WiFi.status() != WL_CONNECTED && static_cast<int32_t>(millis() - until) < 0) delay(100);
-    if (WiFi.status() == WL_CONNECTED) {
-      wifiMode = "station";
-      MDNS.begin(HOST_NAME);
-      MDNS.addService("http", "tcp", 80);
-      return;
-    }
-    WiFi.disconnect(true);
-  }
-  // No network set, or it couldn't be joined: make our own.
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t info) {
+        joinReason = info.wifi_sta_disconnected.reason;
+      },
+      ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) { joinAssociated = true; },
+               ARDUINO_EVENT_WIFI_STA_CONNECTED);
+  // The name for the router's DHCP list has to be set before the station starts.
+  WiFi.setHostname(HOST_NAME);
+  WiFi.mode(settings.ssid.length() > 0 ? WIFI_AP_STA : WIFI_AP);
+
   uint8_t mac[6];
   WiFi.macAddress(mac);
-  char ssid[32];
-  snprintf(ssid, sizeof(ssid), "AXtime-fake-timer-%02X%02X", mac[4], mac[5]);
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(ssid, settings.apPassword.c_str());
-  wifiMode = "access point";
+  char name[32];
+  snprintf(name, sizeof(name), "AXtime-fake-timer-%02X%02X", mac[4], mac[5]);
+  apName = name;
+  WiFi.softAP(name, settings.apPassword.c_str());
+
   MDNS.begin(HOST_NAME);
   MDNS.addService("http", "tcp", 80);
+  startJoin();
 }
 
-static String wifiAddress() {
-  return wifiMode == "station" ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
+static bool joined() { return settings.ssid.length() > 0 && WiFi.status() == WL_CONNECTED; }
+
+static bool wasJoined = false;
+
+static void wifiService() {
+  if (wasJoined && !joined()) {
+    // Lost the network (router restarted, out of range): auto-reconnect tries again, with the
+    // same 30 s limit before it gives up.
+    joining = true;
+    joinStartedAt = millis();
+    joinReason = 0;
+    joinAssociated = false;
+  }
+  wasJoined = joined();
+  if (!joining) return;
+  if (wasJoined) {
+    joining = false;
+    joinProblem = "";
+    return;
+  }
+  if (millis() - joinStartedAt >= JOIN_TIMEOUT_MS) {
+    joining = false;
+    joinProblem = joinFailure(joinReason, joinAssociated);
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false);  // stop trying; the board's own network stays on
+  }
 }
 
-static String wifiName() { return wifiMode == "station" ? WiFi.SSID() : WiFi.softAPSSID(); }
+/** Forget the saved network (and the board's own network password) if BOOT is held for 2 s
+ *  within 4 s of starting. Held at the moment of reset, BOOT starts the ESP32's flasher instead,
+ *  so it's pressed just after. */
+static void forgetWifiIfAsked() {
+  const uint32_t start = millis();
+  while (millis() - start < 4000) {
+    if (digitalRead(BUTTON_PIN) == LOW) {
+      const uint32_t down = millis();
+      while (digitalRead(BUTTON_PIN) == LOW && millis() - down < 2000) delay(10);
+      if (millis() - down >= 2000) {
+        settings.ssid = "";
+        settings.password = "";
+        settings.apPassword = DEFAULT_AP_PASSWORD;
+        saveSettings();
+        for (int i = 0; i < 6; i++) {
+          ledOn();
+          delay(100);
+          ledOffAt = millis();
+          ledService();
+          delay(100);
+        }
+        while (digitalRead(BUTTON_PIN) == LOW) delay(10);
+        return;
+      }
+    }
+    delay(10);
+  }
+}
 
 // ---- Web API ----
 
@@ -395,14 +489,18 @@ static void handleState() {
   }
   b += ']';
 
-  b += ",\"wifi\":{\"mode\":";
-  jsonString(b, wifiMode.c_str());
-  b += ",\"name\":";
-  jsonString(b, wifiName().c_str());
-  b += ",\"address\":";
-  jsonString(b, wifiAddress().c_str());
+  b += ",\"wifi\":{\"apName\":";
+  jsonString(b, apName.c_str());
+  b += ",\"apAddress\":";
+  jsonString(b, WiFi.softAPIP().toString().c_str());
   b += ",\"saved\":";
   jsonString(b, settings.ssid.c_str());
+  b += ",\"joined\":" + String(joined() ? "true" : "false");
+  b += ",\"joining\":" + String(joining ? "true" : "false");
+  b += ",\"address\":";
+  jsonString(b, joined() ? WiFi.localIP().toString().c_str() : "");
+  b += ",\"problem\":";
+  jsonString(b, joinProblem.c_str());
   b += "}}";
   sendJson(b);
 }
@@ -599,6 +697,7 @@ void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
 #endif
   loadSettings();
+  forgetWifiIfAsked();
   // Nothing else is ever printed on the serial port: RM reads every byte as timer data.
   openPort();
   clockOffset = esp_random() % clockModulo(Device::TLink);
@@ -609,6 +708,7 @@ void setup() {
 
 void loop() {
   server.handleClient();
+  wifiService();
   readPort();
   buttonService();
   ledService();
