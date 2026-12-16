@@ -217,5 +217,14 @@ test('someone at the event sends a photo from the upload page; it waits for appr
   await page.getByRole('button', { name: '42 · SS' }).click();
   await expect(page.getByTestId('photo-filter')).toContainText('#42 SS');
   await expect(page.getByTestId('gallery').locator('li')).toHaveCount(1);
+  await expect(page.getByTestId('gallery-count')).toHaveText('1 photo of #42');
+  // A number with no car says so; Enter picks the one car that matches.
+  await page.getByRole('button', { name: 'Show every photo' }).click();
+  await expect(page.getByTestId('gallery-count')).toHaveText('1 photo');
+  await page.getByLabel('Car number').fill('999');
+  await expect(page.getByText('No car #999 at this event.')).toBeVisible();
+  await page.getByLabel('Car number').fill('42');
+  await page.getByLabel('Car number').press('Enter');
+  await expect(page.getByTestId('photo-filter')).toContainText('#42 SS');
   expect(outsideRequests).toEqual([]);
 });
