@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `docs/public-demo.md` notes that a minimal Ubuntu server needs `libatomic1` for the Linux executable, and describes putting a public demo behind a Cloudflare Tunnel instead of Caddy, as demo.axti.me runs. The live sync protocol notes that live.axti.me takes RM 3 cloud backups of up to 95 MB (was 200 MB), to fit under Cloudflare's 100 MB request limit; RM already shows live's "too large" answer.
 
 ### Fixed
+- **Role sign-in warning:** a Time Keeper (or other role) whose sign-in ends at the 24 (or 12) hour limit could be told the PIN stops working instead, with no **Sign in again** link, when the server clock ticked a millisecond while signing in.
 - **Photo viewer closes on a phone:** the large photo on an event's Photos and photo approval pages, and a car's photo at the desks, now have a Close button and close with a tap outside. On the photos pages the open photo is in the address, so Back closes it instead of leaving the page, and the photo fits the screen with its buttons.
 
 ## [3.0.0-alpha.4] - 2026-12-15

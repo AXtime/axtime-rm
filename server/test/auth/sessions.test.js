@@ -241,3 +241,21 @@ test('an upload session that ends with the event day doesn’t claim to end with
   assert.equal(session.endsWithPin, undefined);
   assert.equal(store.load(token)?.endsWithPin, undefined);
 });
+
+test('a PIN sign-in capped by the sign-in limit keeps saying so when the clock ticks during create', (t) => {
+  // The clock moves on between reads, as a real one can within one request.
+  const clock = { now: 1_000_000 };
+  const db = testDb(t, { clock: () => clock.now++ });
+  const club = aClub(db);
+  const store = sessionStore(db);
+  const { token, session } = store.create({
+    userId: null,
+    workerPinId: 3,
+    role: 'time_keeper',
+    clubId: club.id,
+    eventId: 10,
+    expiresAt: clock.now + 2 * 24 * 60 * 60 * 1000,
+  });
+  assert.equal(session.endsWithPin, false);
+  assert.equal(store.load(token)?.endsWithPin, false);
+});
