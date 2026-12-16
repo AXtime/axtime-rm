@@ -5,7 +5,12 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Changed
+- **Server settings is one area with a menu:** **Server settings** (`/server`) opens on an **Overview** with a tile for each thing that must be right on race day (the timer, the newest backup, the USB live backup, the version, free disk space and photos, the clubs), each saying what to do next, with **Make a backup now** on the Backups tile. A menu beside it (tabs on a phone) leads to **Timer**, **Backups** (now `/server/backups`; `/backups` still opens it), **Updates**, **Clubs** and **This computer** (the data folder, version and Node.js, with **Copy for a bug report**), and to the occasional jobs: Timer test, Import from RM 2 and Demo club. Club admins see the computer's pages; Backups and Clubs stay the install owner's. The club list's five server buttons become **Server settings** and **Add a club**. On race day the Updates page shows one warning naming the event instead of two.
+- **Timing hardware On/Off:** the timer's connection form (Server settings and the Hardware page) starts with one **On / Off** switch instead of the "Use timing hardware" box, and Off hides the interface, port, speed and scoreboard (kept for next time). The save button says **Save** when it turns the timer off.
 - **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
+
+### Fixed
+- **Drive sizes:** a USB drive's free space reads in GB or TB (it said "1073741824.0 MB free" on a big disk).
 
 ## [3.0.0-alpha.5] - 2026-12-16
 Fifth alpha of RM 3. Still for testing only: keep RM 2 for race day. New since alpha.4: a Timer test page and guided test (with scoreboard steps) to record what a club's timer sends and send it privately to the developers, an event's timer recording, timing hardware settings (with a serial speed) on Server settings, an event setting for which cars the Car Queuer may queue (registered, checked in or teched), a Demo guide on the public demo, and fixes for the photo viewer on phones and the role sign-in warning.

@@ -8,6 +8,7 @@ import { useClubsStore } from './stores/clubs.js';
 //   layout      'public' | 'operator' | 'admin' (App.vue picks the shell)
 //   title       browser tab title
 //   requiresAuth / permission   checked by the guard below; the server checks again
+/** @type {import('vue-router').RouteRecordRaw[]} */
 export const routes = [
   {
     path: '/',
@@ -36,18 +37,46 @@ export const routes = [
     component: () => import('./views/club/NewClubView.vue'),
     meta: { layout: 'admin', title: 'Add a club', permission: 'clubs.create' },
   },
+  // Server settings: one area with a menu (ServerShell). Club admins see the computer's pages;
+  // Backups and Clubs are the install owner's, since they hold every club's data.
   {
-    path: '/backups',
+    path: '/server',
+    name: 'server-settings',
+    component: () => import('./views/server/ServerOverviewView.vue'),
+    meta: { layout: 'admin', title: 'Server settings', permission: 'server.manage' },
+  },
+  {
+    path: '/server/timer',
+    name: 'server-timer',
+    component: () => import('./views/server/ServerTimerView.vue'),
+    meta: { layout: 'admin', title: 'Timer', permission: 'server.manage' },
+  },
+  {
+    path: '/server/backups',
     name: 'backups',
     component: () => import('./views/BackupsView.vue'),
     meta: { layout: 'admin', title: 'Backups', permission: 'backups.manage' },
   },
   {
-    path: '/server',
-    name: 'server-settings',
-    component: () => import('./views/ServerSettingsView.vue'),
-    meta: { layout: 'admin', title: 'Server settings', permission: 'server.manage' },
+    path: '/server/updates',
+    name: 'server-updates',
+    component: () => import('./views/server/ServerUpdatesView.vue'),
+    meta: { layout: 'admin', title: 'Updates', permission: 'server.manage' },
   },
+  {
+    path: '/server/clubs',
+    name: 'server-clubs',
+    component: () => import('./views/server/ServerClubsView.vue'),
+    meta: { layout: 'admin', title: 'Clubs', permission: 'clubs.create' },
+  },
+  {
+    path: '/server/computer',
+    name: 'server-computer',
+    component: () => import('./views/server/ServerComputerView.vue'),
+    meta: { layout: 'admin', title: 'This computer', permission: 'server.manage' },
+  },
+  // The Backups page's old address, still in guides and bookmarks.
+  { path: '/backups', redirect: '/server/backups' },
   {
     path: '/import-rm',
     name: 'rm-import',

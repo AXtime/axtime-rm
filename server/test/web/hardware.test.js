@@ -117,7 +117,7 @@ test('the state in plain words, and the setup steps until the timer works', asyn
   }
   assert.deepEqual(
     setupSteps(status, null).map((s) => s.done),
-    [false, false, false, false],
+    [false, false, false, false, false],
   );
   const going = {
     ...status,
@@ -131,6 +131,10 @@ test('the state in plain words, and the setup steps until the timer works', asyn
   };
   const steps = setupSteps(going, { name: 'Event 8' });
   assert.ok(steps.every((s) => s.done));
-  assert.equal(steps[2].detail, 'COM3');
-  assert.equal(steps[1].detail, 'RA TLink, direct to Z');
+  assert.deepEqual(
+    steps.map((s) => s.key),
+    ['live', 'on', 'interface', 'port', 'connect'],
+  );
+  assert.equal(steps[3].detail, 'COM3');
+  assert.equal(steps[2].detail, 'RA TLink, direct to Z');
 });

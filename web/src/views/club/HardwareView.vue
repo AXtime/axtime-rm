@@ -258,7 +258,7 @@ async function startReplay() {
           @saved="(next) => (reply = next)"
         >
           <p v-if="auth.can('server.manage')" class="muted">
-            Also on <RouterLink to="/server">Server settings</RouterLink>, to set the timer up before
+            Also on <RouterLink to="/server/timer">Server settings</RouterLink>, to set the timer up before
             an event is live.
           </p>
         </HardwareConnectionForm>

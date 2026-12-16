@@ -181,7 +181,7 @@ Then `sudo systemctl restart axtime`. Run times themselves come from the timer, 
    ls /dev/serial/by-id/
    ```
    You should see a name such as `usb-FTDI_FT232R_USB_UART_...`. Its port is usually `/dev/ttyUSB0` (some cables are `/dev/ttyACM0`). `sudo -u axtime axtime doctor --service` lists the ports too.
-3. In AXti.me, make the event **live**, open **Timing hardware**, choose the **interface** and the **port**, and switch **Use timing hardware** on. See [Timing hardware](timing-hardware.md).
+3. In AXti.me, make the event **live**, open **Timing hardware**, turn it **On**, and choose the **interface** and the **port**. See [Timing hardware](timing-hardware.md).
 
 The service's `axtime` user is already allowed to use serial ports. "Permission denied" usually means another program has the port open, or AXti.me was started by hand by a user not in `dialout` (see the note under quick start step 10).
 
@@ -203,7 +203,7 @@ Run them with `sudo -u axtime`, not plain `sudo`: files that root makes in the d
 ## Backups
 AXti.me makes a backup by itself once a day while it runs, before upgrading its database to a new version, and before every restore. They are kept in `/var/lib/axtime/backups`. A backup stays on the Pi's SD card until you copy it off, and SD cards fail, so copy one off after every event:
 
-**From a browser (easiest).** Sign in as the install owner, open **Backups**, choose **Make a backup now**, then **Download**. See [Backup and restore](backup-restore.md).
+**From a browser (easiest).** Sign in as the install owner, open **Server settings → Backups**, choose **Make a backup now**, then **Download**. See [Backup and restore](backup-restore.md).
 
 **To your laptop over SSH.** On the Pi, copy the backups to your home folder:
 ```bash

@@ -129,6 +129,8 @@ Optional mDNS advertisement so phones can use `http://axtime.local:<port>`. Use 
 - Fix blocking issues, then tag `3.0.0`.
 
 ### P8.8 — Check for updates (Server settings)
+
+*Changed later (outside the plan, Chris, 2026-12-16): Server settings became an area with a menu.* `/server` is an **Overview** of status tiles (timer, newest backup, USB live backup, version, disk and photos, clubs; `web/src/serverOverview.js`) and the menu (`ServerShell.vue`) leads to `/server/timer`, `/server/backups` (Backups moved here; `/backups` redirects), `/server/updates` (this chunk's check and download), `/server/clubs` and `/server/computer` (the facts below, with a copy-for-a-bug-report button). Club admins see the computer's pages; Backups and Clubs follow `backups.manage` and `clubs.create`. No API changed: the Overview reads the existing ones.
 Not in the first plan: Chris asked for it on 2026-12-10, after the first alpha releases and the upgrading guide (P8.6). It answers open question 3 (notify only, never auto-install).
 
 **As built:**

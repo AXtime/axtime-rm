@@ -4,6 +4,7 @@
 <script setup>
 import { Download, FileUp, HardDriveDownload, RotateCcw } from '@lucide/vue';
 import { computed, nextTick, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import * as backupsApi from '../api/backups.js';
 import { ApiError } from '../api/client.js';
 import * as cloudApi from '../api/cloudBackups.js';
@@ -13,6 +14,7 @@ import CloudBackupsCard from '../components/CloudBackupsCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import FormField from '../components/FormField.vue';
 import PageHeader from '../components/PageHeader.vue';
+import ServerShell from '../components/ServerShell.vue';
 import UsbBackupCard from '../components/UsbBackupCard.vue';
 import { useClubsStore } from '../stores/clubs.js';
 import { useToastsStore } from '../stores/toasts.js';
@@ -20,6 +22,7 @@ import { useUsbBackupStore } from '../stores/usbBackup.js';
 
 const toasts = useToastsStore();
 const usb = useUsbBackupStore();
+const route = useRoute();
 const clubs = useClubsStore();
 onMounted(() => clubs.load().catch(() => {}));
 
@@ -62,7 +65,15 @@ async function load() {
     loading.value = false;
   }
 }
-onMounted(load);
+// The Overview's USB tile links to #usb-backup: once the list above it has loaded and the page
+// has its height, bring the card into view (the router doesn't scroll to anchors by itself).
+onMounted(async () => {
+  await load();
+  if (route.hash === '#usb-backup') {
+    await nextTick();
+    document.getElementById('usb-backup')?.scrollIntoView({ block: 'start' });
+  }
+});
 
 async function makeOne() {
   busy.value = true;
@@ -162,104 +173,106 @@ async function restore() {
 </script>
 
 <template>
-  <section class="stack">
-    <PageHeader title="Backups" />
-    <p class="muted">
-      A backup holds every club's events, results, members and course maps. AXti.me makes one each
-      day and before every upgrade or restore, and keeps the last 14 of those; the ones you make
-      are kept until you delete them from the folder.
-    </p>
-    <p v-if="error" class="alert" role="alert">{{ error }}</p>
-
-    <div class="row">
-      <button class="btn btn-primary" type="button" :disabled="busy" @click="makeOne">
-        <HardDriveDownload :size="18" aria-hidden="true" /> Make a backup now
-      </button>
-      <label class="btn file-btn">
-        <FileUp :size="18" aria-hidden="true" /> Restore from a file…
-        <input class="visually-hidden" type="file" accept=".axtbak" :disabled="busy" @change="chooseFile" />
-      </label>
-    </div>
-
-    <div v-if="done" class="card stack" role="status" data-testid="restore-done">
-      <h2>Restored</h2>
-      <p>
-        The {{ doneWhat }} is back
-        <span v-if="done.restored.clubs.length">({{ done.restored.clubs.map((c) => c.name).join(', ') }})</span>.
-      </p>
+  <ServerShell>
+    <section class="stack">
+      <PageHeader title="Backups" />
       <p class="muted">
-        What was here before is kept as {{ done.before }}. If the backup's accounts differ from
-        today's, sign in again with one of them.
+        A backup holds every club's events, results, members and course maps. AXti.me makes one each
+        day and before every upgrade or restore, and keeps the last 14 of those; the ones you make
+        are kept until you delete them from the folder.
       </p>
-      <p><a class="btn" href="/">Open AXti.me</a></p>
-    </div>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
 
-    <form v-if="pending" class="card stack restore" @submit.prevent="restore">
-      <h2>Restore {{ pending.name }}?</h2>
-      <p>
-        This replaces <strong>everything</strong> on this computer (every club, event, result and
-        member) with what is in the backup. What is here now is saved as a backup first.
-      </p>
-      <FormField v-model="typed" :label="`Type ${CONFIRM_WORD} to confirm`" autocomplete="off" />
-      <p v-if="restoreError" class="alert" role="alert">{{ restoreError }}</p>
       <div class="row">
-        <button class="btn btn-danger" type="submit" :disabled="!canRestore">
-          <RotateCcw :size="18" aria-hidden="true" /> Restore
+        <button class="btn btn-primary" type="button" :disabled="busy" @click="makeOne">
+          <HardDriveDownload :size="18" aria-hidden="true" /> Make a backup now
         </button>
-        <button class="btn" type="button" :disabled="busy" @click="pending = null">Cancel</button>
+        <label class="btn file-btn">
+          <FileUp :size="18" aria-hidden="true" /> Restore from a file…
+          <input class="visually-hidden" type="file" accept=".axtbak" :disabled="busy" @change="chooseFile" />
+        </label>
       </div>
-    </form>
 
-    <p v-if="loading" class="muted">Loading…</p>
-    <EmptyState v-else-if="items.length === 0 && !error" title="No backups yet" />
-    <table v-else-if="items.length > 0" class="list" data-testid="backups">
-      <caption class="visually-hidden">Backups on this computer</caption>
-      <thead>
-        <tr>
-          <th scope="col">Made</th>
-          <th scope="col">Kind</th>
-          <th scope="col">Size</th>
-          <th scope="col"><span class="visually-hidden">Actions</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="b in items" :key="b.name">
-          <td>{{ when(b.createdAt) }}</td>
-          <td>{{ KIND_LABELS[b.kind] }}</td>
-          <td>{{ sizeText(b.bytes) }}</td>
-          <td class="actions">
-            <a class="btn" :href="backupsApi.backupUrl(b.name)" :download="b.name">
-              <Download :size="16" aria-hidden="true" /> Download<span class="visually-hidden"> {{ b.name }}</span>
-            </a>
-            <button class="btn" type="button" :disabled="busy" @click="choose(b.name)">
-              Restore<span class="visually-hidden"> {{ b.name }}</span>
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-if="dir" class="muted small">Kept in {{ dir }}. Copy them to a USB stick now and then.</p>
-
-    <UsbBackupCard :reload="usbGen" :page-busy="busy" @restore="chooseUsb" />
-
-    <section class="stack" aria-labelledby="cloud-title">
-      <h2 id="cloud-title">Cloud backups on live.axti.me</h2>
-      <p class="muted">
-        A club with its key saved can keep backups online too, and restore one here, for example
-        onto a new laptop. Only the data goes up, never the program.
-      </p>
-      <div class="cloud-grid">
-        <CloudBackupsCard
-          v-for="c in clubs.items"
-          :key="`${c.id}-${cloudGen}`"
-          :club="c"
-          :busy="busy"
-          @restore="chooseCloud"
-          @sent="load"
-        />
+      <div v-if="done" class="card stack" role="status" data-testid="restore-done">
+        <h2>Restored</h2>
+        <p>
+          The {{ doneWhat }} is back
+          <span v-if="done.restored.clubs.length">({{ done.restored.clubs.map((c) => c.name).join(', ') }})</span>.
+        </p>
+        <p class="muted">
+          What was here before is kept as {{ done.before }}. If the backup's accounts differ from
+          today's, sign in again with one of them.
+        </p>
+        <p><a class="btn" href="/">Open AXti.me</a></p>
       </div>
+
+      <form v-if="pending" class="card stack restore" @submit.prevent="restore">
+        <h2>Restore {{ pending.name }}?</h2>
+        <p>
+          This replaces <strong>everything</strong> on this computer (every club, event, result and
+          member) with what is in the backup. What is here now is saved as a backup first.
+        </p>
+        <FormField v-model="typed" :label="`Type ${CONFIRM_WORD} to confirm`" autocomplete="off" />
+        <p v-if="restoreError" class="alert" role="alert">{{ restoreError }}</p>
+        <div class="row">
+          <button class="btn btn-danger" type="submit" :disabled="!canRestore">
+            <RotateCcw :size="18" aria-hidden="true" /> Restore
+          </button>
+          <button class="btn" type="button" :disabled="busy" @click="pending = null">Cancel</button>
+        </div>
+      </form>
+
+      <p v-if="loading" class="muted">Loading…</p>
+      <EmptyState v-else-if="items.length === 0 && !error" title="No backups yet" />
+      <table v-else-if="items.length > 0" class="list" data-testid="backups">
+        <caption class="visually-hidden">Backups on this computer</caption>
+        <thead>
+          <tr>
+            <th scope="col">Made</th>
+            <th scope="col">Kind</th>
+            <th scope="col">Size</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="b in items" :key="b.name">
+            <td>{{ when(b.createdAt) }}</td>
+            <td>{{ KIND_LABELS[b.kind] }}</td>
+            <td>{{ sizeText(b.bytes) }}</td>
+            <td class="actions">
+              <a class="btn" :href="backupsApi.backupUrl(b.name)" :download="b.name">
+                <Download :size="16" aria-hidden="true" /> Download<span class="visually-hidden"> {{ b.name }}</span>
+              </a>
+              <button class="btn" type="button" :disabled="busy" @click="choose(b.name)">
+                Restore<span class="visually-hidden"> {{ b.name }}</span>
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="dir" class="muted small">Kept in {{ dir }}. Copy them to a USB stick now and then.</p>
+
+      <UsbBackupCard :reload="usbGen" :page-busy="busy" @restore="chooseUsb" />
+
+      <section class="stack" aria-labelledby="cloud-title">
+        <h2 id="cloud-title">Cloud backups on live.axti.me</h2>
+        <p class="muted">
+          A club with its key saved can keep backups online too, and restore one here, for example
+          onto a new laptop. Only the data goes up, never the program.
+        </p>
+        <div class="cloud-grid">
+          <CloudBackupsCard
+            v-for="c in clubs.items"
+            :key="`${c.id}-${cloudGen}`"
+            :club="c"
+            :busy="busy"
+            @restore="chooseCloud"
+            @sent="load"
+          />
+        </div>
+      </section>
     </section>
-  </section>
+  </ServerShell>
 </template>
 
 <style scoped>
