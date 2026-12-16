@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Changed
+- **Car Queuer, out of run group:** queuing a car whose driver is in another run group than the one on course now shows a yellow warning that stays for 10 seconds ("Out of run group: #52 … is Blue, but Red is running", with Undo) and flashes the entry card yellow, instead of a note at the end of the green "queued" message. The search cards carry the run group warning tag before a car is tapped. The car is still queued, as before.
 - **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
 
 ## [3.0.0-alpha.5] - 2026-12-16

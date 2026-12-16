@@ -113,8 +113,8 @@ const found = computed(() =>
     ? { mode: /** @type {const} */ ('name'), matches: [], autoAdd: null }
     : matchesFor(entries.value, queue.value, text.value),
 );
-/** A short flash of the entry card after a scan: queued, or refused. */
-const scanFlash = ref(/** @type {'' | 'ok' | 'bad'} */ (''));
+/** A short flash of the entry card after a scan or an add: queued, out of run group, or refused. */
+const scanFlash = ref(/** @type {'' | 'ok' | 'warn' | 'bad'} */ (''));
 /** @type {ReturnType<typeof setTimeout> | null} */
 let flashTimer = null;
 const currentInsert = computed(() =>
@@ -359,14 +359,19 @@ async function add(entry, { scanned = false, override = false } = {}) {
     }
     insertAt.value = insertionAfterAdd(at, result.runId);
     const label = entry ? `#${entry.carNumber} ${entry.firstName} ${entry.lastName}` : 'Unknown car';
-    // Queued all the same (the line keeps moving); the Time Keeper decides what it means.
+    const undoAction = { label: 'Undo', run: () => undo(result.runId) };
+    // Queued all the same (the line keeps moving), but the queuer is told plainly, in a warning
+    // that stays longer, so the car can be sent back or the Time Keeper told (Chris, 2026-12-16).
     const other = entry && outOfGroupOf(entry.runGroupId);
-    const note = other ? `. ${other.name} group, but ${runningGroup.value?.name} is running` : '';
-    toasts.push(`${label} queued${note}`, {
-      kind: 'success',
-      timeoutMs: 6000,
-      action: { label: 'Undo', run: () => undo(result.runId) },
-    });
+    if (other) {
+      flash('warn');
+      toasts.push(
+        `Out of run group: ${label} is ${other.name}, but ${runningGroup.value?.name} is running`,
+        { kind: 'warn', timeoutMs: 10_000, action: undoAction },
+      );
+    } else {
+      toasts.push(`${label} queued`, { kind: 'success', timeoutMs: 6000, action: undoAction });
+    }
   } catch (err) {
     // Checked in or out since the list loaded: the server's answer is the one that counts.
     if (!override && isQueueRefusal(err)) refused = err;
@@ -483,7 +488,7 @@ function addFirst() {
   const first = found.value.matches[0];
   if (first) add(first);
 }
-/** @param {'ok' | 'bad'} kind */
+/** @param {'ok' | 'warn' | 'bad'} kind */
 function flash(kind) {
   scanFlash.value = kind;
   if (flashTimer) clearTimeout(flashTimer);
@@ -538,7 +543,7 @@ async function scan() {
     toasts.push(`Still queuing the last car. Scan #${entry.carNumber} again`, { kind: 'error', timeoutMs: 6000 });
     return;
   }
-  flash(blockOf(entry) ? 'bad' : 'ok');
+  flash(blockOf(entry) ? 'bad' : outOfGroupOf(entry.runGroupId) ? 'warn' : 'ok');
   await add(entry, { scanned: true });
 }
 
@@ -622,7 +627,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                 <strong class="num">{{ m.carNumber }}</strong>
                 <PhotoThumb :photo-id="m.vehiclePhotoId ?? null" />
                 <span class="who">
-                  <span>{{ m.firstName }} {{ m.lastName }} <QueueBlockTag v-if="blockOf(m)" :block="blockOf(m)" /></span>
+                  <span>{{ m.firstName }} {{ m.lastName }} <QueueBlockTag v-if="blockOf(m)" :block="blockOf(m)" /> <OutOfGroupTag v-if="outOfGroupOf(m.runGroupId)" :group="outOfGroupOf(m.runGroupId)" :running="runningGroup" /></span>
                   <span class="muted small">{{ m.className }}<template v-if="carOf(m)"> · {{ carOf(m) }}</template><template v-if="groupOf(m.runGroupId)"> · {{ groupOf(m.runGroupId)?.label || groupOf(m.runGroupId)?.name }}</template></span>
                 </span>
               </button>
@@ -802,9 +807,13 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   gap: var(--space-2);
   min-height: 0;
 }
-/* After a scan: the queuer is looking at the car, so the card flashes as well as the toast. */
+/* After a scan or an out-of-group add: the queuer is looking at the car, so the card flashes as
+   well as the toast. */
 .entry.scan-ok {
   outline: var(--focus-width) solid var(--color-ok);
+}
+.entry.scan-warn {
+  outline: var(--focus-width) solid var(--color-warn);
 }
 .entry.scan-bad {
   outline: var(--focus-width) solid var(--color-danger);

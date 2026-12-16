@@ -77,15 +77,25 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   await queueCar('51');
   const base = `/c/${CLUB.shortName}/events/${event.id}`;
 
-  // Car Queuer: a Blue car is queued all the same, with a note and a flag in its row.
+  // Car Queuer: a Blue car is flagged in the search, then queued all the same with a warning
+  // (not the usual success note) and a flag in its row.
   await page.goto(`${base}/queue`);
   const cqQueue = page.getByTestId('queue');
   await expect(cqQueue.locator('li.row')).toHaveCount(1);
-  for (const d of '52')
-    await page.getByTestId('pad').getByRole('button', { name: d, exact: true }).click();
+  await page.getByTestId('pad').getByRole('button', { name: '5', exact: true }).click();
   await expect(
-    page.getByText(/#52 Blake .* queued\. Blue group, but Red is running/),
-  ).toBeVisible();
+    page
+      .getByTestId('matches')
+      .getByRole('button', { name: /52 Blake/ })
+      .getByTestId('out-of-group'),
+  ).toContainText('Blue');
+  await page.getByTestId('pad').getByRole('button', { name: '2', exact: true }).click();
+  const warning = page
+    .getByTestId('toasts')
+    .locator('.toast-warn')
+    .filter({ hasText: /Out of run group: #52 Blake .* is Blue, but Red is running/ });
+  await expect(warning).toBeVisible();
+  await expect(warning.getByRole('button', { name: 'Undo' })).toBeVisible();
   await expect(cqQueue.locator('[data-car="52"]').getByTestId('out-of-group')).toContainText(
     'Blue',
   );
