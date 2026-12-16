@@ -190,7 +190,8 @@ export function createCaptureSessions({
         lost(s, 'The port closed (unplugged?). Trying again every second.');
       });
       const t = clock() - s.info.startedAt;
-      append({ t, m: { kind: 'port', state: 'open' } });
+      // The first open is written by start() with the header; a reopen after an unplug is noted here.
+      if (generation > 0) append({ t, m: { kind: 'port', state: 'open' } });
       push({ kind: 'port', t, state: 'open' });
       return null;
     } catch (err) {
