@@ -34,7 +34,7 @@ A derived stream only proves that our code reads what rm read. If the real devic
 | | `clock-wraparound` | The 9-digit clock wraps while a car is on course |
 
 ## Real captures
-The timer test (`/timer-test` in the app, or `axtime timer-test`, phase 5 P5.9) records format 2 `.axtcap` files (`cap-*.axtcap`): the same reads, plus markers for the port opening and closing and the person's notes, and bytes RM sent to the port. Format 2 is described in [phase 5](../../../../conversion/phase-05-hardware.md#capture-file-format-axtcap). Tools to turn a club's capture into a fixture here come in a later part of P5.9.
+The timer test (`/timer-test` in the app, or `axtime timer-test`, phase 5 P5.9) records format 2 `.axtcap` files (`cap-*.axtcap`): the same reads, plus markers for the port opening and closing and the person's notes, and bytes RM sent to the port. Format 2 is described in [phase 5](../../../../conversion/phase-05-hardware.md#capture-file-format-axtcap). The guided test also writes a draft `cap-….truth.json` (every event RM decoded, `derived: false`, `draft: true`, and each step with its verdict) and a `cap-….report.json`. Check the draft's mismatched steps before it becomes a fixture here. Tools to turn a club's capture into a fixture come in a later part of P5.9.
 
 ## How they're made
 
