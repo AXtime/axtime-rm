@@ -5,6 +5,7 @@
 import { computed } from 'vue';
 import FormField from '../../../components/FormField.vue';
 import SelectField from '../../../components/SelectField.vue';
+import { QUEUE_CHECK_OPTIONS } from '../../../queueCheck.js';
 
 const props = defineProps({
   /** @type {import('vue').PropType<import('../../../eventForm.js').EventForm>} */
@@ -80,6 +81,13 @@ const coneModes = [
         <FormField v-model="form.conePenaltySeconds" label="Cone penalty (seconds)" :error="err('conePenaltyMs')" />
         <FormField v-model="form.numberOfSplits" label="Split times" :error="err('numberOfSplits')" hint="0 if the timer has no splits" />
         <SelectField v-model="form.coneCounterMode" label="Cone counting" :options="coneModes" :error="err('coneCounterMode')" />
+        <SelectField
+          v-model="form.queueCheck"
+          label="Who can be queued"
+          :options="QUEUE_CHECK_OPTIONS"
+          :error="err('queueCheck')"
+          hint="The Car Queuer can't queue anyone else; the Time Keeper can still queue them"
+        />
         <label class="check">
           <input v-model="form.uniqueNumberPerClass" type="checkbox" />
           Car numbers only need to be unique within a class

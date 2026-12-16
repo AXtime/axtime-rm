@@ -49,6 +49,7 @@ onMounted(async () => {
         seasonId: season?.id,
         conePenaltyMs: season?.conePenaltyMs ?? club.value.defaultConePenaltyMs,
         uniqueNumberPerClass: club.value.uniqueNumberPerClass,
+        queueCheck: club.value.queueCheck,
         date: today,
       }),
     );

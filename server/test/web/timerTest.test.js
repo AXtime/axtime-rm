@@ -13,6 +13,7 @@ import {
   msToWrap,
   parseDisplayTime,
   reportLines,
+  scoreboardText,
   verdictText,
 } from '../../../web/src/timerTest.js';
 
@@ -171,4 +172,26 @@ test('the report in a few lines', () => {
   assert.equal(lines[0].text, '2 KB in 1:05.000, frames end 10 CRLF, unplugged 1×');
   assert.match(lines[3].text, /no time once/);
   assert.deepEqual(reportLines({}), []);
+});
+
+test('scoreboard readings, for a person', () => {
+  assert.equal(
+    scoreboardText({ sentMs: 45_123, shownMs: 45_123, agree: true }),
+    'The scoreboard showed 45.123 s, as RM sent it.',
+  );
+  assert.equal(
+    scoreboardText({ sentMs: 45_123, shownMs: 5_123, agree: false }),
+    'The scoreboard showed 5.123 s, but RM sent 45.123 s.',
+  );
+  assert.equal(
+    scoreboardText({ sentMs: 45_123, shownMs: null, agree: false }),
+    'The scoreboard showed nothing (RM sent 45.123 s).',
+  );
+  assert.deepEqual(reportLines({ scoreboard: { readings: 3, noTime: 1, agree: 1 } }), [
+    {
+      label: 'Scoreboard',
+      text: 'showed 1 of 3 times as RM sent them; nothing once',
+      tone: 'warn',
+    },
+  ]);
 });

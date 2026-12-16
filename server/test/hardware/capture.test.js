@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { captureLine, parseCapture } from '../../src/hardware/capture.js';
+import { captureLine, parseCapture, sliceCapture } from '../../src/hardware/capture.js';
 
 const header = JSON.stringify({ device: 'tlink-direct', baud: 9600, splits: 0, capturedAt: null });
 
@@ -63,4 +63,53 @@ test('a recording with no timer type reads only when asked for', () => {
   assert.throws(() => parseCapture(raw), /no timer type/);
   assert.equal(parseCapture(raw, { allowRaw: true }).header.device, null);
   assert.throws(() => parseCapture(`${header}\n{"t":1,"m":{}}`), /line 2/);
+});
+
+test('a slice keeps the reads, writes and markers in its window, counted from its start', () => {
+  const start = Date.parse('2026-12-16T01:00:00.000Z');
+  const text = [
+    JSON.stringify({
+      format: 2,
+      device: 'tlink-direct',
+      baud: 9600,
+      splits: 0,
+      capturedAt: new Date(start).toISOString(),
+    }),
+    captureLine({ t: 500, b: new Uint8Array([65]) }).trim(),
+    captureLine({ t: 1_000, m: { kind: 'note', text: 'in' } }).trim(),
+    captureLine({ t: 1_500, b: new Uint8Array([66]) }).trim(),
+    captureLine({ t: 2_000, o: new Uint8Array([0x80]) }).trim(),
+    '{"t": 2500, "b": "Q', // cut short while being written
+    captureLine({ t: 3_000, b: new Uint8Array([67]) }).trim(),
+    '',
+  ].join('\n');
+  const cut = sliceCapture(text, 'cap-a.axtcap', { from: start + 1_000, to: start + 2_000 });
+  const capture = parseCapture(cut);
+  assert.equal(capture.header.capturedAt, '2026-12-16T01:00:01.000Z');
+  assert.equal(/** @type {any} */ (capture.header).slicedFrom, 'cap-a.axtcap');
+  assert.deepEqual(capture.markers, [{ t: 0, marker: { kind: 'note', text: 'in' } }]);
+  assert.deepEqual(
+    capture.chunks.map((c) => [c.t, [...c.bytes]]),
+    [[500, [66]]],
+  );
+  assert.deepEqual(
+    capture.writes.map((w) => [w.t, [...w.bytes]]),
+    [[1_000, [0x80]]],
+  );
+  // Only the reads, rebuilt, for an event's recording leaving the club.
+  const reads = sliceCapture(
+    text.replace('"b":"Qg=="', '"b":"Qg==","extra":"x"'),
+    'cap-a.axtcap',
+    { from: start + 1_000, to: start + 2_000 },
+    { readsOnly: true },
+  );
+  assert.deepEqual(reads.trimEnd().split('\n').slice(1), ['{"t":500,"b":"Qg=="}']);
+  // A window that starts before the capture keeps its start.
+  const whole = parseCapture(sliceCapture(text, 'cap-a.axtcap', { from: 0, to: start + 10_000 }));
+  assert.equal(whole.header.capturedAt, '2026-12-16T01:00:00.000Z');
+  assert.equal(whole.chunks.length, 3);
+  assert.throws(
+    () => sliceCapture('{"device":"tlink-direct","capturedAt":null}\n', 'x', { from: 0, to: 1 }),
+    /no start time/,
+  );
 });

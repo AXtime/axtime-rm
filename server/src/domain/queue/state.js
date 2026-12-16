@@ -32,10 +32,15 @@
  *   className: string,
  *   runGroupId: number | null,
  *   isPlaceholder?: boolean,
+ *   checkedIn?: boolean,
+ *   teched?: boolean,
  * }} QueueParticipant
+ * `checkedIn` and `teched` matter only when the event checks who may be queued (eligibility.js).
  * @typedef {{ participants: QueueParticipant[], runs: QueueRun[] }} EventState
  * @typedef {'not_found' | 'conflict' | 'validation'} RefusalCode
- * @typedef {{ ok: false, code: RefusalCode, message: string }} Refusal
+ * @typedef {{ ok: false, code: RefusalCode, message: string, reason?: import('./eligibility.js').QueueRefusalReason }} Refusal
+ * `reason` is set when the event's queue check refused the car, so a screen can offer to queue it
+ * anyway.
  */
 
 /**

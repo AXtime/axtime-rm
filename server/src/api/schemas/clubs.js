@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { PHOTO_SETTING_CHOICES } from '../../domain/photos/settings.js';
 import { MAX_STATIONS } from '../../domain/workers/stations.js';
 import { ClubShortNameSchema } from './auth.js';
+import { QueueCheckSchema } from './events.js';
 
 const ClubNameSchema = v.pipe(
   v.string('Enter the club name'),
@@ -65,6 +66,7 @@ export const UpdateClubSchema = v.pipe(
     uniqueNumberPerClass: v.optional(Flag),
     workerStations: v.optional(StationsSchema),
     photos: v.optional(PhotoSettingsSchema),
+    queueCheck: v.optional(QueueCheckSchema),
   }),
   v.check((body) => Object.values(body).some((value) => value !== undefined), 'Nothing to change'),
 );

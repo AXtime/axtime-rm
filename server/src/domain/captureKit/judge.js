@@ -62,6 +62,8 @@ export const RECORD_BUTTON = 'record';
  * @property {ButtonInfo & { outcome: ButtonOutcome }} [button]
  * @property {{ displayMs: number | null, rmMs: number | null, diffMs: number | null }} [display]
  *   `displayMs` null: the volunteer said the display showed no time
+ * @property {{ sentMs: number, padByte: number, shownMs: number | null, agree: boolean }} [scoreboard]
+ *   a scoreboard step: the time RM sent and what the volunteer read off the board (null: nothing)
  */
 
 /**
@@ -245,9 +247,19 @@ export function judgeCapture(capture, timeline) {
       // A reading belongs to the latest run of its step so far: compare it with that run's time.
       const result = lastOf(results, (r) => r.script === marker.script && r.step === marker.step);
       if (!result) continue;
+      const displayMs = typeof marker.ms === 'number' ? marker.ms : null;
+      const send = findStep(result.script, result.step)?.send;
+      if (send) {
+        result.scoreboard = {
+          sentMs: send.rawMs,
+          padByte: send.padByte,
+          shownMs: displayMs,
+          agree: displayMs === send.rawMs,
+        };
+        continue;
+      }
       const finish = lastOf(result.got, (e) => e.type === 'finish');
       const rmMs = typeof finish?.rawMs === 'number' ? finish.rawMs : null;
-      const displayMs = typeof marker.ms === 'number' ? marker.ms : null;
       result.display = {
         displayMs,
         rmMs,
@@ -353,6 +365,7 @@ export function buildReport(capture, timeline, steps) {
   }
 
   const displays = steps.flatMap((s) => (s.display ? [s.display] : []));
+  const boards = steps.flatMap((s) => (s.scoreboard ? [s.scoreboard] : []));
   const diffs = displays.flatMap((d) => (d.diffMs === null ? [] : [Math.abs(d.diffMs)]));
   const tally = { matched: 0, mismatch: 0, recorded: 0, skipped: 0 };
   for (const step of steps) tally[step.verdict] += 1;
@@ -384,6 +397,11 @@ export function buildReport(capture, timeline, steps) {
       noTime: displays.filter((d) => d.displayMs === null).length,
       agree: diffs.filter((d) => d === 0).length,
       maxDiffMs: diffs.length ? Math.max(...diffs) : null,
+    },
+    scoreboard: {
+      readings: boards.length,
+      noTime: boards.filter((b) => b.shownMs === null).length,
+      agree: boards.filter((b) => b.agree).length,
     },
     timeFrames: {
       count: timeFrames.length,

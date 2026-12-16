@@ -37,7 +37,16 @@ A derived stream only proves that our code reads what rm read. If the real devic
 The ESP32 fake timer ([`tools/fake-timer-esp32`](../../../../tools/fake-timer-esp32/README.md)) has every derived stream built in and plays it over USB, to test RM's serial path with a device plugged in. `scripts/build-fake-timer.js` rebuilds its copy (a test fails when it's stale), so after changing a scenario run it after `derive-hardware-fixtures.js`.
 
 ## Real captures
-The timer test (`/timer-test` in the app, or `axtime timer-test`, phase 5 P5.9) records format 2 `.axtcap` files (`cap-*.axtcap`): the same reads, plus markers for the port opening and closing and the person's notes, and bytes RM sent to the port. Format 2 is described in [phase 5](../../../../conversion/phase-05-hardware.md#capture-file-format-axtcap). The guided test also writes a draft `cap-….truth.json` (every event RM decoded, `derived: false`, `draft: true`, and each step with its verdict) and a `cap-….report.json`. Check the draft's mismatched steps before it becomes a fixture here. Tools to turn a club's capture into a fixture come in a later part of P5.9.
+The timer test (`/timer-test` in the app, or `axtime timer-test`, phase 5 P5.9) records format 2 `.axtcap` files (`cap-*.axtcap`): the same reads, plus markers for the port opening and closing and the person's notes, and bytes RM sent to the port. Format 2 is described in [phase 5](../../../../conversion/phase-05-hardware.md#capture-file-format-axtcap). The guided test also writes a draft `cap-….truth.json` (every event RM decoded, `derived: false`, `draft: true`, and each step with its verdict) and a `cap-….report.json`. Check the draft's mismatched steps before it becomes a fixture here.
+
+### Turning a club's recording into a fixture
+1. If the recording is long (an event day, or a test with more than you need), cut it: `node scripts/slice-capture.js <file.axtcap> --from 1:30 --to 12:00` (seconds, minutes:seconds, or a date and time; keeps reads, markers and bytes RM sent).
+2. `node scripts/import-capture.js <zip | folder | file.axtcap> --name <scenario>` writes `<device>/captured-<scenario>.axtcap` and a draft `.truth.json` here. It accepts the zip from **Download** or **Send to AXti.me** (timer test or event day; several recordings become `-1`, `-2`…), leaves the port's path out of the header (a Mac names the port after the adapter's serial number), and prints every note typed during the test. `--device` sets the timer type of a "just show the bytes" recording, once a parser reads it.
+3. Read the notes it printed: no names or other personal details may be committed (AGENTS.md §2.10).
+4. The draft truth is what RM decodes today, so it proves nothing on its own. Check its `steps` (mismatches, notes, display and scoreboard readings) against what the club says happened, correct `events` where RM got it wrong, then set `"draft": false`.
+5. `server/test/hardware/captures.test.js` checks every `captured-*` file: what RM decodes must equal the truth's `events`, however the reads are split (never across a port close, where RM starts over), and it fails while a truth is still a draft or the header names the port. A fixture that shows RM reading something wrong makes the test fail until the parser is fixed: that's the point.
+
+`fixtures.test.js` checks only the derived files (against `scenarios.js`).
 
 ## How they're made
 
@@ -56,7 +65,7 @@ node scripts/derive-hardware-fixtures.js
 A DNF (missed gate) that still crosses the finish is timed like any car; the Time Keeper marks the penalty, so the timer data looks normal. The hard case is a car that leaves the course **without** crossing the finish: the timer keeps its start, so the next finish is paired with it and every later time is off by one car. `dnf-leaves-course` records what the timer reports when nobody acts. The fix is **Left course** on the Time Keeper (DNF for that car, and its start comes off course in the timing service and the timer); see `server/test/hardware/manager.test.js`.
 
 ## Assumptions
-What rm's code doesn't settle, and what a real capture should confirm or correct:
+What rm's code doesn't settle, and what a real capture should confirm or correct (the guided test's steps are made to settle them; the Scoreboard steps also settle which pad byte an RA6X80 shows cleanly, `PAD_BYTE` in `hardware/display/ra6x80.js`):
 
 1. **Clock stamps count milliseconds.** rm divides the difference by 1000 to get seconds. JaCircuits wraps at 1,000,000 (6 digits), TLink at 10^9 (9 digits).
 2. **JaCircuits Chrono sends a time frame (`128`, digits reversed) after each finish**, for its display. rm's comment lists it, and rm ignores it except for `000000` (reset finish). The fixtures put it 5 ms after the finish frame.

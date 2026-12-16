@@ -2,7 +2,7 @@
 
 // Every network call from the web app goes through here (conventions §7).
 
-/** An error response from the API: `{ error: { code, message, fields? } }`. */
+/** An error response from the API: `{ error: { code, message, fields?, reason? } }`. */
 export class ApiError extends Error {
   name = 'ApiError';
 
@@ -11,12 +11,15 @@ export class ApiError extends Error {
    * @param {string} code One of the API error codes, or 'network'.
    * @param {string} message
    * @param {Record<string, string>} [fields] Per-field validation messages.
+   * @param {string} [reason] A fixed word for what went wrong, where the code isn't enough (for
+   *   example `not_checked_in` when the queue check refuses a car).
    */
-  constructor(status, code, message, fields) {
+  constructor(status, code, message, fields, reason) {
     super(message);
     this.status = status;
     this.code = code;
     this.fields = fields;
+    this.reason = reason;
   }
 }
 
@@ -97,6 +100,7 @@ export async function request(method, path, body, { signal, fetch: doFetch = fet
     error?.code ?? 'internal',
     error?.message ?? `Request failed (${res.status})`,
     error?.fields,
+    error?.reason,
   );
 }
 

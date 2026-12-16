@@ -59,6 +59,23 @@ for (const theme of THEMES) {
     expect(Math.round(boxes[1].height)).toBe(Math.round(boxes[0].height));
     expect(Math.round(button.height)).toBe(Math.round(boxes[0].height));
 
+    // A field stands apart from the panel it sits on: its own fill in Light and Dark (the
+    // high-contrast themes keep the panel color and lean on their heavy border), and a border
+    // that changes under the pointer.
+    const panel = await form.evaluate((el) => {
+      const probe = document.createElement('div');
+      probe.style.background = 'var(--color-surface)';
+      el.append(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    });
+    if (theme === 'light' || theme === 'dark') expect(text.background).not.toBe(panel);
+    const plain = form.getByLabel('Plain text box');
+    await plain.hover();
+    expect((await plain.evaluate(look)).borderColor).not.toBe(plainInput.borderColor);
+    await page.mouse.move(0, 0);
+
     // The error border and the focus ring are the same on every kind of control.
     const invalid = await form.getByLabel('Field with an error').evaluate(look);
     expect(invalid.borderColor).not.toBe(text.borderColor);

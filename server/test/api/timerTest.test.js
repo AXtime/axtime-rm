@@ -116,6 +116,10 @@ test('what is checked: bodies, a port that will not open', async (t) => {
     (await api.post('/timer-test/start', { port: 'COM3', device: null, baud: 1234 })).status,
     400,
   );
+  assert.equal(
+    (await api.post('/timer-test/start', { port: 'COM3', device: null, scoreboard: 'yes' })).status,
+    400,
+  );
   const missing = await api.post('/timer-test/start', { port: '/dev/missing', device: null });
   assert.equal(missing.status, 409);
   assert.match(missing.body.error.message, /not found/);

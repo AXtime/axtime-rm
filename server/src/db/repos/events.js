@@ -23,6 +23,7 @@ import { DEFAULT_RUN_GROUPS, runGroupsRepo } from './runGroups.js';
  * @property {number} numberOfSplits
  * @property {ConeCounterMode} coneCounterMode
  * @property {boolean} uniqueNumberPerClass
+ * @property {import('../../domain/queue/eligibility.js').QueueCheck} queueCheck Who may be queued.
  * @property {boolean} isLive
  * @property {boolean} hasCourseMap
  * @property {boolean} courseMapIsPdf The course map is a PDF (else an image), for the viewer.
@@ -36,7 +37,7 @@ import { DEFAULT_RUN_GROUPS, runGroupsRepo } from './runGroups.js';
 
 /**
  * Settings that can be given on create and changed later.
- * @typedef {Partial<Pick<Event, 'name' | 'date' | 'eventNumber' | 'countsForPoints' | 'locationName' | 'sessions' | 'conePenaltyMs' | 'maxRunsPerDriver' | 'numberOfSplits' | 'coneCounterMode' | 'uniqueNumberPerClass' | 'courseDesigner' | 'resultsSettled'>>} EventSettings
+ * @typedef {Partial<Pick<Event, 'name' | 'date' | 'eventNumber' | 'countsForPoints' | 'locationName' | 'sessions' | 'conePenaltyMs' | 'maxRunsPerDriver' | 'numberOfSplits' | 'coneCounterMode' | 'uniqueNumberPerClass' | 'queueCheck' | 'courseDesigner' | 'resultsSettled'>>} EventSettings
  */
 
 /** camelCase → column for the settings above. */
@@ -52,13 +53,14 @@ const SETTINGS = /** @type {const} */ ([
   ['numberOfSplits', 'number_of_splits'],
   ['coneCounterMode', 'cone_counter_mode'],
   ['uniqueNumberPerClass', 'unique_number_per_class'],
+  ['queueCheck', 'queue_check'],
   ['courseDesigner', 'course_designer'],
   ['resultsSettled', 'results_settled'],
 ]);
 
 const SELECT = `SELECT id, club_id, season_id, name, date, event_number, counts_for_points,
   location_name, sessions, current_session, current_run_group_id, cone_penalty_ms,
-  max_runs_per_driver, number_of_splits, cone_counter_mode, unique_number_per_class, is_live,
+  max_runs_per_driver, number_of_splits, cone_counter_mode, unique_number_per_class, queue_check, is_live,
   course_map_path, course_designer, multi_day_id, day_number, results_settled, created_at, updated_at FROM events`;
 
 /** @param {unknown} value */
@@ -254,6 +256,7 @@ function toEvent(row) {
     numberOfSplits: Number(row.number_of_splits),
     coneCounterMode: row.cone_counter_mode,
     uniqueNumberPerClass: Boolean(row.unique_number_per_class),
+    queueCheck: row.queue_check,
     isLive: Boolean(row.is_live),
     hasCourseMap: row.course_map_path != null,
     courseMapIsPdf: String(row.course_map_path ?? '').endsWith('.pdf'),

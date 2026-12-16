@@ -63,6 +63,15 @@ for (const [name, colors] of Object.entries(THEME_COLORS)) {
       ['--color-text-muted', '--color-accent-soft', text],
       ['--color-danger', '--color-danger-soft', text],
       ['--color-warn', '--color-warn-soft', text === 7 ? 7 : 4.5],
+      // Form controls: typed text and placeholders read on the fill, and the edge of the box
+      // meets WCAG's 3:1 for controls against the fill, the panel and the page.
+      ['--color-text', '--color-field', text],
+      ['--color-text-muted', '--color-field', text],
+      ['--color-field-border', '--color-field', 3],
+      ['--color-field-border', '--color-surface', 3],
+      ['--color-field-border', '--color-bg', 3],
+      ['--color-field-border-hover', '--color-field', 3],
+      ['--color-focus', '--color-field', 3],
     ])) {
       const ratio = contrast(colors[fg], colors[bg]);
       assert.ok(ratio >= min, `${fg} on ${bg}: ${ratio.toFixed(2)} < ${min}`);

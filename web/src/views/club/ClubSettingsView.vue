@@ -11,6 +11,8 @@ import LiveConnectCard from '../../components/LiveConnectCard.vue';
 import MsrCard from '../../components/MsrCard.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import PhotoSettingsCard from '../../components/PhotoSettingsCard.vue';
+import SelectField from '../../components/SelectField.vue';
+import { QUEUE_CHECK_OPTIONS } from '../../queueCheck.js';
 import { useClubsStore } from '../../stores/clubs.js';
 import { useToastsStore } from '../../stores/toasts.js';
 
@@ -21,6 +23,8 @@ const toasts = useToastsStore();
 
 const summary = computed(() => clubs.byShort(String(route.params.clubShort)));
 const form = ref(toClubForm());
+/** Who may be queued at the club's new events; each event can change it on Event setup. */
+const queueCheck = ref(/** @type {import('../../queueCheck.js').QueueCheck} */ ('off'));
 const loading = ref(true);
 const busy = ref(false);
 const error = ref('');
@@ -47,6 +51,7 @@ async function load() {
     const { club } = await getClub(target.id);
     if (count !== loadCount) return;
     form.value = toClubForm(club);
+    queueCheck.value = club.queueCheck ?? 'off';
     stations.value = (club.workerStations ?? []).join('\n');
     photos.value = club.photos ?? null;
     loadedId.value = club.id;
@@ -93,8 +98,9 @@ async function save() {
   if (Object.keys(problems).length > 0) return;
   busy.value = true;
   try {
-    const { club } = await updateClub(target.id, body);
+    const { club } = await updateClub(target.id, { ...body, queueCheck: queueCheck.value });
     form.value = toClubForm(club);
+    queueCheck.value = club.queueCheck ?? 'off';
     loadedId.value = club.id;
     await clubs.load({ force: true });
     toasts.success('Club settings saved');
@@ -122,6 +128,13 @@ async function save() {
     </p>
     <div v-else class="settings-grid">
       <ClubForm v-model="form" class="card" :fields="fields" :busy="busy" submit-label="Save" @submit="save">
+        <SelectField
+          v-model="queueCheck"
+          label="Who can be queued at new events"
+          :options="QUEUE_CHECK_OPTIONS"
+          :error="fields.queueCheck"
+          hint="Each event can change it on Event setup"
+        />
         <template #actions>
           <RouterLink class="btn" :to="`/c/${summary.shortName}`">Back to club</RouterLink>
         </template>
@@ -166,12 +179,6 @@ async function save() {
 }
 textarea {
   width: 100%;
-  padding: var(--space-2);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius-1);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
 }
 </style>
 
