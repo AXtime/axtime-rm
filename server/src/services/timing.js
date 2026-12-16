@@ -168,7 +168,8 @@ const toQueueRun = (r) => ({
 });
 
 /**
- * What a driver looks like on the public streams: no contact details, payment or notes.
+ * What a driver looks like on the public streams: no contact details, payment or notes. The car
+ * color (a results-sheet field) lets queue and course screens show which car to look for.
  * @param {Participant} p
  */
 const driverOf = (p) => ({
@@ -176,6 +177,7 @@ const driverOf = (p) => ({
   carNumber: p.carNumber,
   firstName: p.firstName,
   lastName: p.lastName,
+  carColor: p.carColor,
   className: p.className,
   paxClass: p.paxClass,
   isLadies: p.isLadies,

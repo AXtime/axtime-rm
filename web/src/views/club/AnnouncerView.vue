@@ -14,6 +14,7 @@ import { QUEUE_MESSAGES } from '../../carQueuer.js';
 import AnnouncerDriver from '../../components/AnnouncerDriver.vue';
 import AnnouncerFacts from '../../components/AnnouncerFacts.vue';
 import AppDialog from '../../components/AppDialog.vue';
+import CarColor from '../../components/CarColor.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import ResultsTable from '../../components/ResultsTable.vue';
@@ -253,7 +254,7 @@ watch(() => route.params.id, load);
             <ol class="list" data-testid="announcer-on-course">
               <li v-for="q in course.onCourse" :key="q.id">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
-                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
+                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template><template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
               </li>
             </ol>
             <p v-if="course.onCourse.length === 0" class="muted">Nobody on course.</p>
@@ -263,7 +264,7 @@ watch(() => route.params.id, load);
             <ol class="list" data-testid="announcer-up-next">
               <li v-for="q in course.upNext" :key="q.id">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
-                <span class="muted small">{{ q.driver.className }} · run {{ q.driverRunNumber || '–' }}</span>
+                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template> · run {{ q.driverRunNumber || '–' }}</span>
               </li>
             </ol>
             <p v-if="course.upNext.length === 0" class="muted">Nobody queued.</p>

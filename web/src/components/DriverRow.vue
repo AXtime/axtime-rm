@@ -8,6 +8,7 @@
 import { ChevronDown, ChevronRight, Star } from '@lucide/vue';
 import { computed } from 'vue';
 import { bestRunId, bestText, gapText } from '../results.js';
+import CarColor from './CarColor.vue';
 import RunGroupBadge from './RunGroupBadge.vue';
 import TimeCell from './TimeCell.vue';
 
@@ -65,6 +66,7 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
         </span>
         <span class="muted small meta">
           {{ driver.className }}<template v-if="driver.isFun"> · FUN</template>
+          <template v-if="driver.carColor"> · <CarColor :color="driver.carColor" /></template>
           <template v-if="runGroup"> · <RunGroupBadge :group="runGroup" /></template>
         </span>
         <component :is="open ? ChevronDown : ChevronRight" class="chevron" :size="16" aria-hidden="true" />

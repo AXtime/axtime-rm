@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Car colors:** a car's color is now picked from the club's list (member cars, Registration and Driver check-in) instead of typed, and its swatch shows beside the car wherever RM shows it: Registration, Driver check-in, Tech, the Car Queuer, the Time Keeper queue, Cone Counter tiles, On Course, the Announcer and live results. Club admins manage the list (names, swatches, order) in **Club settings**, **Car colors**; clubs start with 13 plain colors. Saved member car colors that are a standard color in another spelling ("red", "grey") are tidied to it; any other typed color is kept and stays a choice on that car. For apps: `GET /clubs` and the club settings carry `carColors` (`{ name, hex }`), `PATCH /clubs/:id` takes `carColors` (empty for the standard list), and stream drivers carry `carColor`.
+
 ### Changed
 - **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
 

@@ -6,6 +6,7 @@
 -->
 <script setup>
 import { computed } from 'vue';
+import CarColor from '../../components/CarColor.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import RunGroupBadge from '../../components/RunGroupBadge.vue';
@@ -61,7 +62,7 @@ const finishes = computed(() => withDrivers(recentFinishes(runs.value, 10), driv
               <span class="clock" role="timer" aria-live="off">{{ clockText(runningMs(car.start, now, offset)) }}</span>
               <span v-if="car.item" class="who">
                 <strong>#{{ car.item.driver.carNumber }}</strong> {{ car.item.driver.firstName }} {{ car.item.driver.lastName }}
-                <span class="muted small">{{ car.item.driver.className }} · run {{ car.item.driverRunNumber || '–' }}</span>
+                <span class="muted small">{{ car.item.driver.className }}<template v-if="car.item.driver.carColor"> · <CarColor :color="car.item.driver.carColor" /></template> · run {{ car.item.driverRunNumber || '–' }}</span>
               </span>
               <span v-else class="who muted">Car not queued</span>
               <span v-if="car.item && (car.item.cones > 0 || car.item.penalty)" class="calls">
@@ -79,7 +80,7 @@ const finishes = computed(() => withDrivers(recentFinishes(runs.value, 10), driv
             <ol class="list" data-testid="at-start">
               <li v-for="q in waiting" :key="q.id">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
-                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
+                <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template><template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
               </li>
             </ol>
             <p v-if="waiting.length === 0" class="muted">Nobody queued.</p>

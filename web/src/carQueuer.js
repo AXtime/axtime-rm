@@ -35,7 +35,7 @@ import { byCarNumber } from './registration.js';
  * @property {number | null} runGroupId
  * @property {number} [cones] Cones already called in (the Cone Counter can call a car early).
  * @property {'' | 'dnf' | 'off' | 'rerun'} [penalty]
- * @property {{ id: number, carNumber: string, firstName: string, lastName: string, className: string, runGroupId: number | null }} driver
+ * @property {{ id: number, carNumber: string, firstName: string, lastName: string, carColor?: string, className: string, runGroupId: number | null }} driver
  */
 
 /**

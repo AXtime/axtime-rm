@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
+import { carColorsOf, normalizeCarColors } from '../domain/clubs/carColors.js';
 import { changePhotoSettings, photoSettingsOf } from '../domain/photos/settings.js';
 import { clubQueueCheck } from '../domain/queue/eligibility.js';
 import { normalizeStations, stationsOf } from '../domain/workers/stations.js';
@@ -18,6 +19,7 @@ import { parseBody } from './validate.js';
 const withStations = (club) => ({
   ...club,
   workerStations: stationsOf(club),
+  carColors: carColorsOf(club),
   photos: photoSettingsOf(club),
   queueCheck: clubQueueCheck(club),
 });
@@ -55,7 +57,8 @@ export function clubsRouter({ db }) {
 
   // Public: the club chooser and `/c/:clubShort` URLs need it before anyone logs in. Whether
   // photos are on tells the volunteer screens to offer the car photo button (P13.2); who may be
-  // queued is the New event page's starting choice (event admins can't read club settings).
+  // queued is the New event page's starting choice (event admins can't read club settings). The
+  // car colors are the pickers' choices and the swatches every screen shows beside a car.
   router.get('/clubs', (_req, res) => {
     res.json({
       items: clubs.list().map((club) => ({
@@ -64,6 +67,7 @@ export function clubsRouter({ db }) {
         shortName: club.shortName,
         photosEnabled: photoSettingsOf(club).enabled,
         queueCheck: clubQueueCheck(club),
+        carColors: carColorsOf(club),
       })),
     });
   });
@@ -97,12 +101,13 @@ export function clubsRouter({ db }) {
       const current = clubs.getById(id);
       if (!current) throw new HttpError('not_found', 'Club not found');
       if (changes.shortName !== undefined) assertShortNameFree(changes.shortName, id);
-      const { workerStations, photos, queueCheck, ...fields } = changes;
+      const { workerStations, carColors, photos, queueCheck, ...fields } = changes;
       const updated = clubs.update(id, {
         ...fields,
         settings: {
           workerStations:
             workerStations === undefined ? undefined : normalizeStations(workerStations),
+          carColors: carColors === undefined ? undefined : normalizeCarColors(carColors),
           photos:
             photos === undefined ? undefined : changePhotoSettings(current.settings.photos, photos),
           queueCheck,

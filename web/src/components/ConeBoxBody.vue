@@ -6,12 +6,13 @@
 <script setup>
 import { hitsText } from '../coneCounter.js';
 import { formatMs, PENALTY_LABELS } from '../timeKeeper.js';
+import CarColor from './CarColor.vue';
 import RunningClock from './RunningClock.vue';
 
 defineProps({
   /** @type {import('vue').PropType<import('../coneCounter.js').ConeRun>} */
   run: { type: Object, required: true },
-  /** @type {import('vue').PropType<{ carNumber: string, firstName: string, lastName: string, className: string } | undefined>} */
+  /** @type {import('vue').PropType<{ carNumber: string, firstName: string, lastName: string, className: string, carColor?: string } | undefined>} */
   driver: { type: Object, default: undefined },
   color: { type: String, default: undefined },
   /** Show the per-station calls (by-station mode). */
@@ -30,7 +31,7 @@ defineProps({
   <strong class="num">{{ driver?.carNumber ?? '?' }}</strong>
   <span class="who">{{ driver?.firstName }} {{ driver?.lastName }}</span>
   <span class="meta">
-    {{ driver?.className }} ·
+    {{ driver?.className }}<template v-if="driver?.carColor"> · <CarColor :color="driver.carColor" /></template> ·
     <template v-if="state === 'done'">{{ run.rawMs > 0 ? formatMs(run.rawMs) : 'finished' }}</template>
     <template v-else-if="state === 'course'">on course <RunningClock v-if="start" :start="start" :offset="offset" /></template>
     <template v-else-if="state === 'next'">next</template>

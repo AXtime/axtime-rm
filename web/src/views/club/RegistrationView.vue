@@ -12,6 +12,7 @@ import * as eventsApi from '../../api/events.js';
 import * as participantsApi from '../../api/participants.js';
 import * as seasonsApi from '../../api/seasons.js';
 import AppDialog from '../../components/AppDialog.vue';
+import CarColor from '../../components/CarColor.vue';
 import CarPhoto from '../../components/CarPhoto.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
@@ -25,6 +26,7 @@ import { labelUrl } from '../../printables.js';
 import { EVENTS } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
 import {
+  entryCarModel,
   entryCarText,
   filterEntries,
   fromEntryForm,
@@ -582,7 +584,7 @@ async function removeOnce(entry, force) {
                       {{ entry.lastName }}, {{ entry.firstName }}
                       <span v-if="entry.isRookie" class="tag">Rookie</span>
                     </span>
-                    <span class="muted small">{{ [entryCarText(entry), entry.workerRole].filter(Boolean).join(' · ') }}</span>
+                    <span class="muted small"><template v-if="entryCarText(entry)">{{ entryCarModel(entry) }} <CarColor :color="entry.carColor" /><template v-if="entry.workerRole"> · </template></template>{{ entry.workerRole }}</span>
                     <span v-if="previousDayEvent" class="small prev-day" data-testid="previous-day">
                       <template v-if="dayLine(entry).text">
                         Day {{ previousDayEvent.dayNumber }}: {{ dayLine(entry).text }}

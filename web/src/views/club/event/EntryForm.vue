@@ -4,6 +4,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import * as participantsApi from '../../../api/participants.js';
+import CarColorSelect from '../../../components/CarColorSelect.vue';
 import FormField from '../../../components/FormField.vue';
 import SelectField from '../../../components/SelectField.vue';
 
@@ -137,7 +138,7 @@ onBeforeUnmount(() => {
       <FormField v-model="form.carYear" label="Car year" :error="err('carYear')" autocomplete="off" />
       <FormField v-model="form.carMake" label="Make" :error="err('carMake')" autocomplete="off" />
       <FormField v-model="form.carModel" label="Model" :error="err('carModel')" autocomplete="off" />
-      <FormField v-model="form.carColor" label="Color" :error="err('carColor')" autocomplete="off" />
+      <CarColorSelect v-model="form.carColor" label="Color" :error="err('carColor')" />
     </div>
     <div class="grid">
       <FormField v-model="form.workerRole" label="Worker role" :error="err('workerRole')" hint="For example Corner 3 or Timing" autocomplete="off" />

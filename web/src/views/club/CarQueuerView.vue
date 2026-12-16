@@ -32,6 +32,7 @@ import {
   QUEUE_MESSAGES,
   textAfterAdd,
 } from '../../carQueuer.js';
+import CarColor from '../../components/CarColor.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import OutOfGroupTag from '../../components/OutOfGroupTag.vue';
 import PhotoThumb from '../../components/PhotoThumb.vue';
@@ -623,7 +624,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                 <PhotoThumb :photo-id="m.vehiclePhotoId ?? null" />
                 <span class="who">
                   <span>{{ m.firstName }} {{ m.lastName }} <QueueBlockTag v-if="blockOf(m)" :block="blockOf(m)" /></span>
-                  <span class="muted small">{{ m.className }}<template v-if="carOf(m)"> · {{ carOf(m) }}</template><template v-if="groupOf(m.runGroupId)"> · {{ groupOf(m.runGroupId)?.label || groupOf(m.runGroupId)?.name }}</template></span>
+                  <span class="muted small">{{ m.className }}<template v-if="carOf(m)"> · {{ [m.carMake, m.carModel].filter(Boolean).join(' ') }} <CarColor :color="m.carColor" /></template><template v-if="groupOf(m.runGroupId)"> · {{ groupOf(m.runGroupId)?.label || groupOf(m.runGroupId)?.name }}</template></span>
                 </span>
               </button>
             </li>
@@ -685,7 +686,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                   <span>{{ item.driver.firstName }} {{ item.driver.lastName }} <OutOfGroupTag v-if="outOfGroupOf(item.driver.runGroupId)" :group="outOfGroupOf(item.driver.runGroupId)" :running="runningGroup" /></span>
                   <span class="muted small">
                     <template v-if="index < onCourse.length">On course <RunningClock :start="onCourse[index]" :offset="clockOffset" /> · </template>
-                    <template v-else-if="index === onCourse.length"><strong class="next-tag">Next</strong> · </template>{{ item.driver.className }}<template v-if="item.driverRunNumber"> · run {{ item.driverRunNumber }}</template>
+                    <template v-else-if="index === onCourse.length"><strong class="next-tag">Next</strong> · </template>{{ item.driver.className }}<template v-if="item.driver.carColor"> · <CarColor :color="item.driver.carColor" /></template><template v-if="item.driverRunNumber"> · run {{ item.driverRunNumber }}</template>
                   </span>
                 </span>
                 <span class="moves">
