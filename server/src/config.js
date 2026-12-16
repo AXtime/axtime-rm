@@ -182,8 +182,12 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
     } catch (err) {
       throw new ConfigError(`Cannot create the data folder ${dataDir}: ${errorMessage(err)}`);
     }
-    if (!existsSync(file)) {
-      writeFileSync(file, `${JSON.stringify(DEFAULTS, null, 2)}\n`);
+    // `wx` writes the defaults only when there is no file yet, in one step: a file another process
+    // wrote in the meantime is kept, never overwritten.
+    try {
+      writeFileSync(file, `${JSON.stringify(DEFAULTS, null, 2)}\n`, { flag: 'wx' });
+    } catch (err) {
+      if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'EEXIST') throw err;
     }
   }
 

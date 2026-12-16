@@ -14,7 +14,7 @@
 //
 // scripts/bench-load.js without --bench starts this script itself on 127.0.0.1 (local mode).
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { arch, cpus, platform, totalmem } from 'node:os';
@@ -438,7 +438,7 @@ async function seed({ dataDir, drivers, runs, onProgress }) {
       list.push({ id, carNumber: String(i) });
     }
     // A fresh PIN each time; the event and its data are deleted when the bench stops.
-    const pin = String(randomBytes(4).readUInt32BE() % 1_000_000).padStart(6, '0');
+    const pin = String(randomInt(1_000_000)).padStart(6, '0');
     const pinHash = await hashPassword(pin);
     for (const role of Object.values(BENCH_ROLES)) {
       workerPinsRepo(db).put({

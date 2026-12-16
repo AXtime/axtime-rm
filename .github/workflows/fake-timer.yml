@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sh tools/fake-timer-esp32/test/run.sh
 
   firmware:
@@ -48,7 +48,7 @@ jobs:
           - { name: esp32-devkit-v1, fqbn: "esp32:esp32:esp32doit-devkit-v1" }
           - { name: esp32-s3-native-usb, fqbn: "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc" }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install arduino-cli and the ESP32 core
         run: |
           mkdir -p "$RUNNER_TEMP/arduino-cli"
@@ -62,7 +62,7 @@ jobs:
           arduino-cli compile --fqbn "${{ matrix.board.fqbn }}" --warnings all \
             --additional-urls "$ESP32_INDEX" --output-dir build tools/fake-timer-esp32/fake_timer
           ls -l build
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fake-timer-${{ matrix.board.name }}
           path: build/fake_timer.ino.merged.bin
