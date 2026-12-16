@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ## [3.0.0-alpha.5] - 2026-12-16
-Fifth alpha of RM 3. Still for testing only: keep RM 2 for race day. New since alpha.4: a Timer test page and guided test to record what a club's timer sends and send it privately to the developers, an event's timer recording, timing hardware settings (with a serial speed) on Server settings, a Demo guide on the public demo, and fixes for the photo viewer on phones and the role sign-in warning.
+Fifth alpha of RM 3. Still for testing only: keep RM 2 for race day. New since alpha.4: a Timer test page and guided test (with scoreboard steps) to record what a club's timer sends and send it privately to the developers, an event's timer recording, timing hardware settings (with a serial speed) on Server settings, a Demo guide on the public demo, and fixes for the photo viewer on phones and the role sign-in warning.
 
 ### Added
 - **Timing hardware on Server settings:** the timer's connection (interface, serial port, scoreboard, raw recordings) is on **Server settings** too, so the owner and club admins can set the timer up before race day with no event live. New **Speed (baud)** setting (9600 by default, 1200 to 115200) on both pages for a timer set to another speed; the port opens at it and recordings note it. While an event is live the settings stay with that club's staff, and the card links to the event's Hardware page.
