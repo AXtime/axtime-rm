@@ -11,6 +11,7 @@ import {
   latestResult,
   msToWrap,
   parseDisplayTime,
+  scoreboardText,
   seconds,
   verdictText,
 } from '../timerTest.js';
@@ -33,14 +34,18 @@ const session = computed(() => /** @type {import('../timerTest.js').SessionInfo}
 const consoleInfo = computed(() => session.value?.console ?? null);
 const catalogue = computed(() => findConsole(consoleInfo.value?.id));
 const scripts = computed(() =>
-  scriptsFor({ device: /** @type {any} */ (session.value?.device ?? null), splits: session.value?.splits ?? 0 }),
+  scriptsFor({
+    device: /** @type {any} */ (session.value?.device ?? null),
+    splits: session.value?.splits ?? 0,
+    scoreboard: Boolean(session.value?.scoreboard),
+  }),
 );
 const open = computed(() => props.status.step);
 const busy = ref(false);
 const note = ref('');
 const showNote = ref(false);
 /** The step waiting for a display reading, after Done. */
-const askDisplay = ref(/** @type {{ script: string, step: string } | null} */ (null));
+const askDisplay = ref(/** @type {{ script: string, step: string, board: boolean } | null} */ (null));
 const displayText = ref('');
 const displayError = ref('');
 /** @type {import('vue').Ref<import('../timerTest.js').StepResult | null>} */
@@ -56,11 +61,11 @@ const openStep = computed(() => {
   if (o.script === BUTTON_SCRIPT) {
     const known = catalogue.value?.buttons.find((b) => b.id === o.step);
     const label = known?.label ?? button.value.label;
-    return { text: `Press ${label || 'the button'} now, then answer below.`, waitMs: 0, display: false, beforeWrap: false };
+    return { text: `Press ${label || 'the button'} now, then answer below.`, waitMs: 0, display: false, board: false, beforeWrap: false };
   }
   const step = findStep(o.script, o.step);
   return step
-    ? { text: step.text, waitMs: step.waitMs ?? 0, display: Boolean(step.display), beforeWrap: Boolean(step.beforeWrap) }
+    ? { text: step.text, waitMs: step.waitMs ?? 0, display: Boolean(step.display), board: Boolean(step.send), beforeWrap: Boolean(step.beforeWrap) }
     : null;
 });
 
@@ -118,6 +123,7 @@ async function finish(outcome) {
     return;
   }
   const wantsDisplay = outcome === 'done' && openStep.value?.display;
+  const board = Boolean(openStep.value?.board);
   const res = await send({
     kind: 'step',
     phase: 'end',
@@ -129,7 +135,7 @@ async function finish(outcome) {
   if (!res) return;
   lastResult.value = res.result ?? null;
   if (wantsDisplay) {
-    askDisplay.value = { script: o.script, step: o.step };
+    askDisplay.value = { script: o.script, step: o.step, board };
     displayText.value = '';
     displayError.value = '';
   }
@@ -143,7 +149,7 @@ async function sendDisplay() {
     displayError.value = 'Type the time as it shows, like 45.223';
     return;
   }
-  const res = await send({ kind: 'display', ...target, ms });
+  const res = await send({ kind: 'display', script: target.script, step: target.step, ms });
   if (!res) return;
   lastResult.value = res.result ?? lastResult.value;
   askDisplay.value = null;
@@ -154,7 +160,7 @@ async function sendDisplay() {
 async function sendNoDisplay() {
   const target = askDisplay.value;
   if (!target) return;
-  const res = await send({ kind: 'display', ...target, ms: null });
+  const res = await send({ kind: 'display', script: target.script, step: target.step, ms: null });
   if (!res) return;
   lastResult.value = res.result ?? lastResult.value;
   askDisplay.value = null;
@@ -229,17 +235,20 @@ const recorded = computed(() => props.status.steps.filter((r) => r.script === BU
       <form class="inline-form" novalidate @submit.prevent="sendDisplay">
         <FormField
           v-model="displayText"
-          label="What time does the timer's own display show?"
+          :label="askDisplay.board ? 'What does the scoreboard show?' : 'What time does the timer’s own display show?'"
           hint="Exactly as it shows, like 45.223"
           :error="displayError"
         />
         <button class="btn btn-primary" type="submit" :disabled="busy">Save</button>
-        <button class="btn" type="button" :disabled="busy" data-testid="guided-display-none" @click="sendNoDisplay">It shows no time</button>
+        <button class="btn" type="button" :disabled="busy" data-testid="guided-display-none" @click="sendNoDisplay">
+          {{ askDisplay.board ? 'It shows nothing' : 'It shows no time' }}
+        </button>
       </form>
     </div>
 
     <p v-if="lastVerdict && !open" class="result" :class="`tone-${lastVerdict.tone}`" role="status" data-testid="guided-result">
       <strong>{{ lastVerdict.label }}.</strong> {{ lastVerdict.detail }}
+      <template v-if="lastResult?.scoreboard">{{ scoreboardText(lastResult.scoreboard) }}</template>
       <template v-if="display && display.diffMs !== null">
         The display showed {{ seconds(display.displayMs) }}:
         {{ display.diffMs === 0 ? 'the same as RM.' : `RM is ${Math.abs(display.diffMs)} ms ${display.diffMs > 0 ? 'longer' : 'shorter'}.` }}

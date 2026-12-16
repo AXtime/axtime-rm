@@ -319,6 +319,37 @@ test('a display that showed no time is kept as such', () => {
   });
 });
 
+test('a scoreboard reading is compared with the time RM sent, apart from the display check', () => {
+  const c = capture(
+    {},
+    [],
+    [
+      [1_000, begin('scoreboard', 'long-time')],
+      [2_000, end('scoreboard', 'long-time')],
+      [3_000, { kind: 'display', script: 'scoreboard', step: 'long-time', ms: 123_456 }],
+      [4_000, begin('scoreboard', 'short-time')],
+      [5_000, end('scoreboard', 'short-time')],
+      [6_000, { kind: 'display', script: 'scoreboard', step: 'short-time', ms: 5_123 }],
+      [7_000, begin('scoreboard', 'short-time-zeros')],
+      [8_000, end('scoreboard', 'short-time-zeros')],
+      [9_000, { kind: 'display', script: 'scoreboard', step: 'short-time-zeros', ms: null }],
+    ],
+  );
+  const timeline = decodeTimeline(c);
+  const steps = judgeCapture(c, timeline);
+  assert.deepEqual(
+    steps.map((s) => [s.verdict, s.scoreboard, s.display]),
+    [
+      ['recorded', { sentMs: 123_456, padByte: 30, shownMs: 123_456, agree: true }, undefined],
+      ['recorded', { sentMs: 45_123, padByte: 30, shownMs: 5_123, agree: false }, undefined],
+      ['recorded', { sentMs: 45_123, padByte: 48, shownMs: null, agree: false }, undefined],
+    ],
+  );
+  const report = buildReport(c, timeline, steps);
+  assert.deepEqual(report.scoreboard, { readings: 3, noTime: 1, agree: 1 });
+  assert.equal(report.display.readings, 0);
+});
+
 test('after the port closes, a finish never pairs with a car that started before it', () => {
   const c = capture(
     {},

@@ -30,6 +30,8 @@ export const StartSessionSchema = v.strictObject({
   splits: v.optional(v.picklist([0, 1, 2], 'Choose 0, 1 or 2 splits'), 0),
   notes: v.optional(Text(2000, 'Notes'), ''),
   mode: v.optional(v.picklist(['live', 'guided'], 'Choose live or guided'), 'live'),
+  // An RA6X80 scoreboard is wired to the timer, so the guided test may send it times.
+  scoreboard: v.optional(v.boolean('Say whether a scoreboard is wired to the timer'), false),
   console: v.optional(
     v.pipe(
       v.strictObject({

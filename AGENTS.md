@@ -74,6 +74,7 @@ web/test/e2e/  Playwright
 | Single executable for this machine (needs Node 26 and `npm run build` first) | `node scripts/build-sea.js`, then `node scripts/smoke-sea.js dist/release/axtime-*` |
 | Add the demo club: members, a season of results, today's event (after the setup wizard) | `npm run demo` (start again as new: `npm run demo -- refresh`; remove: `npm run demo -- remove`) |
 | Watch and record a timer's port with no setup (the timer test page on this computer) | `node server/src/cli.js timer-test` (`--out <folder>`, `--no-browser`) |
+| Turn a club's timer recording into a test fixture (then check its draft truth) / cut a long one first | `node scripts/import-capture.js <zip\|folder\|file.axtcap> --name <scenario>` / `node scripts/slice-capture.js <file.axtcap> --from 1:30 --to 12:00` (see `server/test/fixtures/hardware/README.md`) |
 | ESP32 fake timer (a USB device that sends timer bytes; [tools/fake-timer-esp32](tools/fake-timer-esp32/README.md)): rebuild its data after changing a timer fixture / its logic tests | `node scripts/build-fake-timer.js` / `sh tools/fake-timer-esp32/test/run.sh` |
 | Health report / reset a password from source | `node server/src/cli.js doctor` / `node server/src/cli.js reset-password <user>` |
 | Import an RM 2.x backup (zip or folder; server stopped) | `node server/src/cli.js import-rm <backup> --dry-run` (then without `--dry-run`); in the app: `/import-rm` |

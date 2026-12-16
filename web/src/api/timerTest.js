@@ -15,7 +15,7 @@ export const getStatus = (since = 0) => get(`/timer-test${since ? `?since=${sinc
 export const listPorts = () => get('/timer-test/ports');
 
 /**
- * @param {{ port: string, device: string | null, baud: number, splits: number, notes?: string, mode?: 'live' | 'guided', console?: Record<string, string> }} options
+ * @param {{ port: string, device: string | null, baud: number, splits: number, notes?: string, mode?: 'live' | 'guided', scoreboard?: boolean, console?: Record<string, string> }} options
  * @returns {Promise<TimerTestStatus>}
  */
 export const start = (options) => post('/timer-test/start', options);

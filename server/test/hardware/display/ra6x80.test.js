@@ -48,3 +48,7 @@ test('anything but whole non-negative ms is refused', () => {
     assert.throws(() => encodeTime(bad), RangeError);
   }
 });
+
+test('another pad byte can be given, for the timer test to try the digit 0', () => {
+  assert.deepEqual([...encodeTime(45_123, { padByte: 48 })], [0x80, ...d('32154'), 48, 13, 10]);
+});

@@ -26,9 +26,10 @@ You don't need to set up a club first. On a fresh install, RM opens the timer te
 3. Choose **Guided test**, the serial port, your timer console and the interface mode it's set to (in the console's setup menu), and the timer type. If your console isn't listed, pick the closest one and say what it is in the notes.
 4. Press **Start recording**. If RM's timing was using that port, it pauses until you stop.
 5. Work through the steps. Each one says what to do, for example "Run one car (or walk) through the start eye, then the finish eye". Press **Done** when you've done it, **Skip** if you can't, or **Something else happened** and say what. After a run in the display check, type the time the timer's display shows.
-6. Use **Record a button** for any console button RM doesn't ask about: its label, whether you held Shift, what it does, and whether anything came through.
-7. Press **Stop and save**. RM shows a short report: which steps went as expected, and anything odd it noticed in the bytes.
-8. Press **Download the zip**, or tick the box and press **Send to AXti.me**.
+6. If a Race America RA6X80 scoreboard hangs off the timer, tick the box that says so before you start, and do the **Scoreboard** steps too: RM sends a time to the board as each step begins, and you type what the board shows.
+7. Use **Record a button** for any console button RM doesn't ask about: its label, whether you held Shift, what it does, and whether anything came through.
+8. Press **Stop and save**. RM shows a short report: which steps went as expected, and anything odd it noticed in the bytes.
+9. Press **Download the zip**, or tick the box and press **Send to AXti.me**.
 
 Only do the steps with **no car on the course**. A test isn't for a live event: timing is paused while it records.
 

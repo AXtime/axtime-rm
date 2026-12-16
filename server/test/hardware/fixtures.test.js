@@ -15,7 +15,9 @@ import { SCENARIOS } from '../fixtures/hardware/scenarios.js';
 const DIR = fileURLToPath(new URL('../fixtures/hardware/', import.meta.url));
 const captures = ['jacircuits-chrono', 'jacircuits-normal', 'tlink-direct'].flatMap((device) =>
   readdirSync(path.join(DIR, device))
-    .filter((name) => name.endsWith('.axtcap'))
+    // Real captures (captured-*) are checked against their truth, port closes and all, in
+    // captures.test.js.
+    .filter((name) => name.endsWith('.axtcap') && !name.startsWith('captured-'))
     .map((name) => ({ device, name, file: path.join(DIR, device, name) })),
 );
 
