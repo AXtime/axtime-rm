@@ -18,8 +18,12 @@ export const TYPES = ['added', 'changed', 'deprecated', 'removed', 'fixed', 'sec
 
 const HEADINGS = Object.fromEntries(TYPES.map((t) => [t, t[0].toUpperCase() + t.slice(1)]));
 
-/** Files in changelog.d that aren't entries. */
-const IGNORED = new Set(['README.md', '.gitkeep']);
+/**
+ * Files in changelog.d that aren't entries: the README, and anything an OS or editor leaves
+ * there (`.DS_Store`, `Thumbs.db`, `entry.added.md~`, swap files).
+ * @param {string} name
+ */
+const ignored = (name) => name === 'README.md' || name.startsWith('.') || !name.endsWith('.md');
 
 /**
  * @typedef {{ file: string, type: string, text: string, time: number }} Entry
@@ -55,7 +59,7 @@ export function entryText(raw) {
 export function problems(files) {
   const out = [];
   for (const { name, raw } of files) {
-    if (IGNORED.has(name)) continue;
+    if (ignored(name)) continue;
     if (!entryType(name)) {
       out.push(
         `changelog.d/${name}: name it <short-name>.<type>.md, with <type> one of ${TYPES.join(', ')}.`,
@@ -96,8 +100,9 @@ export function renderEntries(entries) {
 
 /**
  * CHANGELOG.md with the entries under `## [version] - date`. The section goes right after
- * Unreleased; when it's already there (the script ran before more PRs merged), the new entries
- * join its sections at the top and its intro and older entries stay as they are.
+ * Unreleased; when it's already there as the newest version (the script ran before more PRs
+ * merged), the new entries join its sections at the top and its intro and older entries stay as
+ * they are. An older version is refused, so a mistyped version can't rewrite shipped notes.
  * @param {string} changelog
  * @param {string} version
  * @param {string} date YYYY-MM-DD
@@ -125,6 +130,10 @@ export function addRelease(changelog, version, date, entries) {
       .trimEnd()}\n`;
   }
 
+  const newest = lines.findIndex((l) => isVersion(l) && !l.startsWith('## [Unreleased]'));
+  if (start !== newest) {
+    throw new Error(`${version} is not the newest version in CHANGELOG.md; it's already out.`);
+  }
   let end = lines.findIndex((l, i) => i > start && isVersion(l));
   if (end === -1) end = lines.length;
   const body = lines.slice(start + 1, end);
@@ -181,6 +190,26 @@ function addedTime(root, file) {
 }
 
 /**
+ * Whether the version has a release tag in this checkout (a clone without tags says no).
+ * @param {string} root
+ * @param {string} version
+ * @returns {boolean}
+ */
+function isTagged(root, version) {
+  try {
+    return (
+      execFileSync('git', ['tag', '--list', `v${version}`], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim() !== ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The files in a changelog.d folder.
  * @param {string} dir
  * @returns {{ name: string, raw: string }[]}
@@ -200,7 +229,7 @@ export function readEntries(root) {
   const files = readFolder(path.join(root, 'changelog.d'));
   const found = problems(files);
   const entries = files
-    .filter((f) => !IGNORED.has(f.name) && entryType(f.name) && f.raw.trim())
+    .filter((f) => !ignored(f.name) && entryType(f.name) && f.raw.trim())
     .map((f) => ({
       file: f.name,
       type: /** @type {string} */ (entryType(f.name)),
@@ -238,8 +267,19 @@ if (import.meta.main) {
       console.error('No entries in changelog.d: nothing to release.');
       process.exit(1);
     }
+    if (isTagged(root, version)) {
+      console.error(`v${version} is already tagged: pick the next version.`);
+      process.exit(1);
+    }
     const file = path.join(root, 'CHANGELOG.md');
-    writeFileSync(file, addRelease(readFileSync(file, 'utf8'), version, date, entries));
+    let updated;
+    try {
+      updated = addRelease(readFileSync(file, 'utf8'), version, date, entries);
+    } catch (err) {
+      console.error(/** @type {Error} */ (err).message);
+      process.exit(1);
+    }
+    writeFileSync(file, updated);
     for (const e of entries) rmSync(path.join(root, 'changelog.d', e.file));
     console.log(
       `Moved ${entries.length} entries under ${version} in CHANGELOG.md and deleted them from changelog.d.`,

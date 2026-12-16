@@ -63,6 +63,10 @@ test('problems: bad names and empty files, but the README is fine', () => {
   assert.deepEqual(
     problems([
       { name: 'README.md', raw: '# Changelog entries' },
+      { name: '.DS_Store', raw: 'x' },
+      { name: 'Thumbs.db', raw: 'x' },
+      { name: 'ok.added.md~', raw: 'x' },
+      { name: '.ok.added.md.swp', raw: 'x' },
       { name: 'ok.added.md', raw: '- Fine.' },
       { name: 'oops.md', raw: '- No type.' },
       { name: 'blank.fixed.md', raw: '  \n' },
@@ -147,6 +151,16 @@ test('running release again adds new entries to the version and keeps what is th
   );
   assert.match(again, /## \[3\.0\.0-alpha\.6\] - 2026-12-20\n/, 'keeps the first date');
   assert.equal(notesFor(again, '3.0.0-alpha.5'), 'Fifth alpha.\n\n### Added\n- Old thing.');
+});
+
+test('an older version is refused, so shipped notes stay as they are', () => {
+  const out = addRelease(CHANGELOG, '3.0.0-alpha.6', '2026-12-20', [
+    entry('a.added.md', 'added', '- A.', 1),
+  ]);
+  assert.throws(
+    () => addRelease(out, '3.0.0-alpha.5', '2026-12-21', [entry('b.added.md', 'added', '- B.', 2)]),
+    /not the newest version/,
+  );
 });
 
 test('a changelog without Unreleased is refused', () => {
