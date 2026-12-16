@@ -341,10 +341,21 @@ static void startWifi() {
 
 static bool joined() { return settings.ssid.length() > 0 && WiFi.status() == WL_CONNECTED; }
 
+static bool wasJoined = false;
+
 static void wifiService() {
+  if (wasJoined && !joined()) {
+    // Lost the network (router restarted, out of range): auto-reconnect tries again, with the
+    // same 30 s limit before it gives up.
+    joining = true;
+    joinStartedAt = millis();
+    joinReason = 0;
+    joinAssociated = false;
+  }
+  wasJoined = joined();
   if (!joining) return;
-  if (joined()) {
-    joining = false;  // auto-reconnect keeps it joined from here
+  if (wasJoined) {
+    joining = false;
     joinProblem = "";
     return;
   }
