@@ -39,7 +39,7 @@ if (import.meta.main) {
   const notes = notesFor(readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), version);
   if (!notes) {
     console.error(
-      `CHANGELOG.md has no "## [${version}]" section. Move the Unreleased notes there.`,
+      `CHANGELOG.md has no "## [${version}]" section. Run npm run changelog:release -- ${version} in the release PR.`,
     );
     process.exit(1);
   }

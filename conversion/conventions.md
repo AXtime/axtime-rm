@@ -125,7 +125,7 @@ No CSS or component framework: shared Vue components plus design tokens. To keep
 - `main` is always releasable. Work on `feat/<chunk-id>-short-name` branches, for example `feat/P4B.2-queue-api`.
 - One chunk per PR where possible. Squash-merge, with the chunk ID in the title.
 - Version tags: `3.0.0-alpha.N` while Phases 0 to 5 are in progress, `3.0.0-beta.N` from Phase 6, then `3.0.0` after Phase 8.
-- `CHANGELOG.md` uses Keep a Changelog sections.
+- `CHANGELOG.md` uses Keep a Changelog sections. Pull requests don't edit it: each adds an entry file to `changelog.d/` (`<short-name>.<type>.md`), and the release PR gathers them with `npm run changelog:release -- <version>` (`changelog.d/README.md`).
 
 ## 11. Architecture decision records
 Significant choices go in `conversion/adr/NNN-title.md` (context, decision, consequences). The first ADRs come from the Phase 0 spikes.
