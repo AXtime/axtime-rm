@@ -620,7 +620,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
               <button class="match" :class="{ blocked: blockOf(m) }" type="button" :disabled="busy" @click="add(m)">
                 <span class="stripe" :style="{ background: groupOf(m.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                 <strong class="num">{{ m.carNumber }}</strong>
-                <PhotoThumb :photo-id="m.vehiclePhotoId ?? null" />
+                <PhotoThumb v-if="club?.photosOnScreens" :photo-id="m.vehiclePhotoId ?? null" />
                 <span class="who">
                   <span>{{ m.firstName }} {{ m.lastName }} <QueueBlockTag v-if="blockOf(m)" :block="blockOf(m)" /></span>
                   <span class="muted small">{{ m.className }}<template v-if="carOf(m)"> · {{ carOf(m) }}</template><template v-if="groupOf(m.runGroupId)"> · {{ groupOf(m.runGroupId)?.label || groupOf(m.runGroupId)?.name }}</template></span>
@@ -680,7 +680,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                 ><GripVertical :size="18" aria-hidden="true" /></span>
                 <span class="stripe" :style="{ background: groupOf(item.driver.runGroupId)?.color ?? 'transparent' }" aria-hidden="true" />
                 <strong class="num">{{ item.driver.carNumber }}</strong>
-                <PhotoThumb :photo-id="photoByEntry.get(item.participantId) ?? null" />
+                <PhotoThumb v-if="club?.photosOnScreens" :photo-id="photoByEntry.get(item.participantId) ?? null" />
                 <span class="who">
                   <span>{{ item.driver.firstName }} {{ item.driver.lastName }} <OutOfGroupTag v-if="outOfGroupOf(item.driver.runGroupId)" :group="outOfGroupOf(item.driver.runGroupId)" :running="runningGroup" /></span>
                   <span class="muted small">

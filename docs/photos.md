@@ -22,9 +22,14 @@ If you turn approval off while anyone can upload, the card warns you: anything s
 
 ## Car photos
 
-With photos on, **Registration**, **Driver check-in** and **Tech** have a camera button on each car. It opens the phone's camera. The thumbnail then shows on the Check-in list, the Car Queuer and the Time Keeper queue, and tapping it opens it larger, to retake or remove it.
+With photos on, **Registration**, **Driver check-in** and **Tech** have a camera button on each car. It opens the phone's camera. The thumbnail then shows on the Check-in list, the Car Queuer, the Time Keeper queue and the Cone Counter tiles, so volunteers can spot the car, and tapping it opens it larger, to retake or remove it. To keep car photos off those event screens, untick **Show car photos on event screens** on the Photos card in Club settings (on by default); the desks that take car photos still show them.
 
-For a member, **Use for this car next time** (on the larger photo) keeps the photo on their car, so their next entry with that car starts with it.
+A member's car can keep its photo from one event to the next, so nobody takes it again:
+
+- On the member's page (**Members**, then the member), each car has an **Add photo** tile. Take or choose a photo and it's saved on the car straight away. Tap the photo to see it larger, replace it or remove it. A car you've just added or changed gets its photo once you save the member.
+- At an event, **Use for this car next time** (on the larger photo) keeps that photo on the member's car.
+
+Their next entry with that car (same year, make, model and color) starts with the saved photo, whether it's registered at the desk, imported from a CSV file or carried to the next day of a multi-day event. Past events keep their own copies when the saved photo changes.
 
 A driver can ask to keep their car off public pages. On their entry (Registration or Check-in), tick **Driver asks to keep the car photo off public pages**: their car photo stays off public pages and live.axti.me, and tags of their car on event photos are hidden. Volunteers still see the car photo.
 

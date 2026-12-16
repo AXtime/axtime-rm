@@ -135,6 +135,22 @@ async function remove() {
   }
 }
 
+/**
+ * A car photo was added, replaced or removed on the page. It is saved already, so the saved copy
+ * of the form changes with it and the form doesn't count it as an unsaved change.
+ * @param {number} index
+ * @param {number | null} photoId
+ */
+function onPhotoChanged(index, photoId) {
+  const car = form.cars[index];
+  if (car) car.photoId = photoId;
+  const before = JSON.parse(saved.value);
+  if (before.cars?.[index]) before.cars[index].photoId = photoId;
+  saved.value = JSON.stringify(before);
+  const shown = member.value?.cars[index];
+  if (shown) shown.photoId = photoId;
+}
+
 const merging = ref(false);
 /** @param {import('../../api/members.js').Member} merged */
 function onMerged(merged) {
@@ -193,7 +209,15 @@ async function loadHistory(id) {
       <div class="member-grid">
         <form class="form card" novalidate @submit.prevent="save">
           <p v-if="formError" class="alert" role="alert">{{ formError }}</p>
-          <MemberForm :form="form" :fields="fields" :club-id="club.id" :member-id="member.id" />
+          <MemberForm
+            :form="form"
+            :fields="fields"
+            :club-id="club.id"
+            :member-id="member.id"
+            :saved-cars="member.cars"
+            :photos="Boolean(club.photosEnabled)"
+            @photo-changed="onPhotoChanged"
+          />
           <div class="form-actions save-bar">
             <span v-if="dirty" class="muted">Unsaved changes</span>
             <button class="btn btn-primary" type="submit" :disabled="busy || !dirty">Save member</button>

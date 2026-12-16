@@ -7,6 +7,9 @@
 /**
  * @typedef {object} PhotoSettings
  * @property {boolean} enabled Every photo feature on or off.
+ * @property {boolean} showOnScreens Car photos show on the event-day screens (Car Queuer, Time
+ *   Keeper, Cone Counter, check-in list), to help volunteers spot a car. The desks that take car
+ *   photos still show them.
  * @property {'anyone' | 'pin'} uploads Who may upload event photos without a role.
  * @property {boolean} requireApproval Uploads from people without a role wait for approval.
  * @property {boolean} autoApproveVolunteers Signed-in volunteers' event photos skip approval.
@@ -19,6 +22,7 @@
 /** @type {Readonly<PhotoSettings>} */
 export const DEFAULT_PHOTO_SETTINGS = Object.freeze({
   enabled: false,
+  showOnScreens: true,
   uploads: 'anyone',
   requireApproval: true,
   autoApproveVolunteers: true,
@@ -49,6 +53,7 @@ const isOneOf = (choices, value) => /** @type {readonly unknown[]} */ (choices).
 
 const FLAGS = /** @type {const} */ ([
   'enabled',
+  'showOnScreens',
   'requireApproval',
   'autoApproveVolunteers',
   'liveEvent',

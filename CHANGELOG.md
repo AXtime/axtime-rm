@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Car photos on the member page:** each of a member's cars has a photo tile on their page (Members, then the member) to add, replace or remove the car's saved photo straight away, so their next entry with that car starts with it without a new photo. Entries from the CSV registration import, the carry-over button and Add next day now start with the saved photo too. The Cone Counter tiles show the car photo, and a new Club settings tick, **Show car photos on event screens** (on by default), keeps car photos off the Car Queuer, Time Keeper, Cone Counter and check-in list when unticked. For apps: `POST /members/:id/car-photos`, then the copies, then `PUT /members/:id/car-photo`; `GET /clubs` says `photosOnScreens`.
+
 ### Changed
 - **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
 

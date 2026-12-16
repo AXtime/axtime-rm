@@ -1032,7 +1032,7 @@ function saveKeys() {
               ><GripVertical :size="16" aria-hidden="true" /></span>
               <span class="stripe" :style="{ background: groupOf(driverGroupId(item))?.color ?? 'transparent' }" aria-hidden="true" />
               <strong class="num">{{ item.driver.carNumber }}</strong>
-              <PhotoThumb :photo-id="entryById.get(item.participantId)?.vehiclePhotoId ?? null" />
+              <PhotoThumb v-if="club?.photosOnScreens" :photo-id="entryById.get(item.participantId)?.vehiclePhotoId ?? null" />
               <span class="who">
                 <span class="name">{{ item.driver.firstName }} {{ item.driver.lastName }} <OutOfGroupTag v-if="outOfGroup(item) && groupOf(driverGroupId(item))" :group="groupOf(driverGroupId(item))" :running="runningGroup" /></span>
                 <span class="meta">

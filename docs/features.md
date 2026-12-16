@@ -185,7 +185,7 @@ For checking drivers in as they arrive (Registrar, Event Admin, Club Admin).
 
 - A checklist of every registered car: car number, driver and car.
 - Tick a car to mark it as passed tech; untick to undo. Saves immediately.
-- **Car photos** (when the club turns photos on in Club settings): the camera button on a car takes its photo with the phone's camera; the thumbnail opens it larger, to retake or remove it. Registration and Driver check-in have the same button on the entry dialog, with a tick for a driver who asks to keep the photo off public pages. The photo shows on the Check-in list, the Car Queuer and the Time Keeper queue. Hidden data such as GPS is removed when RM saves it. For a member, **Use for this car next time** (on the larger photo) keeps it on their car, so their next entry with that car starts with it; the member page shows it beside the car.
+- **Car photos** (when the club turns photos on in Club settings): the camera button on a car takes its photo with the phone's camera; the thumbnail opens it larger, to retake or remove it. Registration and Driver check-in have the same button on the entry dialog, with a tick for a driver who asks to keep the photo off public pages. The photo shows on the Check-in list, the Car Queuer, the Time Keeper queue and the Cone Counter tiles, unless the club unticks **Show car photos on event screens**. Hidden data such as GPS is removed when RM saves it. For a member, **Use for this car next time** (on the larger photo) keeps it on their car, so their next entry with that car starts with it (also when entries come from a CSV import or are carried to the next day); on the member page each car has a photo tile to add, replace or remove its saved photo.
 
 ### Worker Check-in
 

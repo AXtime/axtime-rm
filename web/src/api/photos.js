@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { del, get, patch, post, request } from './client.js';
+import { del, get, patch, post, put, request } from './client.js';
 
 /**
  * A photo as the API shows it (phase-13).
@@ -45,6 +45,31 @@ export const putPhotoCopy = (id, copy, file) =>
  * @returns {Promise<{ photo: Photo }>}
  */
 export const saveForCar = (id) => post(`/photos/${id}/save-for-car`);
+
+/**
+ * A car as the member page shows it: what names it when a photo is put on it.
+ * @typedef {{ year: number | null, make: string, model: string, color: string }} CarIdentity
+ */
+
+/**
+ * Start a car photo from a member's page; the display copy and thumbnail follow with
+ * `putPhotoCopy`, then `setMemberCarPhoto` puts it on the car.
+ * @param {number} memberId
+ * @param {number} [takenAt]
+ * @returns {Promise<{ photo: Photo }>}
+ */
+export const startMemberCarPhoto = (memberId, takenAt) =>
+  post(`/members/${memberId}/car-photos`, { takenAt });
+
+/**
+ * Put a finished photo on one of the member's cars, replacing its saved photo.
+ * @param {number} memberId
+ * @param {number} photoId
+ * @param {CarIdentity} car
+ * @returns {Promise<{ photo: Photo }>}
+ */
+export const setMemberCarPhoto = (memberId, photoId, car) =>
+  put(`/members/${memberId}/car-photo`, { photoId, car });
 
 /** @param {number} id @returns {Promise<{ ok: true, seq: number | null }>} */
 export const deletePhoto = (id) => del(`/photos/${id}`);

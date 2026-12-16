@@ -36,6 +36,7 @@ const StationsSchema = v.pipe(
 const PhotoSettingsSchema = v.strictObject(
   {
     enabled: v.optional(Flag),
+    showOnScreens: v.optional(Flag),
     uploads: v.optional(v.picklist(PHOTO_SETTING_CHOICES.uploads, 'Choose who can upload')),
     requireApproval: v.optional(Flag),
     autoApproveVolunteers: v.optional(Flag),

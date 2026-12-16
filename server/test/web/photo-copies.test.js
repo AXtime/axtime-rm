@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fitWithin, jpegOrientation, sendCarPhoto } from '../../../web/src/photoCopies.js';
+import {
+  fitWithin,
+  jpegOrientation,
+  sendCarPhoto,
+  sendMemberCarPhoto,
+} from '../../../web/src/photoCopies.js';
 import { segment, tinyJpeg, withSegments } from '../helpers/jpeg.js';
 
 /**
@@ -80,4 +85,42 @@ test('sendCarPhoto: copies in order, original failure is not fatal', async () =>
   });
   assert.equal(second.originalKept, false);
   assert.deepEqual(second.photo, { id: 7, copy: 'thumb' });
+});
+
+test('sendMemberCarPhoto: small copies only, then the car', async () => {
+  /** @type {string[]} */
+  const calls = [];
+  const car = { year: 2019, make: 'Mazda', model: 'MX-5', color: 'Red' };
+  const api = {
+    startMemberCarPhoto: async (/** @type {number} */ memberId, /** @type {number} */ at) => {
+      calls.push(`start ${memberId} ${at}`);
+      return { photo: { id: 9 } };
+    },
+    putPhotoCopy: async (/** @type {number} */ id, /** @type {string} */ copy) => {
+      calls.push(`${copy} ${id}`);
+      return { photo: { id }, seq: null };
+    },
+    setMemberCarPhoto: async (
+      /** @type {number} */ memberId,
+      /** @type {number} */ id,
+      /** @type {typeof car} */ which,
+    ) => {
+      calls.push(`car ${memberId} ${id} ${which.make}`);
+      return { photo: { id, status: 'approved' } };
+    },
+  };
+  /** @type {string[]} */
+  const steps = [];
+  const copies = { display: new Blob(['d']), thumb: new Blob(['t']), original: new Blob(['o']) };
+  const photo = await sendMemberCarPhoto({
+    memberId: 3,
+    car,
+    file: /** @type {any} */ ({}),
+    api: /** @type {any} */ (api),
+    make: async () => ({ ...copies, takenAt: 5 }),
+    onStep: (s) => steps.push(s),
+  });
+  assert.deepEqual(calls, ['start 3 5', 'display 9', 'thumb 9', 'car 3 9 Mazda']);
+  assert.deepEqual(photo, { id: 9, status: 'approved' });
+  assert.deepEqual(steps, ['Preparing photo…', 'Sending photo…']);
 });

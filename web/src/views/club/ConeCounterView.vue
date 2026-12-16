@@ -40,7 +40,7 @@ import {
 
 /** @typedef {import('../../coneCounter.js').ConeRun} ConeRun */
 /** @typedef {import('../../timeKeeper.js').Penalty} Penalty */
-/** @typedef {{ id: number, carNumber: string, firstName: string, lastName: string, className: string, runGroupId: number | null }} Driver */
+/** @typedef {{ id: number, carNumber: string, firstName: string, lastName: string, className: string, runGroupId: number | null, vehiclePhotoId?: number | null }} Driver */
 
 const route = useRoute();
 const clubs = useClubsStore();
@@ -355,10 +355,10 @@ const CONE_CHOICES = Array.from({ length: MAX_STATION_CONES + 1 }, (_, i) => i);
             @click="openPick(r)"
           >
             <span class="visually-hidden">Enter cones for car </span>
-            <ConeBoxBody :run="r" :driver="driverOf(r)" :color="groupById.get(driverOf(r)?.runGroupId ?? -1)?.color" :stations="true" :state="states.get(r.id)" :start="startOf(r)" :offset="clockOffset" />
+            <ConeBoxBody :run="r" :driver="driverOf(r)" :color="groupById.get(driverOf(r)?.runGroupId ?? -1)?.color" :photo-id="club?.photosOnScreens ? (driverOf(r)?.vehiclePhotoId ?? null) : null" :stations="true" :state="states.get(r.id)" :start="startOf(r)" :offset="clockOffset" />
           </button>
           <div v-else class="box-main">
-            <ConeBoxBody :run="r" :driver="driverOf(r)" :color="groupById.get(driverOf(r)?.runGroupId ?? -1)?.color" :stations="false" :state="states.get(r.id)" :start="startOf(r)" :offset="clockOffset" />
+            <ConeBoxBody :run="r" :driver="driverOf(r)" :color="groupById.get(driverOf(r)?.runGroupId ?? -1)?.color" :photo-id="club?.photosOnScreens ? (driverOf(r)?.vehiclePhotoId ?? null) : null" :stations="false" :state="states.get(r.id)" :start="startOf(r)" :offset="clockOffset" />
           </div>
           <div v-if="basic" class="plus-minus">
             <button class="btn" type="button" :disabled="offline || busy || r.cones === 0" :aria-label="`One cone less for #${driverOf(r)?.carNumber ?? '?'}`" @click="send(r, { delta: -1 })">−1</button>

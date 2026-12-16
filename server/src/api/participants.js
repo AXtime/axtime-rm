@@ -22,7 +22,7 @@ import { photoSettingsOf } from '../domain/photos/settings.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
 import { regSnapshotOf } from '../realtime/snapshots.js';
 import { carryOverService } from '../services/carryOver.js';
-import { giveSavedCarPhoto } from '../services/photos.js';
+import { giveSavedCarPhoto, giveSavedCarPhotos } from '../services/photos.js';
 import { eventPhotoViews } from '../services/photoViews.js';
 import { SETTLED } from '../services/timing.js';
 import { HttpError } from './errors.js';
@@ -122,6 +122,15 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
       return entry;
     }
   }
+
+  /**
+   * Entries made in bulk start with their member car's saved photo too. Call after the entries'
+   * transaction; the caller sends one fresh snapshot afterwards.
+   * @param {Iterable<number>} entryIds
+   * @param {number} clubId
+   */
+  const withSavedPhotos = (entryIds, clubId) =>
+    giveSavedCarPhotos({ db, files: photoFiles, clubId, entryIds });
   const members = membersRepo(db);
   const participants = participantsRepo(db);
   const runGroups = runGroupsRepo(db);
@@ -339,6 +348,7 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
     if (carry.previousEventId(event) === null) {
       throw new HttpError('conflict', 'This event is not a later day of a multi-day event');
     }
+    const before = new Set(participants.listByEvent(event.id).map((p) => p.id));
     const result = db.transaction(() => {
       const done = carry.carryOver(event, options);
       audit.record({
@@ -350,6 +360,13 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
       });
       return done;
     });
+    withSavedPhotos(
+      participants
+        .listByEvent(event.id)
+        .filter((p) => !before.has(p.id))
+        .map((p) => p.id),
+      event.clubId,
+    );
     hub.publish(event.id, STREAMS.REG, EVENTS.REG_INIT, regSnapshot(event.id));
     refreshResults(event.id);
     res.json(result);
@@ -589,6 +606,8 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
       return;
     }
 
+    /** @type {number[]} */
+    const createdIds = [];
     const counts = db.transaction(() => {
       // Planned again inside the transaction, so the checks see the current entries.
       const { items } = plan();
@@ -643,6 +662,7 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
           notes: entry.notes,
         });
         carry.autoLink(event, createdId);
+        createdIds.push(createdId);
         done.registered += 1;
       }
       audit.record({
@@ -654,6 +674,7 @@ export function participantsRouter({ db, hub, timing, photoFiles }) {
       });
       return done;
     });
+    withSavedPhotos(createdIds, event.clubId);
     // One fresh snapshot instead of an upsert per row.
     hub.publish(event.id, STREAMS.REG, EVENTS.REG_INIT, regSnapshot(event.id));
     refreshResults(event.id);
