@@ -65,6 +65,8 @@ function keepInStep(change) {
 
 /** @type {import('vue').Ref<{ id: number, carNumber: string, className: string }[]>} */
 const entries = ref([]);
+/** The car list arrived, so "no car with that number" is true and not just "not loaded yet". */
+const entriesLoaded = ref(false);
 const typed = ref('');
 const matches = computed(() => carsMatching(entries.value, typed.value));
 
@@ -110,7 +112,9 @@ const countText = computed(() => {
   return hasMore.value ? `Newest ${photos}` : photos;
 });
 /** A typed number that matches no car, so the box says so instead of doing nothing. */
-const noMatch = computed(() => typed.value.trim() !== '' && matches.value.length === 0);
+const noMatch = computed(
+  () => entriesLoaded.value && typed.value.trim() !== '' && matches.value.length === 0,
+);
 /** How many car tags a tile shows before "+N" (a group shot can have many). */
 const TILE_TAGS = 3;
 
@@ -183,7 +187,9 @@ watch(
   async (id) => {
     if (!id) return;
     try {
+      entriesLoaded.value = false;
       entries.value = (await participantsApi.listParticipants(id)).items;
+      entriesLoaded.value = true;
     } catch {
       // Filtering by car is optional.
     }
