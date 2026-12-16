@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
+
 ## [3.0.0-alpha.5] - 2026-12-16
 Fifth alpha of RM 3. Still for testing only: keep RM 2 for race day. New since alpha.4: a Timer test page and guided test (with scoreboard steps) to record what a club's timer sends and send it privately to the developers, an event's timer recording, timing hardware settings (with a serial speed) on Server settings, an event setting for which cars the Car Queuer may queue (registered, checked in or teched), a Demo guide on the public demo, and fixes for the photo viewer on phones and the role sign-in warning.
 

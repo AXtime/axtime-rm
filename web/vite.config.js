@@ -39,13 +39,15 @@ const target =
   process.env.AXTIME_DEV_PROXY_TARGET || `http://localhost:${process.env.AXTIME_PORT || '5181'}`;
 
 // AXTIME_DEV_WEB_PORT lets a second dev instance run beside the first (env/*.env profiles).
-const webPort = Number(process.env.AXTIME_DEV_WEB_PORT) || 5173;
+// 5180 sits beside the API (5181) and off Vite's usual 5173, which other apps often take.
+const DEFAULT_WEB_PORT = 5180;
+const webPort = Number(process.env.AXTIME_DEV_WEB_PORT) || DEFAULT_WEB_PORT;
 
 export default defineConfig({
   plugins: [vue(), serviceWorker()],
   // A dev server on another port keeps its own dependency cache, so two never rewrite the same
   // files.
-  cacheDir: webPort === 5173 ? 'node_modules/.vite' : `node_modules/.vite-${webPort}`,
+  cacheDir: webPort === DEFAULT_WEB_PORT ? 'node_modules/.vite' : `node_modules/.vite-${webPort}`,
   server: {
     port: webPort,
     strictPort: true,

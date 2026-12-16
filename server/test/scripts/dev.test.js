@@ -75,7 +75,7 @@ test('the committed profiles hold only known settings and give each instance its
   const known = new Set(
     [...readFileSync(new URL('example.env', dir), 'utf8').matchAll(/AXTIME_\w+/g)].map((m) => m[0]),
   );
-  const ports = new Set(['5181', '5173']);
+  const ports = new Set(['5181', '5180']);
   for (const name of readdirSync(dir).filter(
     (f) => f.endsWith('.env') && !f.endsWith('.local.env') && f !== 'example.env',
   )) {
