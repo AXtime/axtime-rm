@@ -11,7 +11,7 @@ import { SESSION_PREFIX, sideFiles } from '../hardware/session.js';
 import { DEMO_SETTINGS_KEY } from '../services/demo.js';
 import { HttpError } from './errors.js';
 import { CAPTURE_NAME } from './schemas/hardware.js';
-import { MarkerSchema, StartSessionSchema } from './schemas/timerTest.js';
+import { MarkerSchema, SendSchema, StartSessionSchema } from './schemas/timerTest.js';
 import { NoBodySchema } from './schemas/timing.js';
 import { parseBody } from './validate.js';
 
@@ -39,11 +39,20 @@ export function isLoopbackAddress(address) {
  * @param {ReturnType<typeof import('../hardware/session.js').createCaptureSessions>} deps.sessions
  * @param {() => Promise<{ ok: true, ports: import('../hardware/ports.js').PortInfo[] } | { ok: false, error: string }>} deps.listPorts
  * @param {string} deps.capturesDir
+ * @param {ReturnType<typeof import('../services/captureSend.js').createCaptureSender>} [deps.sender]
+ *   zips recordings and sends them to live.axti.me (P5.9, part 3)
  * @param {boolean} [deps.trustProxy] behind a proxy every request comes from this computer, so
  *   the before-setup rule can't tell who is asking and refuses everyone
  * @returns {import('express').Router}
  */
-export function timerTestRouter({ db, sessions, listPorts, capturesDir, trustProxy = false }) {
+export function timerTestRouter({
+  db,
+  sessions,
+  listPorts,
+  capturesDir,
+  sender,
+  trustProxy = false,
+}) {
   const router = Router();
   const users = usersRepo(db);
   const events = eventsRepo(db);
@@ -100,6 +109,7 @@ export function timerTestRouter({ db, sessions, listPorts, capturesDir, trustPro
             // The draft truth and report written when the recording stopped, if any.
             truth: existsSync(path.join(capturesDir, side.truth)) ? side.truth : null,
             report: existsSync(path.join(capturesDir, side.report)) ? side.report : null,
+            sent: sender?.receipt(name) ?? null,
           };
         })
         .sort((a, b) => b.modifiedAt - a.modifiedAt);
@@ -157,7 +167,44 @@ export function timerTestRouter({ db, sessions, listPorts, capturesDir, trustPro
   });
 
   router.get('/timer-test/recordings', access, (_req, res) => {
-    res.json({ items: recordings() });
+    res.json({ items: recordings(), canSend: sender?.enabled ?? false });
+  });
+
+  /** A recording the list has, by its `.axtcap` name. @param {unknown} raw */
+  function recordingNamed(raw) {
+    const name = String(raw);
+    const found = recordings().find((r) => r.name === name);
+    if (!CAPTURE_NAME.test(name) || !found) throw new HttpError('not_found', 'No such recording');
+    return found;
+  }
+
+  router.get('/timer-test/recordings/:name/zip', access, (req, res) => {
+    if (!sender) throw new HttpError('not_found', 'No such recording');
+    const found = recordingNamed(req.params.name);
+    if (sessions.status().active && sessions.status().session?.file === found.name) {
+      throw new HttpError('conflict', 'Stop the recording first.');
+    }
+    const zip = sender.pack(found.name);
+    res.attachment(found.name.replace(/\.axtcap$/, '.zip'));
+    res.type('application/zip').send(Buffer.from(zip));
+  });
+
+  router.post('/timer-test/recordings/:name/send', access, async (req, res) => {
+    const body = parseBody(SendSchema, req.body);
+    if (!sender) throw new HttpError('not_found', 'No such recording');
+    const found = recordingNamed(req.params.name);
+    const status = sessions.status();
+    if (status.active && status.session?.file === found.name) {
+      throw new HttpError('conflict', 'Stop the recording first.');
+    }
+    let receipt;
+    try {
+      receipt = await sender.send(found.name, { mode: 'guided', club: body.club, note: body.note });
+    } catch (err) {
+      throw new HttpError('conflict', /** @type {Error} */ (err).message);
+    }
+    record(req, 'send', { file: found.name, receipt: receipt.id });
+    res.json(receipt);
   });
 
   router.get('/timer-test/recordings/:name', access, (req, res) => {

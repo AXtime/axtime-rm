@@ -12,6 +12,7 @@ import {
   messageText,
   msToWrap,
   parseDisplayTime,
+  reportLines,
   verdictText,
 } from '../../../web/src/timerTest.js';
 
@@ -145,4 +146,28 @@ test('guided markers in the live view', () => {
     'Step something else happened: beeped',
   );
   assert.equal(markerText({ kind: 'display', ms: 45_220 }), 'Display showed 45.220 s');
+});
+
+test('the report in a few lines', () => {
+  const lines = reportLines({
+    durationMs: 65_000,
+    line: { bytes: 2048, unreadable: 2, portClosed: 1, endings: { crlf: 10, cr: 0, lf: 0 } },
+    steps: { matched: 3, mismatch: 1, recorded: 2, skipped: 0 },
+    display: { readings: 2, agree: 1, maxDiffMs: 3 },
+    timeFrames: { count: 2, agree: 2 },
+    clock: { runs: 2, driftPpm: 12 },
+  });
+  assert.deepEqual(
+    lines.map((l) => [l.label, l.tone]),
+    [
+      ['Line', 'muted'],
+      ['Unreadable', 'warn'],
+      ['Steps', 'warn'],
+      ['Display', 'warn'],
+      ['Timer’s own times', 'ok'],
+      ['Clock', 'muted'],
+    ],
+  );
+  assert.equal(lines[0].text, '2 KB in 1:05.000, frames end 10 CRLF, unplugged 1×');
+  assert.deepEqual(reportLines({}), []);
 });

@@ -4,6 +4,8 @@
 
 import { lastOf } from '../../server/src/domain/captureKit/judge.js';
 
+export { CONSENT_TEXT } from '../../server/src/domain/captureKit/terms.js';
+
 /**
  * @typedef {{ seq: number, t: number, kind: 'read', hex: string, text: string }
  *   | { seq: number, t: number, kind: 'message', message: { kind: string, [key: string]: any }, events: { type: string, [key: string]: any }[] }
@@ -290,4 +292,65 @@ export function sizeText(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * The report saved beside a recording, as a few lines a person can read.
+ * @param {{ durationMs?: number, line?: { bytes: number, unreadable: number, portClosed: number, endings: { crlf: number, cr: number, lf: number } }, steps?: Record<string, number>, display?: { readings: number, agree: number, maxDiffMs: number | null }, timeFrames?: { count: number, agree: number }, clock?: { runs: number, driftPpm: number | null } }} report
+ * @returns {{ label: string, text: string, tone: 'ok' | 'warn' | 'muted' }[]}
+ */
+export function reportLines(report) {
+  /** @type {{ label: string, text: string, tone: 'ok' | 'warn' | 'muted' }[]} */
+  const out = [];
+  const line = report.line;
+  if (line) {
+    const endings = Object.entries(line.endings)
+      .filter(([, n]) => n > 0)
+      .map(([k, n]) => `${n} ${k.toUpperCase()}`)
+      .join(', ');
+    out.push({
+      label: 'Line',
+      text: `${sizeText(line.bytes)} in ${clockText(report.durationMs ?? 0)}${endings ? `, frames end ${endings}` : ''}${line.portClosed ? `, unplugged ${line.portClosed}×` : ''}`,
+      tone: 'muted',
+    });
+    if (line.unreadable) {
+      out.push({
+        label: 'Unreadable',
+        text: `${line.unreadable} frames RM couldn’t read`,
+        tone: 'warn',
+      });
+    }
+  }
+  const steps = report.steps;
+  if (steps && Object.values(steps).some((n) => n > 0)) {
+    out.push({
+      label: 'Steps',
+      text: `${steps.matched ?? 0} as expected, ${steps.mismatch ?? 0} not, ${steps.recorded ?? 0} recorded, ${steps.skipped ?? 0} skipped`,
+      tone: steps.mismatch ? 'warn' : 'ok',
+    });
+  }
+  const display = report.display;
+  if (display?.readings) {
+    out.push({
+      label: 'Display',
+      text: `${display.agree} of ${display.readings} readings agree with RM${display.maxDiffMs ? ` (up to ${display.maxDiffMs} ms apart)` : ''}`,
+      tone: display.agree === display.readings ? 'ok' : 'warn',
+    });
+  }
+  if (report.timeFrames?.count) {
+    const f = report.timeFrames;
+    out.push({
+      label: 'Timer’s own times',
+      text: `${f.agree} of ${f.count} agree with RM`,
+      tone: f.agree === f.count ? 'ok' : 'warn',
+    });
+  }
+  if (report.clock?.runs && report.clock.driftPpm !== null) {
+    out.push({
+      label: 'Clock',
+      text: `${report.clock.driftPpm} ppm against this computer, over ${report.clock.runs} runs`,
+      tone: 'muted',
+    });
+  }
+  return out;
 }

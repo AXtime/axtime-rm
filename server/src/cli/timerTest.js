@@ -12,9 +12,13 @@ import path from 'node:path';
 
 export const DEFAULT_OUT = 'axtime-captures';
 
+/** Settings that still apply: where live.axti.me is, and whether it's on (Send to AXti.me). */
+const KEPT = new Set(['AXTIME_LIVE_URL', 'AXTIME_LIVE_ENABLED']);
+
 /**
- * The environment for the throwaway server: the caller's, minus every AXTIME_ setting (a data
- * folder, port or address meant for the real install must not apply here), plus ours.
+ * The environment for the throwaway server: the caller's, minus the AXTIME_ settings meant for
+ * the real install (data folder, port, address), plus ours. There's no club, so nothing reaches
+ * live.axti.me unless someone presses Send to AXti.me.
  * @param {Record<string, string | undefined>} env
  * @param {string} dataDir
  * @returns {Record<string, string | undefined>}
@@ -23,14 +27,13 @@ export function timerTestEnv(env, dataDir) {
   /** @type {Record<string, string | undefined>} */
   const clean = {};
   for (const [key, value] of Object.entries(env))
-    if (!key.startsWith('AXTIME_')) clean[key] = value;
+    if (!key.startsWith('AXTIME_') || KEPT.has(key)) clean[key] = value;
   return {
     ...clean,
     AXTIME_DATA_DIR: dataDir,
     AXTIME_HOST: '127.0.0.1',
     AXTIME_PORT: '0',
     AXTIME_MDNS_NAME: '',
-    AXTIME_LIVE_ENABLED: '0',
     AXTIME_UPDATES_ENABLED: '0',
   };
 }

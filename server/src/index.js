@@ -34,6 +34,7 @@ import { GITHUB_REPO } from './project.js';
 import { createHub } from './realtime/hub.js';
 import { attachRealtime, connectStatusWatcher } from './realtime/index.js';
 import { createBackupService } from './services/backup.js';
+import { createCaptureSender } from './services/captureSend.js';
 import { createConnectInfo } from './services/connectInfo.js';
 import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
@@ -315,6 +316,13 @@ export async function startServer({
     log,
     ...(openPort ? { openPort } : {}),
   });
+  // Recordings zipped, or sent to live.axti.me when someone presses Send (P5.9, part 3).
+  const captureSender = createCaptureSender({
+    dir: capturesDir,
+    liveUrl: config.liveUrl,
+    enabled: config.liveEnabled,
+    version: VERSION,
+  });
   // Only when listening on every address: otherwise axtime.local would point phones at a server
   // that isn't listening for them.
   const allInterfaces = config.host === '0.0.0.0' || config.host === '::';
@@ -340,6 +348,7 @@ export async function startServer({
     timing,
     hardware,
     captureSessions,
+    captureSender,
     demo,
     demoTimer,
     capturesDir,

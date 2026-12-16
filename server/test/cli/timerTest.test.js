@@ -9,7 +9,13 @@ import { tempDir } from '../helpers/tmp.js';
 
 test('the throwaway server ignores the real install’s settings', () => {
   const env = timerTestEnv(
-    { PATH: '/bin', AXTIME_DATA_DIR: '/srv/axtime', AXTIME_HOST: '0.0.0.0', AXTIME_PORT: '80' },
+    {
+      PATH: '/bin',
+      AXTIME_DATA_DIR: '/srv/axtime',
+      AXTIME_HOST: '0.0.0.0',
+      AXTIME_PORT: '80',
+      AXTIME_LIVE_URL: 'https://live.example',
+    },
     '/tmp/x',
   );
   assert.equal(env.PATH, '/bin');
@@ -17,7 +23,9 @@ test('the throwaway server ignores the real install’s settings', () => {
   assert.equal(env.AXTIME_HOST, '127.0.0.1');
   assert.equal(env.AXTIME_PORT, '0');
   assert.equal(env.AXTIME_MDNS_NAME, '');
-  assert.equal(env.AXTIME_LIVE_ENABLED, '0');
+  // Send to AXti.me goes where the real install's live.axti.me is.
+  assert.equal(env.AXTIME_LIVE_URL, 'https://live.example');
+  assert.equal(env.AXTIME_UPDATES_ENABLED, '0');
 });
 
 test('opening the browser on each system', () => {
