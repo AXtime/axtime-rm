@@ -79,6 +79,18 @@ for (const [name, colors] of Object.entries(THEME_COLORS)) {
   });
 }
 
+// The RM wordmark in the header is a graphic, so it needs WCAG's 3:1 against the header in the
+// high-contrast themes. Light and Dark keep the brand gradient as supplied.
+for (const name of /** @type {const} */ (['sun', 'contrast'])) {
+  test(`${name} theme keeps the RM wordmark visible on the header`, () => {
+    const colors = THEME_COLORS[name];
+    for (const stop of ['--color-rm-logo-top', '--color-rm-logo-bottom']) {
+      const ratio = contrast(colors[stop], colors['--color-surface']);
+      assert.ok(ratio >= 3, `${stop} on --color-surface: ${ratio.toFixed(2)} < 3`);
+    }
+  });
+}
+
 test('the dark block for the OS setting matches the manual dark theme', () => {
   const start = css.indexOf('@media (prefers-color-scheme: dark)');
   const media = css.slice(start, css.indexOf('}', css.indexOf('{', start) + 1) + 1);

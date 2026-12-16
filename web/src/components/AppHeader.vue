@@ -2,6 +2,7 @@
 <script setup>
 import { useCurrentClub } from '../composables/useCurrentClub.js';
 import ConnectionBadge from './ConnectionBadge.vue';
+import RmWordmark from './RmWordmark.vue';
 import ThemeMenu from './ThemeMenu.vue';
 import UserMenu from './UserMenu.vue';
 
@@ -19,7 +20,7 @@ const club = useCurrentClub();
           alt=""
         />
         <img class="app-header-mark" :class="{ 'has-club': club }" src="/icon-192.png" alt="" />
-        <span class="app-header-product" :class="{ 'has-club': club }">RM</span>
+        <RmWordmark class="app-header-product" :class="{ 'has-club': club }" />
       </RouterLink>
       <RouterLink
         v-if="club"
@@ -69,6 +70,11 @@ const club = useCurrentClub();
 .app-header-logo {
   display: block;
   height: 1.25rem;
+  width: auto;
+}
+/* The RM wordmark's letters stand a little taller than the AXti.me letters beside it. */
+.app-header-product {
+  height: 1.125rem;
   width: auto;
 }
 .app-header-mark {
