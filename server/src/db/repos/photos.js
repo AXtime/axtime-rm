@@ -619,6 +619,23 @@ export function photosRepo(db) {
     },
 
     /**
+     * Every file path a club's photo records name (event photos, car photos and members' saved
+     * car photos), to delete with the club.
+     * @param {number} clubId
+     * @returns {string[]}
+     */
+    filesOfClub(clubId) {
+      /** @type {string[]} */
+      const files = [];
+      for (const row of db
+        .prepare('SELECT display_file, thumb_file, original_file FROM photos WHERE club_id = ?')
+        .all(clubId)) {
+        for (const value of Object.values(row)) if (typeof value === 'string') files.push(value);
+      }
+      return files;
+    },
+
+    /**
      * Every file path the records name, for checking the folder against the database.
      * @returns {Set<string>}
      */

@@ -160,7 +160,9 @@ export function createApp({
   importsDir = path.join(tmpdir(), 'axtime-imports'),
   backups,
   usbBackup,
-  demo = db && timing ? createDemoService({ db, timing, clock, uploadsDir }) : undefined,
+  demo = db && timing
+    ? createDemoService({ db, timing, clock, uploadsDir, photoFiles })
+    : undefined,
   demoTimer = db && timing && demo
     ? createDemoTimer({ db, timing, demoClubId: () => demo.status()?.clubId ?? null, log })
     : undefined,

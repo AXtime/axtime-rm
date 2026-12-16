@@ -11,16 +11,24 @@
 // install remembers which club is the demo (settings key `demo`), so a real club that happens
 // to use the short name "demo" is never mistaken for it. Runs go through the real timing
 // service, so the demo is scored exactly like a real event.
+//
+// With the photo files (`photoFiles`), the demo also has photos turned on and sample photos
+// (domain/demoPhotos.js): a saved car photo for most members' cars, which their entries at today's
+// event start with, and approved event photos tagged with the drivers they show. They are written
+// to the photos folder and deleted with the demo club.
 
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hashPassword } from '../auth/password.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { memberCarsRepo } from '../db/repos/memberCars.js';
 import { membersRepo } from '../db/repos/members.js';
 import { multiDayRepo } from '../db/repos/multiDay.js';
 import { participantsRepo } from '../db/repos/participants.js';
+import { photosRepo } from '../db/repos/photos.js';
 import { pointsTablesRepo } from '../db/repos/pointsTables.js';
 import { DEFAULT_RUN_GROUPS, runGroupsRepo } from '../db/repos/runGroups.js';
 import { seasonClassesRepo } from '../db/repos/seasonClasses.js';
@@ -41,8 +49,18 @@ import {
   demoRun,
   seededRandom,
 } from '../domain/demo.js';
+import { DEMO_PHOTO_CREDIT, demoCarPhotoName, planDemoEventPhotos } from '../domain/demoPhotos.js';
+import { cleanJpeg } from '../domain/photos/jpeg.js';
+import { DEFAULT_PHOTO_SETTINGS, PHOTO_LIMITS } from '../domain/photos/settings.js';
 import { DEFAULT_STATIONS } from '../domain/workers/stations.js';
 import { carryOverService } from './carryOver.js';
+import { giveSavedCarPhoto } from './photos.js';
+
+/** The sample photos, each as `<name>-d.jpg` (display copy) and `<name>-t.jpg` (thumbnail). */
+export const DEMO_PHOTOS_DIR = fileURLToPath(new URL('../assets/demo-photos', import.meta.url));
+/** Event photos at today's event and at each finished day. */
+export const DEMO_PHOTOS_TODAY = 6;
+export const DEMO_PHOTOS_PAST = 4;
 
 /** Install setting that names the demo club: `{ clubId }`. */
 export const DEMO_SETTINGS_KEY = 'demo';
@@ -103,6 +121,8 @@ const PAUSE_EVERY = 20;
  * @param {Partial<typeof import('../auth/password.js').SCRYPT_PARAMS>} [deps.hashParams] Faster hashing
  *   in tests.
  * @param {string} [deps.uploadsDir] Where course maps are kept, to delete the demo's.
+ * @param {import('./photos.js').PhotoFiles} [deps.photoFiles] Where photos are kept: with it the
+ *   demo gets sample photos, and its photos' files are deleted with it.
  * @param {number} [deps.members] How many members (a smaller club makes tests quicker).
  * @param {() => Promise<void>} [deps.pause] Called every few runs while adding, so a server
  *   keeps answering other requests (the whole season takes several seconds, longer on a Pi).
@@ -115,6 +135,7 @@ export function createDemoService({
   clock = Date.now,
   hashParams,
   uploadsDir,
+  photoFiles,
   members: memberCount = DEMO_MEMBERS,
   pause = () => new Promise((resolve) => setImmediate(resolve)),
   requireSetup = true,
@@ -255,6 +276,13 @@ export function createDemoService({
           .map((e) => eventsRepo(db).courseMapPath(e.id))
           .filter((p) => p !== null)
       : [];
+    // Photo files too (the sample photos and any taken while trying the demo).
+    const photoFilesOfClub = saved?.clubId ? photosRepo(db).filesOfClub(saved.clubId) : [];
+    const eventIds = saved?.clubId
+      ? eventsRepo(db)
+          .listByClub(saved.clubId)
+          .map((e) => e.id)
+      : [];
     const removed = db.transaction(() => {
       const clubId = saved?.clubId;
       const found = clubId ? clubs.getById(clubId) : null;
@@ -272,6 +300,10 @@ export function createDemoService({
       for (const map of maps) {
         rmSync(path.join(uploadsDir, path.dirname(map)), { recursive: true, force: true });
       }
+    }
+    if (removed && photoFiles) {
+      photoFiles.remove(photoFilesOfClub);
+      for (const id of eventIds) photoFiles.removeEvent(id);
     }
     return removed;
   }
@@ -316,7 +348,11 @@ export function createDemoService({
 
     const { club, season, memberIds } = db.transaction(() => {
       const club = clubs.create(DEMO_CLUB);
-      clubs.update(club.id, { settings: { demo: true } });
+      clubs.update(club.id, {
+        settings: photoFiles
+          ? { demo: true, photos: { ...DEFAULT_PHOTO_SETTINGS, enabled: true } }
+          : { demo: true },
+      });
       settings.set(DEMO_SETTINGS_KEY, { clubId: club.id });
       const users = usersRepo(db);
       for (const login of DEMO_LOGINS) {
@@ -369,8 +405,132 @@ export function createDemoService({
     runs += todayRun.runs;
     settings.set(DEMO_SETTINGS_KEY, { clubId: club.id, todayEventId: todayRun.eventId });
     seasonPointsRepo(db).refreshMemberTotals(club.id);
+    if (photoFiles) await addPhotos(photoFiles, club.id, todayRun.eventId);
     const events = plan.length + plan.filter((p) => p.nextDay).length;
     return { members: memberIds.length, events, runs };
+
+    /**
+     * The sample photos: a saved photo for each member's car that has one drawn (today's entries
+     * then start with it, as a new entry does), and approved event photos at every event, tagged
+     * with a driver of the car they show. Draws from its own random stream, so the rest of the
+     * demo comes out the same with or without photos.
+     * @param {import('./photos.js').PhotoFiles} files
+     * @param {number} clubId
+     * @param {number} todayEventId
+     */
+    async function addPhotos(files, clubId, todayEventId) {
+      const photos = photosRepo(db);
+      const memberCars = memberCarsRepo(db);
+      /** @type {Map<string, { display: Uint8Array, thumb: Uint8Array, width: number, height: number }>} */
+      const assets = new Map();
+      const asset = (/** @type {string} */ name) => {
+        let found = assets.get(name);
+        if (!found) {
+          const display = readAsset(`${name}-d.jpg`, PHOTO_LIMITS.display.maxDimension);
+          const thumb = readAsset(`${name}-t.jpg`, PHOTO_LIMITS.thumb.maxDimension);
+          found = {
+            display: display.bytes,
+            thumb: thumb.bytes,
+            width: display.width,
+            height: display.height,
+          };
+          assets.set(name, found);
+        }
+        return found;
+      };
+      /**
+       * Writes a photo's two copies and makes its record, approved.
+       * @param {{ owner: number | 'members', name: string, eventId: number | null,
+       *   kind: 'vehicle' | 'event', participantId?: number | null, caption?: string,
+       *   takenAt?: number | null }} args
+       */
+      const addPhoto = ({
+        owner,
+        name,
+        eventId,
+        kind,
+        participantId = null,
+        caption = '',
+        takenAt = null,
+      }) => {
+        const { display, thumb, width, height } = asset(name);
+        const d = files.write(owner, 'display', display);
+        const t = files.write(owner, 'thumb', thumb);
+        return db.transaction(() => {
+          const made = photos.create({
+            clubId,
+            eventId,
+            kind,
+            participantId,
+            status: 'approved',
+            caption,
+            credit: DEMO_PHOTO_CREDIT,
+            takenAt,
+          });
+          photos.update(made.id, {
+            displayFile: d.file,
+            displayBytes: d.bytes,
+            sha256: d.sha256,
+            thumbFile: t.file,
+            thumbBytes: t.bytes,
+            thumbSha256: t.sha256,
+            width,
+            height,
+            reviewedAt: db.clock(),
+          });
+          return made.id;
+        });
+      };
+
+      for (let i = 0; i < people.length; i++) {
+        const p = people[i];
+        const name = demoCarPhotoName({ model: p.carModel, color: p.carColor });
+        if (!name) continue;
+        const car = memberCars.find(memberIds[i], {
+          year: p.carYear,
+          make: p.carMake,
+          model: p.carModel,
+          color: p.carColor,
+        });
+        if (!car) continue;
+        const photoId = addPhoto({ owner: 'members', name, eventId: null, kind: 'vehicle' });
+        db.transaction(() => memberCars.setPhoto(car.id, photoId));
+        if ((i + 1) % PAUSE_EVERY === 0) await pause();
+      }
+      // Today's entries start with their car's saved photo, as a new entry for a member does.
+      for (const entry of participantsRepo(db).listByEvent(todayEventId)) {
+        giveSavedCarPhoto({ db, files, participantId: entry.id });
+      }
+      await pause();
+
+      const photoRng = seededRandom(DEMO_SEED + 2);
+      for (const event of eventsRepo(db).listByClub(clubId)) {
+        const entries = participantsRepo(db)
+          .listByEvent(event.id)
+          .map((e) => ({ id: e.id, model: e.carModel, color: e.carColor }));
+        const plan = planDemoEventPhotos(
+          photoRng,
+          entries,
+          event.id === todayEventId ? DEMO_PHOTOS_TODAY : DEMO_PHOTOS_PAST,
+        );
+        // Through the day from 9:30, about every 40 minutes, on the computer's clock.
+        const start = new Date(`${event.date}T09:30:00`).getTime();
+        plan.forEach(({ photo, participantIds }, n) => {
+          const id = addPhoto({
+            owner: event.id,
+            name: photo.name,
+            eventId: event.id,
+            kind: 'event',
+            caption: photo.caption,
+            takenAt: start + n * 40 * 60 * 1000,
+          });
+          if (participantIds.length > 0) {
+            db.transaction(() => photos.setCars(id, participantIds));
+          }
+        });
+        await pause();
+      }
+    }
 
     /**
      * @param {number} clubId
@@ -618,6 +778,19 @@ export function createDemoService({
       return { eventId: event.id, runs: count };
     }
   }
+}
+
+/**
+ * A sample photo's copy, checked as an upload would be (a whole JPEG within the size limit).
+ * @param {string} file
+ * @param {number} maxDimension
+ */
+function readAsset(file, maxDimension) {
+  const read = cleanJpeg(readFileSync(path.join(DEMO_PHOTOS_DIR, file)), { maxDimension });
+  if (!read.ok) {
+    throw new Error(`Demo photo ${file}: ${/** @type {{ problem: string }} */ (read).problem}`);
+  }
+  return /** @type {{ ok: true, width: number, height: number, bytes: Uint8Array }} */ (read);
 }
 
 /**

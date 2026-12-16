@@ -10,6 +10,7 @@ import { migrate } from '../db/migrate.js';
 import { DB_FILE_NAME, openDatabase } from '../db/sqlite.js';
 import { createHub } from '../realtime/hub.js';
 import { createDemoService, localDate } from '../services/demo.js';
+import { createPhotoFiles } from '../services/photos.js';
 import { createTimingService } from '../services/timing.js';
 
 /**
@@ -78,7 +79,13 @@ async function withDemo(dataDir, hashParams, fn) {
     migrate(db);
     const timing = createTimingService({ db, hub: createHub() });
     return await fn(
-      createDemoService({ db, timing, hashParams, uploadsDir: path.join(dataDir, 'uploads') }),
+      createDemoService({
+        db,
+        timing,
+        hashParams,
+        uploadsDir: path.join(dataDir, 'uploads'),
+        photoFiles: createPhotoFiles({ dataDir }),
+      }),
     );
   } finally {
     db.close();

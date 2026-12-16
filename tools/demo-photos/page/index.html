@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- The page make.mjs drives: three.js from this folder's node_modules (npm install here). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Demo photos</title>
+    <style>
+      body {
+        margin: 0;
+      }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/node_modules/three/build/three.module.js",
+          "three/addons/": "/node_modules/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <script type="module" src="/page/scene.js"></script>
+  </body>
+</html>

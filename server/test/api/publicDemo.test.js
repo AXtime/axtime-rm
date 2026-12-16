@@ -105,6 +105,26 @@ test('a public demo refuses photo uploads and the demo controls, but shows the d
   assert.equal((await api.get('/demo')).status, 200);
 });
 
+test('a public demo shows its photos but nobody can change them, even with a desk PIN', async (t) => {
+  const { url, event } = await setup(t);
+  const api = apiClient(url);
+  await api.post(`/events/${event.id}/worker-login`, { role: 'car_queuer', pin: PIN });
+  for (const [method, path] of /** @type {const} */ ([
+    ['patch', '/photos/1'],
+    ['del', '/photos/1'],
+    ['post', '/photos/1/save-for-car'],
+    ['post', `/events/${event.id}/photos/approve`],
+    ['post', `/events/${event.id}/photo-blocks`],
+    ['patch', '/PHOTOS/1/'],
+  ])) {
+    const res = await api[method](path, {});
+    assert.equal(res.status, 403, `${method} ${path}`);
+    assert.match(res.body.error.message, /only be looked at/);
+  }
+  // Reads go past the guard (this test server has photos off, so the gallery isn't found).
+  assert.notEqual((await api.get(`/events/${event.id}/photos`)).status, 403);
+});
+
 test('GET /connect says when RM is a public demo', async (t) => {
   const demo = await setup(t);
   assert.equal((await apiClient(demo.url).get('/connect')).body.publicDemo, true);

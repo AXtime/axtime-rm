@@ -5,8 +5,8 @@ import { HttpError } from './errors.js';
  * What a public demo (`config.publicDemo`, docs/public-demo.md) refuses, and why. The demo is on
  * the internet with its PINs in the docs and the App Store review notes, so anyone may use the
  * event-day screens; what stays shut is anything that would let a stranger take the server over
- * (a password sign-in, the setup wizard), upload files (pictures on a public site), or stop the demo
- * running.
+ * (a password sign-in, the setup wizard), upload files (pictures on a public site), change the
+ * demo's sample photos, or stop the demo running.
  * Each entry: the method, a pattern for the path under /api/v1, and the message.
  * @type {readonly { method: string, path: RegExp, message: string }[]}
  */
@@ -21,10 +21,17 @@ export const PUBLIC_DEMO_REFUSED = Object.freeze([
     path: /^\/setup(\/.*)?$/,
     message: 'This public demo sets itself up.',
   },
+  // The demo's sample photos are for looking at: nobody adds, approves, hides, tags, saves or
+  // removes photos here (each refresh would put them back anyway).
   {
-    method: 'POST',
-    path: /^\/events\/[^/]+\/(photos|photo-sessions)$/,
-    message: 'Photos are off on this public demo.',
+    method: '*',
+    path: /^\/events\/[^/]+\/(photos|photo-sessions|photo-blocks)(\/.*)?$/,
+    message: 'Photos can only be looked at on this public demo.',
+  },
+  {
+    method: '*',
+    path: /^\/photos(\/.*)?$/,
+    message: 'Photos can only be looked at on this public demo.',
   },
   {
     method: '*',
