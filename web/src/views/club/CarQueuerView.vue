@@ -113,7 +113,7 @@ const found = computed(() =>
     ? { mode: /** @type {const} */ ('name'), matches: [], autoAdd: null }
     : matchesFor(entries.value, queue.value, text.value),
 );
-/** A short flash of the entry card after a scan or an add: queued, out of run group, or refused. */
+/** A short flash of the entry card after a scan: queued, out of run group (asks), or refused. */
 const scanFlash = ref(/** @type {'' | 'ok' | 'warn' | 'bad'} */ (''));
 /** @type {ReturnType<typeof setTimeout> | null} */
 let flashTimer = null;
@@ -326,20 +326,58 @@ async function overrideCheck(entry, message) {
 }
 
 /**
- * @param {QueuerEntry | null} entry `null` queues an unknown car.
- * @param {{ scanned?: boolean, override?: boolean }} [options] A scan has already taken its text
- *   off the screen, so what is there now (the next scan coming in) stays. `override` queues a car
- *   the event's queue check refuses (the Time Keeper's choice).
+ * Asks before queuing a driver from another run group than the one on course (Chris,
+ * 2026-12-16): a forgotten run group change, or a driver in the wrong line. The run group changes
+ * on the Time Keeper's screen and this page only looks every 30 s, so it looks again first: right
+ * after a switch, the new group's cars go straight in.
+ * @param {QueuerEntry} entry
+ * @returns {Promise<boolean>} Whether to queue it.
  */
-async function add(entry, { scanned = false, override = false } = {}) {
+async function groupCheck(entry) {
+  await refreshEvent();
+  const other = outOfGroupOf(entry.runGroupId);
+  if (!other) return true;
+  return confirm.ask({
+    title: `Queue #${entry.carNumber} anyway?`,
+    message: `${entry.firstName} ${entry.lastName} is in the ${other.name} group, but ${runningGroup.value?.name} is running.`,
+    confirmLabel: 'Queue anyway',
+  });
+}
+
+/**
+ * @param {QueuerEntry | null} entry `null` queues an unknown car.
+ * @param {{ scanned?: boolean, override?: boolean, grouped?: boolean }} [options] A scan has
+ *   already taken its text off the screen, so what is there now (the next scan coming in) stays.
+ *   `override` queues a car the event's queue check refuses (the Time Keeper's choice). `grouped`:
+ *   the out-of-run-group question has been answered already.
+ */
+async function add(entry, { scanned = false, override = false, grouped = false } = {}) {
   const current = event.value;
   if (!current || busy.value) return;
   // This page's driver list and setting can be a few seconds old, so only someone who may
   // override is asked here; for anyone else the server decides, and its refusal says why.
   const block = override || !canOverride.value ? null : blockOf(entry);
   if (block) {
-    if (await overrideCheck(entry, block.message)) await add(entry, { scanned, override: true });
+    if (await overrideCheck(entry, block.message)) {
+      await add(entry, { scanned, override: true, grouped });
+    }
     return;
+  }
+  if (entry && !grouped && outOfGroupOf(entry.runGroupId)) {
+    const submittedNow = scanned ? '' : text.value;
+    busy.value = true;
+    let ok = false;
+    try {
+      ok = await groupCheck(entry);
+    } finally {
+      busy.value = false;
+    }
+    if (!ok) {
+      // Not this car: what was typed for it goes, so a one-match number isn't asked about again.
+      text.value = textAfterAdd(text.value, submittedNow);
+      return;
+    }
+    grouped = true;
   }
   busy.value = true;
   const at = keepInsertion(queue.value, insertAt.value, pendingIds.value);
@@ -373,35 +411,18 @@ async function add(entry, { scanned = false, override = false } = {}) {
   } finally {
     busy.value = false;
   }
-  if (queuedRunId !== null) await tellQueued(entry, queuedRunId);
+  if (queuedRunId !== null) {
+    const runId = queuedRunId;
+    const label = entry ? `#${entry.carNumber} ${entry.firstName} ${entry.lastName}` : 'Unknown car';
+    toasts.push(`${label} queued`, {
+      kind: 'success',
+      timeoutMs: 6000,
+      action: { label: 'Undo', run: () => undo(runId) },
+    });
+  }
   if (refused instanceof Error && (await overrideCheck(entry, refused.message))) {
-    await add(entry, { scanned, override: true });
+    await add(entry, { scanned, override: true, grouped });
   }
-}
-
-/**
- * The note after a car is queued, with Undo. A car from another run group than the one on course
- * is queued all the same (the line keeps moving), but the queuer is told plainly, in a warning
- * that stays longer, so the driver can be sent back or the Time Keeper told (Chris, 2026-12-16).
- * @param {QueuerEntry | null} entry
- * @param {number} runId
- */
-async function tellQueued(entry, runId) {
-  const label = entry ? `#${entry.carNumber} ${entry.firstName} ${entry.lastName}` : 'Unknown car';
-  const action = { label: 'Undo', run: () => undo(runId) };
-  // The run group on course changes on the Time Keeper's screen and this page only looks every
-  // 30 s, so look again before warning: right after a switch, the new group's cars are fine.
-  if (entry && outOfGroupOf(entry.runGroupId)) await refreshEvent();
-  const other = entry && outOfGroupOf(entry.runGroupId);
-  if (!other) {
-    toasts.push(`${label} queued`, { kind: 'success', timeoutMs: 6000, action });
-    return;
-  }
-  flash('warn');
-  toasts.push(
-    `Out of run group: ${label} is ${other.name}, but ${runningGroup.value?.name} is running`,
-    { kind: 'warn', timeoutMs: 10_000, action },
-  );
 }
 
 /** @param {number} runId */
@@ -822,8 +843,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   gap: var(--space-2);
   min-height: 0;
 }
-/* After a scan or an out-of-group add: the queuer is looking at the car, so the card flashes as
-   well as the toast. */
+/* After a scan: the queuer is looking at the car, so the card flashes as well as the toast. */
 .entry.scan-ok {
   outline: var(--focus-width) solid var(--color-ok);
 }

@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup>
-import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from '@lucide/vue';
+import { CircleAlert, CircleCheck, Info, X } from '@lucide/vue';
 import { useToastsStore } from '../stores/toasts.js';
 
 const toasts = useToastsStore();
-const ICONS = { info: Info, success: CircleCheck, warn: TriangleAlert, error: CircleAlert };
+const ICONS = { info: Info, success: CircleCheck, error: CircleAlert };
 </script>
 
 <template>
@@ -15,7 +15,7 @@ const ICONS = { info: Info, success: CircleCheck, warn: TriangleAlert, error: Ci
       :key="toast.id"
       class="toast"
       :class="`toast-${toast.kind}`"
-      :role="toast.kind === 'error' || toast.kind === 'warn' ? 'alert' : 'status'"
+      :role="toast.kind === 'error' ? 'alert' : 'status'"
     >
       <component :is="ICONS[toast.kind]" :size="18" aria-hidden="true" />
       <span class="toast-message">{{ toast.message }}</span>
@@ -61,13 +61,6 @@ const ICONS = { info: Info, success: CircleCheck, warn: TriangleAlert, error: Ci
 }
 .toast-success {
   border-left-color: var(--color-ok);
-}
-.toast-warn {
-  border-left-color: var(--color-warn);
-  background: var(--color-warn-soft);
-}
-.toast-warn > :deep(svg:first-child) {
-  color: var(--color-warn);
 }
 .toast-error {
   border-left-color: var(--color-danger);

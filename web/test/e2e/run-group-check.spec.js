@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Noticing a forgotten run group change: the Car Queuer flags a car from another run group, and
-// the Time Keeper gets a switch prompt after two in a row, can move a driver to the running group,
-// or ignore them.
+// Noticing a forgotten run group change: the Car Queuer flags a car from another run group and asks
+// before queuing it, and the Time Keeper gets a switch prompt after two in a row, can move a driver
+// to the running group, or ignore them.
 import { ADMIN, CLUB } from './accounts.js';
 import { expect, test } from './fixtures.js';
 
@@ -78,25 +78,29 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   await queueCar('51');
   const base = `/c/${CLUB.shortName}/events/${event.id}`;
 
-  // Car Queuer: a Blue car is flagged in the search, then queued all the same with a warning
-  // (not the usual success note) and a flag in its row.
+  // Car Queuer: a Blue car is flagged in the search, and queuing it asks first. Cancel leaves it
+  // out (and clears the number); Queue anyway queues it, with a flag in its row.
   await page.goto(`${base}/queue`);
   const cqQueue = page.getByTestId('queue');
+  const pad = page.getByTestId('pad');
+  const ask = page.getByRole('dialog').filter({ hasText: 'Queue #52 anyway?' });
   await expect(cqQueue.locator('li.row')).toHaveCount(1);
-  await page.getByTestId('pad').getByRole('button', { name: '5', exact: true }).click();
+  await pad.getByRole('button', { name: '5', exact: true }).click();
   await expect(
     page
       .getByTestId('matches')
       .getByRole('button', { name: /52 Blake/ })
       .getByTestId('out-of-group'),
   ).toContainText('Blue');
-  await page.getByTestId('pad').getByRole('button', { name: '2', exact: true }).click();
-  const warning = page
-    .getByTestId('toasts')
-    .locator('.toast-warn')
-    .filter({ hasText: /Out of run group: #52 Blake .* is Blue, but Red is running/ });
-  await expect(warning).toBeVisible();
-  await expect(warning.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await pad.getByRole('button', { name: '2', exact: true }).click();
+  await expect(ask).toContainText(/Blake .* is in the Blue group, but Red is running/);
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId('typed')).toHaveText('Car number');
+  await expect(cqQueue.locator('li.row')).toHaveCount(1);
+  for (const d of '52') await pad.getByRole('button', { name: d, exact: true }).click();
+  await ask.getByRole('button', { name: 'Queue anyway' }).click();
+  await expect(page.getByTestId('toasts').getByText(/#52 Blake .* queued/)).toBeVisible();
   await expect(cqQueue.locator('[data-car="52"]').getByTestId('out-of-group')).toContainText(
     'Blue',
   );
@@ -139,7 +143,7 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   await expect(queue.locator('[data-car="52"]').getByTestId('out-of-group')).toBeVisible();
 
   // Car Queuer right after a switch it hasn't seen yet (it looks every 30 s): it looks again
-  // before warning, so a car of the new run group gets the usual note.
+  // before asking, so a car of the new run group goes straight in.
   await page.goto(`${base}/queue`);
   await expect(page.getByTestId('queue').locator('li.row')).toHaveCount(4);
   await api.post(`/api/v1/events/${event.id}/session`, {
@@ -148,5 +152,5 @@ test('run group check: flag, switch prompt, move and ignore', async ({ page }, t
   for (const d of '55')
     await page.getByTestId('pad').getByRole('button', { name: d, exact: true }).click();
   await expect(page.getByTestId('toasts').getByText(/#55 Emery .* queued/)).toBeVisible();
-  await expect(page.getByTestId('toasts').locator('.toast-warn')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Changed
-- **Car Queuer, out of run group:** queuing a car whose driver is in another run group than the one on course now shows a yellow warning that stays for 10 seconds ("Out of run group: #52 … is Blue, but Red is running", with Undo) and flashes the entry card yellow, instead of a note at the end of the green "queued" message. The search cards carry the run group warning tag before a car is tapped. The car is still queued, as before.
+- **Car Queuer, out of run group:** queuing a car whose driver is in another run group than the one on course now asks first ("Queue #52 anyway? … is in the Blue group, but Red is running"), whether the car was tapped, typed (a number only one driver has) or scanned; Cancel leaves it out and clears the number. Before asking, the page looks at the run group again, so right after the Time Keeper switches, the new group's cars go straight in. The search cards carry the run group warning tag before a car is tapped, and a scanned out-of-group car flashes the entry card yellow. Before, the car was queued with only a note at the end of the green "queued" message.
 - **Dev server port:** `npm run dev` serves the web app with hot reload on port 5180 (was Vite's 5173), next to the API on 5181. `AXTIME_DEV_WEB_PORT` still moves it.
 
 ## [3.0.0-alpha.5] - 2026-12-16

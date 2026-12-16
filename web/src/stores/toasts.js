@@ -6,8 +6,7 @@ import { ref } from 'vue';
  * @typedef {object} Toast
  * @property {number} id
  * @property {string} message
- * @property {'info' | 'success' | 'warn' | 'error'} kind
- *   `warn`: it worked, but something needs a look (a car queued out of its run group).
+ * @property {'info' | 'success' | 'error'} kind
  * @property {{ label: string, run: () => void }} [action] One button, such as Undo; pressing it
  *   runs it and closes the toast.
  */
