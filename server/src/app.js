@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -63,6 +63,20 @@ import { BUILD } from './version.js';
 // restore would wait for itself.
 export const RESTORE_ROUTE =
   /^\/(?:backups\/(?:[^/]+\/)?|clubs\/\d+\/cloud-backups\/[^/]+\/|usb-backup\/|setup\/usb-)restore\/?$/i;
+/** @type {string | null} */
+let testTempDir = null;
+
+/**
+ * A folder for the test-only defaults below. They share one private folder per process, made on
+ * first use (`mkdtemp`: a new name only this account can open), rather than a fixed name in the
+ * shared temp folder that another account on the machine could create first.
+ * @param {string} name
+ */
+function testTempFolder(name) {
+  testTempDir ??= mkdtempSync(path.join(tmpdir(), 'axtime-app-'));
+  return path.join(testTempDir, name);
+}
+
 /** Where `npm run build` puts the web app. */
 export const DEFAULT_WEB_DIST = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
@@ -149,15 +163,15 @@ export function createApp({
   getLanUrls = () => [],
   getMdnsUrl = () => null,
   webDist = DEFAULT_WEB_DIST,
-  uploadsDir = path.join(tmpdir(), 'axtime-uploads'),
+  uploadsDir = testTempFolder('uploads'),
   photoFiles,
   hub = createHub({ clock }),
   timing = db ? createTimingService({ db, hub, clock }) : undefined,
   hardware,
   captureSessions,
   captureSender,
-  capturesDir = path.join(tmpdir(), 'axtime-captures'),
-  importsDir = path.join(tmpdir(), 'axtime-imports'),
+  capturesDir = testTempFolder('captures'),
+  importsDir = testTempFolder('imports'),
   backups,
   usbBackup,
   demo = db && timing

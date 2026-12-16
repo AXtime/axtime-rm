@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# CodeQL settings for .github/workflows/codeql.yml.
+name: AXti.me CodeQL config
+# Tests make throwaway folders in the temp folder and mount test-only routes; scanning them only
+# adds alerts about code that never runs in the app (and makes test temp folders look like they
+# reach the app's file writes).
+paths-ignore:
+  - server/test
+  - web/test

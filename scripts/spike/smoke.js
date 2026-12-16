@@ -29,6 +29,9 @@ const server = spawn(exe, ['serve'], {
     AXTIME_PORT: String(port),
     AXTIME_HOST: '127.0.0.1',
     AXTIME_SPIKE_RSS_EVERY_MS: '1000',
+    // All 30 socket clients come from this one address, past the 20 open connections an address
+    // may hold, so turn the rate limits off as the load bench does.
+    AXTIME_RATE_LIMIT: '0',
   },
 });
 server.stdout.on('data', (d) => {
