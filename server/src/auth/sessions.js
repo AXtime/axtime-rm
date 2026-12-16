@@ -90,7 +90,18 @@ export function sessionStore(db) {
         // Only a PIN sign-in can end with its PIN; an upload session ends with the event's day.
         if (workerPinId != null) session.endsWithPin = end < limit;
       }
-      repo.insert({ id, userId, workerPinId, clubId, eventId, role, expiresAt: end, userAgent });
+      // The same `now` as the cap above, so load's limit (createdAt + TTL) matches it to the ms.
+      repo.insert({
+        id,
+        userId,
+        workerPinId,
+        clubId,
+        eventId,
+        role,
+        expiresAt: end,
+        userAgent,
+        createdAt: now,
+      });
       return { token, session };
     },
 
