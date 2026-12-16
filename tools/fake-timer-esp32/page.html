@@ -1,0 +1,296 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AXti.me fake timer</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f5f7; --card: #fff; --ink: #1b1d21; --muted: #5d6470;
+    --line: #d9dce1; --accent: #0b63ce; --accent-ink: #fff; --ok: #137333; --warn: #b3261e; --lcd: #10150f; --lcd-ink: #9cff7a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15171a; --card: #1f2226; --ink: #eceef1; --muted: #a2a9b4; --line: #343840;
+      --accent: #6aa8ff; --accent-ink: #0b1a2e; --ok: #7bd88f; --warn: #ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+  header h1 { font-size: 20px; margin: 0; }
+  header span { color: var(--muted); font-size: 14px; }
+  main { display: grid; gap: 12px; padding: 0 12px 24px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .lcd { background: var(--lcd); color: var(--lcd-ink); border-radius: 8px; padding: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .big { font-size: clamp(44px, 11vw, 72px); line-height: 1; text-align: right; letter-spacing: .02em; }
+  .lcd .row { display: flex; justify-content: space-between; gap: 8px; font-size: 18px; margin-top: 6px; }
+  .lcd .label { opacity: .7; }
+  .buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+  button { font: inherit; padding: 12px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; min-height: 48px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  label { display: block; margin: 8px 0 4px; font-size: 14px; color: var(--muted); }
+  select, input { font: inherit; width: 100%; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  .inline { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .inline > * { flex: 1; }
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .note { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+  .problem { color: var(--warn); min-height: 1.4em; margin: 8px 0 0; }
+  progress { width: 100%; height: 12px; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font: 13px/1.3 ui-monospace, Menlo, Consolas, monospace; }
+  td { padding: 3px 4px; border-top: 1px solid var(--line); vertical-align: top; word-break: break-all; }
+  td.dir { white-space: nowrap; color: var(--muted); }
+  td.in { color: var(--accent); }
+  .log { max-height: 340px; overflow: auto; }
+  .offline { color: var(--warn); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AXti.me fake timer</h1>
+  <span id="status">Connecting…</span>
+</header>
+<main>
+  <section aria-labelledby="h-display">
+    <h2 id="h-display">Display</h2>
+    <div class="lcd" aria-live="polite">
+      <div class="row"><span class="label" id="lcd-device"></span><span id="lcd-event"></span></div>
+      <div class="big" id="lcd-time">--.---</div>
+      <div class="row"><span class="label">Running</span><span id="lcd-running">none on course</span></div>
+      <div class="row"><span class="label">Splits</span><span id="lcd-splits">-</span></div>
+      <div class="row"><span class="label">Scoreboard</span><span id="lcd-scoreboard">-</span></div>
+      <div class="row"><span class="label">Clock</span><span id="lcd-clock"></span></div>
+    </div>
+    <p class="note" id="counts"></p>
+  </section>
+
+  <section aria-labelledby="h-buttons">
+    <h2 id="h-buttons">Timer buttons</h2>
+    <div class="buttons" id="buttons">
+      <button type="button" class="primary" data-action="start">Start</button>
+      <button type="button" class="primary" data-action="finish">Finish</button>
+      <button type="button" data-action="split1" data-only="jacircuits-chrono">Split 1</button>
+      <button type="button" data-action="split2" data-only="jacircuits-chrono">Split 2</button>
+      <button type="button" data-action="resetStart" data-not="tlink-direct">Reset start</button>
+      <button type="button" data-action="resetFinish" data-not="tlink-direct">Reset finish</button>
+      <button type="button" data-action="disconnect" data-not="tlink-direct">Unplug (248)</button>
+      <button type="button" data-action="error" data-only="tlink-direct">Sensor error</button>
+      <button type="button" data-action="battery" data-only="tlink-direct">Battery levels</button>
+      <button type="button" data-action="noise">Line noise</button>
+    </div>
+    <div class="inline">
+      <button type="button" id="traffic">Make up traffic</button>
+      <button type="button" id="wrap">Clock wraps in 30 s</button>
+    </div>
+    <p class="note">The BOOT button on the board is Start when nothing is on course, otherwise Finish. Hold it to start another car.</p>
+    <p class="problem" id="problem" role="status"></p>
+  </section>
+
+  <section aria-labelledby="h-play">
+    <h2 id="h-play">Play a recorded stream</h2>
+    <label for="scenario">Scenario (the timer fixtures RM's tests use)</label>
+    <select id="scenario"></select>
+    <p class="note" id="scenario-notes"></p>
+    <div class="inline">
+      <div><label for="speed">Speed</label>
+        <select id="speed"><option value="1">Real time</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option><option value="30">30×</option><option value="100">100×</option></select></div>
+      <div><label for="loop">When it ends</label>
+        <select id="loop"><option value="0">Stop</option><option value="1">Play again</option></select></div>
+    </div>
+    <div class="inline">
+      <button type="button" class="primary" id="play">Play</button>
+      <button type="button" id="stop">Stop</button>
+    </div>
+    <progress id="progress" max="1" value="0"></progress>
+    <p class="note" id="play-status"></p>
+  </section>
+
+  <section aria-labelledby="h-settings">
+    <h2 id="h-settings">Timer settings</h2>
+    <label for="device">Timer type (buttons and traffic)</label>
+    <select id="device">
+      <option value="jacircuits-chrono">JaCircuits Chrono</option>
+      <option value="jacircuits-normal">JaCircuits Normal</option>
+      <option value="tlink-direct">TLink Direct</option>
+    </select>
+    <div class="inline">
+      <div><label for="splits">Splits (traffic)</label>
+        <select id="splits"><option>0</option><option>1</option><option>2</option></select></div>
+      <div><label for="baud">Serial speed</label>
+        <select id="baud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div>
+    </div>
+    <label for="output">Send on</label>
+    <select id="output">
+      <option value="usb">The board's USB port</option>
+      <option value="pins">Pins TX 17 / RX 16 (your own USB-serial adapter)</option>
+    </select>
+    <p class="note">RM must use the same serial speed. Pick a different one here to see what a wrong speed looks like in RM.</p>
+  </section>
+
+  <section aria-labelledby="h-log" style="grid-column: 1 / -1">
+    <h2 id="h-log">Bytes on the port</h2>
+    <div class="bar"><span id="log-counts" class="note"></span><button type="button" id="clear">Clear</button></div>
+    <div class="log"><table><tbody id="log"></tbody></table></div>
+  </section>
+
+  <section aria-labelledby="h-wifi">
+    <h2 id="h-wifi">Wi-Fi</h2>
+    <p class="note" id="wifi-now"></p>
+    <label for="ssid">Join this network (leave empty for the board's own network)</label>
+    <input id="ssid" autocomplete="off" maxlength="32">
+    <label for="password">Its password</label>
+    <input id="password" type="password" autocomplete="off" maxlength="63">
+    <label for="ap-password">New password for the board's own network (optional, 8 or more characters)</label>
+    <input id="ap-password" type="password" autocomplete="off" maxlength="63">
+    <div class="inline"><button type="button" id="wifi-save">Save and restart</button></div>
+    <p class="note">If the network can't be joined in 15 seconds, the board makes its own network again.</p>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let scenarios = [];
+  let state = null;
+  let editing = false;
+
+  const fmt = (ms) => (ms < 0 ? '--.---' : (ms / 1000).toFixed(3));
+  const fmtLong = (ms) => {
+    const s = ms / 1000;
+    return s >= 60 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, '0')}` : s.toFixed(3);
+  };
+  const ascii = (hex) => {
+    let out = '';
+    for (let i = 0; i < hex.length; i += 2) {
+      const b = parseInt(hex.slice(i, i + 2), 16);
+      if (b === 13) out += '\\r';
+      else if (b === 10) out += '\\n';
+      else if (b >= 32 && b < 127) out += String.fromCharCode(b);
+      else out += `<${b}>`;
+    }
+    return out;
+  };
+
+  async function post(path, data = {}) {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'X-Fake-Timer': '1' },
+      body: new URLSearchParams(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    $('problem').textContent = res.ok ? '' : body.error || `Failed (${res.status})`;
+    refresh();
+    return res.ok;
+  }
+
+  function render(s) {
+    const playing = s.mode === 'playing';
+    $('status').textContent = `${s.wifi.mode === 'station' ? 'On' : 'Own network'} ${s.wifi.name} · ${s.wifi.address} · ${s.baud} baud on ${s.output === 'usb' ? 'USB' : 'pins 17/16'}`;
+    $('status').classList.remove('offline');
+    const d = s.display;
+    $('lcd-device').textContent = document.querySelector(`#device option[value="${s.displayDevice}"]`)?.textContent ?? s.displayDevice;
+    $('lcd-event').textContent = d.unplugged ? 'unplugged' : d.event;
+    $('lcd-time').textContent = fmt(d.lastMs);
+    $('lcd-running').textContent = d.onCourse.length ? d.onCourse.map(fmtLong).join('  ') : 'none on course';
+    $('lcd-splits').textContent = d.split1 < 0 && d.split2 < 0 ? '-' : `${fmt(d.split1)}  ${fmt(d.split2)}`;
+    $('lcd-scoreboard').textContent = s.scoreboard.count ? `${fmt(s.scoreboard.ms)} (${s.scoreboard.count})` : '-';
+    $('lcd-clock').textContent = String(s.clock).padStart(String(s.clockModulo - 1).length, '0');
+    $('counts').textContent = `${d.finishes} finishes, ${d.frames} frames, ${d.warnings} unreadable or unpaired`;
+    if (s.problem) $('problem').textContent = s.problem;
+
+    for (const b of document.querySelectorAll('#buttons button')) {
+      const only = b.dataset.only;
+      const not = b.dataset.not;
+      b.disabled = playing || (only && only !== s.device) || (not && not === s.device);
+    }
+    $('traffic').textContent = s.mode === 'traffic' ? `Traffic on (${s.trafficCars} cars) · Stop` : 'Make up traffic';
+    $('traffic').disabled = playing;
+
+    $('play').disabled = playing;
+    $('stop').disabled = s.mode === 'manual' && s.scenario < 0;
+    $('progress').max = Math.max(1, s.duration);
+    $('progress').value = playing ? Math.min(s.position, s.duration) : 0;
+    $('play-status').textContent = playing
+      ? `Playing ${scenarios[s.scenario]?.name ?? ''}: ${fmtLong(s.position)} of ${fmtLong(s.duration)}`
+      : s.scenario >= 0 ? 'Playing again in a moment…' : s.mode === 'traffic' ? 'Making up traffic.' : '';
+
+    if (!editing) {
+      $('device').value = s.device;
+      $('splits').value = String(s.splits);
+      $('baud').value = String(s.baud);
+      $('output').value = s.output;
+      $('speed').value = String(s.speed);
+      $('loop').value = s.loop ? '1' : '0';
+    }
+    $('wifi-now').textContent = s.wifi.mode === 'station'
+      ? `Joined ${s.wifi.name}. Open http://${s.wifi.address} or http://fake-timer.local`
+      : `This is the board's own network, ${s.wifi.name}. Open http://${s.wifi.address}`;
+
+    $('log-counts').textContent = `${s.bytesOut} bytes sent, ${s.bytesIn} received`;
+    const rows = s.log.slice().reverse().map((e) => {
+      const tr = document.createElement('tr');
+      const dir = document.createElement('td');
+      dir.className = 'dir';
+      dir.textContent = `${(e.ago / 1000).toFixed(1)} s ago ${e.in ? '← from RM' : '→ to RM'}`;
+      const text = document.createElement('td');
+      text.textContent = ascii(e.hex) + (e.more ? ' …' : '');
+      if (e.in) text.className = 'in';
+      const hex = document.createElement('td');
+      hex.textContent = e.hex.match(/../g)?.join(' ') ?? '';
+      tr.append(dir, text, hex);
+      return tr;
+    });
+    $('log').replaceChildren(...rows);
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store' });
+      state = await res.json();
+      render(state);
+    } catch {
+      $('status').textContent = 'Not connected to the fake timer';
+      $('status').classList.add('offline');
+    }
+  }
+
+  async function loadScenarios() {
+    const res = await fetch('/api/scenarios');
+    scenarios = await res.json();
+    $('scenario').replaceChildren(...scenarios.map((s) => {
+      const o = document.createElement('option');
+      o.value = String(s.index);
+      o.textContent = `${s.name} (${fmtLong(s.duration)})`;
+      return o;
+    }));
+    showNotes();
+  }
+  function showNotes() {
+    const s = scenarios[Number($('scenario').value)];
+    $('scenario-notes').textContent = s ? `${s.notes} ${s.splits ? `${s.splits} split(s).` : ''}` : '';
+  }
+
+  for (const b of document.querySelectorAll('#buttons button')) {
+    b.addEventListener('click', () => post('/api/action', { action: b.dataset.action }));
+  }
+  $('traffic').addEventListener('click', () => post(state?.mode === 'traffic' ? '/api/stop' : '/api/traffic'));
+  $('wrap').addEventListener('click', () => post('/api/clock', { wrapIn: 30000 }));
+  $('play').addEventListener('click', () => post('/api/play', { scenario: $('scenario').value, speed: $('speed').value }));
+  $('stop').addEventListener('click', () => post('/api/stop'));
+  $('clear').addEventListener('click', () => post('/api/clear'));
+  $('scenario').addEventListener('change', showNotes);
+  for (const id of ['device', 'splits', 'baud', 'output', 'speed', 'loop']) {
+    $(id).addEventListener('focus', () => { editing = true; });
+    $(id).addEventListener('blur', () => { editing = false; });
+    $(id).addEventListener('change', () => post('/api/settings', { [id]: $(id).value }));
+  }
+  $('wifi-save').addEventListener('click', async () => {
+    const ok = await post('/api/wifi', { ssid: $('ssid').value, password: $('password').value, apPassword: $('ap-password').value });
+    if (ok) $('status').textContent = 'Restarting. Connect to the network you chose, then open this page again.';
+  });
+
+  loadScenarios().catch(() => {});
+  (async function poll() {
+    await refresh();
+    setTimeout(poll, 300);
+  })();
+</script>
+</body>
+</html>

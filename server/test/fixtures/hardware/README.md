@@ -33,6 +33,9 @@ A derived stream only proves that our code reads what rm read. If the real devic
 | | `errors-and-duplicates` | Error then resent start, a duplicate start, an error from the finish sensor while a car is on course, an all-zero start, an error from another sensor |
 | | `clock-wraparound` | The 9-digit clock wraps while a car is on course |
 
+## On a real serial port
+The ESP32 fake timer ([`tools/fake-timer-esp32`](../../../../tools/fake-timer-esp32/README.md)) has every derived stream built in and plays it over USB, to test RM's serial path with a device plugged in. `scripts/build-fake-timer.js` rebuilds its copy (a test fails when it's stale), so after changing a scenario run it after `derive-hardware-fixtures.js`.
+
 ## Real captures
 The timer test (`/timer-test` in the app, or `axtime timer-test`, phase 5 P5.9) records format 2 `.axtcap` files (`cap-*.axtcap`): the same reads, plus markers for the port opening and closing and the person's notes, and bytes RM sent to the port. Format 2 is described in [phase 5](../../../../conversion/phase-05-hardware.md#capture-file-format-axtcap). The guided test also writes a draft `cap-….truth.json` (every event RM decoded, `derived: false`, `draft: true`, and each step with its verdict) and a `cap-….report.json`. Check the draft's mismatched steps before it becomes a fixture here.
 

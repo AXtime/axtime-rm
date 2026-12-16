@@ -16,9 +16,12 @@
 /** @param {import('../sqlite.js').Db} db */
 export function sessionsRepo(db) {
   return {
-    /** @param {Omit<SessionRow, 'createdAt' | 'lastSeenAt'> & { userAgent?: string | null }} s */
+    /**
+     * @param {Omit<SessionRow, 'createdAt' | 'lastSeenAt'> & { userAgent?: string | null, createdAt?: number }} s
+     *   `createdAt` defaults to now; the session store passes the time it capped the end with.
+     */
     insert(s) {
-      const now = db.clock();
+      const now = s.createdAt ?? db.clock();
       db.prepare(
         `INSERT INTO sessions (id, user_id, worker_pin_id, club_id, event_id, role, created_at,
            expires_at, last_seen_at, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
