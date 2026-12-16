@@ -88,6 +88,12 @@ test('car colors: manage the list, pick a color, see its swatch', async ({ page 
   const row = page.locator('[data-car="61"]').first();
   const swatch = row.getByTestId('car-color').locator('.swatch');
   await expect(swatch).toHaveCSS('background-color', 'rgb(0, 128, 128)');
+  // The edit form shows Teal but keeps the entry's own spelling until someone picks a color.
+  await page.getByRole('button', { name: 'Edit car 61' }).click();
+  const color = page.getByRole('dialog').getByLabel('Color', { exact: true });
+  await expect(color).toHaveValue('teal');
+  await expect(color.locator('option:checked')).toHaveText('Teal');
+  await page.keyboard.press('Escape');
 
   // Car Queuer: the queued car says its color, with the swatch.
   await api.post(`/api/v1/events/${event.id}/queue`, { data: { participantId: avery.id } });
