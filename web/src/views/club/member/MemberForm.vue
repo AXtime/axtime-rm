@@ -185,7 +185,7 @@ function savedCarAt(car, i) {
           :car="savedCarAt(car, i)"
           :label="`car ${i + 1}`"
           :can-take="photos"
-          @changed="(id) => emit('photo-changed', i, id)"
+          @changed="(change) => emit('photo-changed', change)"
         />
         <PhotoThumb v-else-if="car.photoId" :photo-id="car.photoId" />
         <div class="car-fields">

@@ -210,6 +210,8 @@ async function refreshEvent() {
   } catch {
     // Keep what is shown; the next refresh tries again.
   }
+  // Car photos taken at the desks after this page opened (the queue stream carries none).
+  if (mine === loadCount && club.value?.photosOnScreens) loadDrivers();
 }
 
 onMounted(() => {

@@ -27,6 +27,11 @@ const props = defineProps({
   /** The club uses photos: offer taking one. */
   canTake: { type: Boolean, default: false },
 });
+/**
+ * `changed` says which car's photo changed, by the car it was for when the change started and its
+ * old photo, not by its place in the list: rows can be removed while a photo uploads.
+ * @typedef {{ photoId: number | null, car: import('../../../api/photos.js').CarIdentity | null, previous: number | null }} PhotoChange
+ */
 const emit = defineEmits(['changed']);
 
 const toasts = useToastsStore();
@@ -56,6 +61,7 @@ function onChosen(e) {
 /** @param {File} file */
 async function send(file) {
   const car = props.car;
+  const previous = props.photoId;
   if (!car) return;
   lastFile = file;
   failed.value = '';
@@ -71,7 +77,7 @@ async function send(file) {
       },
     });
     lastFile = null;
-    emit('changed', photo.id);
+    emit('changed', /** @type {PhotoChange} */ ({ photoId: photo.id, car, previous }));
     toasts.success(`Saved the photo of ${props.label}`);
   } catch (err) {
     failed.value = err instanceof Error ? err.message : String(err);
@@ -86,6 +92,7 @@ function retry() {
 
 async function remove() {
   const id = props.photoId;
+  const car = props.car;
   if (id === null) return;
   const ok = await confirm.ask({
     title: `Remove the photo of ${props.label}?`,
@@ -97,7 +104,7 @@ async function remove() {
   try {
     await photosApi.deletePhoto(id);
     viewOpen.value = false;
-    emit('changed', null);
+    emit('changed', /** @type {PhotoChange} */ ({ photoId: null, car, previous: id }));
     toasts.success('Photo removed');
   } catch (err) {
     toasts.error(err);

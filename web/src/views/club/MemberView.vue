@@ -135,20 +135,29 @@ async function remove() {
   }
 }
 
+/** @param {{ year: unknown, make: string, model: string, color: string }} car */
+const carKeyOf = (car) =>
+  [car.year ?? '', car.make, car.model, car.color]
+    .map((part) => String(part).trim().toLowerCase())
+    .join('|');
+
 /**
  * A car photo was added, replaced or removed on the page. It is saved already, so the saved copy
- * of the form changes with it and the form doesn't count it as an unsaved change.
- * @param {number} index
- * @param {number | null} photoId
+ * of the form changes with it and the form doesn't count it as an unsaved change. The rows are
+ * found by the car the photo was for (or the photo they showed), not by place: a row may have
+ * been removed or moved while the photo uploaded.
+ * @param {import('./member/MemberCarPhoto.vue').PhotoChange} change
  */
-function onPhotoChanged(index, photoId) {
-  const car = form.cars[index];
-  if (car) car.photoId = photoId;
+function onPhotoChanged({ photoId, car, previous }) {
+  const key = car ? carKeyOf(car) : null;
+  /** @param {{ year: unknown, make: string, model: string, color: string, photoId?: number | null }} row */
+  const matches = (row) =>
+    (key !== null && carKeyOf(row) === key) || (previous !== null && row.photoId === previous);
+  for (const row of form.cars) if (matches(row)) row.photoId = photoId;
   const before = JSON.parse(saved.value);
-  if (before.cars?.[index]) before.cars[index].photoId = photoId;
+  for (const row of before.cars ?? []) if (matches(row)) row.photoId = photoId;
   saved.value = JSON.stringify(before);
-  const shown = member.value?.cars[index];
-  if (shown) shown.photoId = photoId;
+  for (const row of member.value?.cars ?? []) if (matches(row)) row.photoId = photoId;
 }
 
 const merging = ref(false);
