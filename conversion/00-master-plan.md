@@ -277,7 +277,77 @@ Analysis: the whole tail is two finishes (9 and 45), whose standings reached all
 | Server CPU / RSS / event loop | 21% average (50% peak) of one core, 167 MB, p99 76 ms (max 129 ms) | pass |
 | Dropped / missed / failed | 0 / 0 / 0 | pass |
 
-The same two reordering finishes (9 and 45, the bench sends the same times on a fresh server) now reach the phones in 435 and 552 ms at worst instead of about 1.5 s. The Pi 4 on an SD card handles 150 phones, three times the realistic 50, within every target. Still to run: 50 phones, `--synchronous normal` and `--via timer` (informational).
+The same two reordering finishes (9 and 45, the bench sends the same times on a fresh server) now reach the phones in 435 and 552 ms at worst instead of about 1.5 s. The Pi 4 on an SD card handles 150 phones, three times the realistic 50, within every target.
+
+**Recheck on 3.0.0-alpha.6, 150 phones** (Chris, 17 December 2026, same Pi 4 on its SD card, the server from the `v3.0.0-alpha.6` source on Node 26.15.0, the client on an M4 Pro MacBook on Node 24.20.0 over Wi-Fi; `bench-load-server.js` defaults, a finish every 3 s for 180 s): **every target passes again.**
+
+| Measure | Result | Target |
+|---|---|---|
+| Finish → phone standings | p50 74 ms, p95 172 ms, p99 236 ms, max 245 ms, 0% over 1 s | 100 / 250 / 500 ms, 0.1%: pass |
+| Finish → phone run list | p50 58 ms, p95 146 ms, max 245 ms | (not a target) |
+| Cone call → phone run list | p50 78 ms, p95 197 ms, max 208 ms | (not a target) |
+| `POST /finish` / `POST /start` / `POST /queue` | p50 67 / 22 / 45 ms, p95 151 / 120 / 128 ms | (not a target) |
+| Stream join (with snapshot) | p50 91 ms, p95 194 ms, max 356 ms | (not a target) |
+| Timing save / of which disk wait | p50 9 / 8 ms, p99 84 / 43 ms, max 115 / 98 ms | (not a target) |
+| HTTP p95, all routes | 93 ms | 200 ms: pass |
+| Server CPU / RSS / event loop | 21% average (87% peak) of one core, 166 MB, p99 83 ms (max 123 ms) | pass |
+| Phone Wi-Fi drop-outs | 90 drop-outs, 141 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
+| Dropped / missed / failed | 0 / 0 / 0 | pass |
+
+Compared with the 8 December run after the fix, the standings tail is shorter (p99 236 ms against 323, max 245 against 552) and the median save is about a third (9 ms against 25), with the rest about the same. The phones that dropped off the Wi-Fi all came back through a snapshot without a resync or an error.
+
+**3.0.0-alpha.6, 50 phones, the realistic case** (Chris, 17 December 2026, same Pi 4, server and laptop as the 150-phone recheck; a finish every 3 s for 180 s): **every target passes.**
+
+| Measure | Result | Target |
+|---|---|---|
+| Finish → phone standings | p50 67 ms, p95 180 ms, p99 274 ms, max 276 ms, 0% over 1 s | 100 / 250 / 500 ms, 0.1%: pass |
+| Finish → phone run list | p50 61 ms, p95 163 ms, max 276 ms | (not a target) |
+| Cone call → phone run list | p50 55 ms, p95 120 ms, max 123 ms | (not a target) |
+| `POST /finish` / `POST /start` / `POST /queue` | p50 64 / 21 / 43 ms, p95 181 / 111 / 100 ms | (not a target) |
+| Stream join (with snapshot) | p50 93 ms, p95 161 ms, max 184 ms | (not a target) |
+| Timing save / of which disk wait | p50 9 / 8 ms, p99 75 / 46 ms, max 84 / 83 ms | (not a target) |
+| HTTP p95, all routes | 90 ms | 200 ms: pass (one `GET /events/:id/runs` took 613 ms; its p99 was 105 ms) |
+| Server CPU / RSS / event loop | 11% average (51% peak) of one core, 167 MB, p99 88 ms (max 142 ms) | pass |
+| Phone Wi-Fi drop-outs | 30 drop-outs, 52 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
+| Dropped / missed / failed | 0 / 0 / 0 | pass |
+
+With a third of the phones, the server's CPU halves (11% against 21%), but the phones get their updates in about the same time. Most of the delay is the finish's own trip (each slow finish's `POST /finish` took as long as its phones' standings), not sending to more phones.
+
+**3.0.0-alpha.6, 50 phones, `--via timer`** (Chris, 17 December 2026, same bench server as the 50-phone run; starts and finishes from the simulated JaCircuits Chrono timer through the hardware path instead of the Time Keeper's requests): **every target passes.**
+
+| Measure | Result | Target |
+|---|---|---|
+| Finish → phone standings | p50 64 ms, p95 144 ms, p99 172 ms, max 172 ms, 0% over 1 s | 100 / 250 / 500 ms, 0.1%: pass |
+| Finish → phone run list | p50 58 ms, p95 140 ms, max 172 ms | (not a target) |
+| Cone call → phone run list | p50 66 ms, p95 235 ms, max 238 ms | (not a target) |
+| Timer finish / timer start (frame sent → handled) / `POST /queue` | p50 60 / 21 / 47 ms, p95 143 / 97 / 104 ms | (not a target) |
+| Stream join (with snapshot) | p50 87 ms, p95 148 ms, max 169 ms | (not a target) |
+| Timing save / of which disk wait | p50 8 / 7 ms, p99 55 / 19 ms, max 76 / 49 ms | (not a target) |
+| HTTP p95, all routes | 80 ms | 200 ms: pass |
+| Server CPU / RSS / event loop | 10% average (40% peak) of one core, 166 MB, p99 66 ms (max 99 ms) | pass |
+| Phone Wi-Fi drop-outs | 36 drop-outs, 56 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
+| Dropped / missed / failed | 0 / 0 / 0 | pass |
+
+The timer path costs the same as the Time Keeper's requests, or a little less: standings p95 144 ms against 180, max 172 ms against 276. A timer finish has no login or HTTP route in front of the timing service.
+
+**3.0.0-alpha.6, 50 phones, `--synchronous normal`** (Chris, 17 December 2026, same Pi 4, a fresh bench server started with `--synchronous normal`, the experiment from [docs/load-test.md](../docs/load-test.md) "Is it the SD card?"): **every target passes.**
+
+| Measure | Result | Target |
+|---|---|---|
+| Finish → phone standings | p50 62 ms, p95 170 ms, p99 255 ms, max 256 ms, 0% over 1 s | 100 / 250 / 500 ms, 0.1%: pass |
+| Finish → phone run list | p50 55 ms, p95 158 ms, max 252 ms | (not a target) |
+| Cone call → phone run list | p50 35 ms, p95 170 ms, max 172 ms | (not a target) |
+| `POST /finish` / `POST /start` / `POST /queue` | p50 59 / 13 / 34 ms, p95 159 / 99 / 132 ms | (not a target) |
+| Stream join (with snapshot) | p50 84 ms, p95 250 ms, max 453 ms | (not a target) |
+| Timing save / of which disk wait | p50 0.4 / 0.2 ms, p99 59 / 5 ms, max 98 / 56 ms | (not a target) |
+| HTTP p95, all routes | 96 ms | 200 ms: pass |
+| Server CPU / RSS / event loop | 11% average (39% peak) of one core, 155 MB, p99 71 ms (max 157 ms) | pass |
+| Phone Wi-Fi drop-outs | 29 drop-outs, 41 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
+| Dropped / missed / failed | 0 / 0 / 0 | pass |
+
+Conclusion: the lighter flush makes a typical save about 20 times quicker (p50 0.4 ms against 8.9 ms with `FULL`), but the phones barely notice. Standings p50 is 62 ms against 67, p95 170 against 180 and p99 255 against 274, and the cone call median is about 20 ms quicker. Most of a finish's delay is the HTTP request and the Wi-Fi, not the SD card. Keeping `synchronous = FULL`, so a power cut can't lose a finish, costs about 10 ms per update on a Pi 4 with an SD card. The app stays on `FULL`.
+
+Every Wi-Fi run on the Pi 4 is now done: 50 and 150 phones, the timer path and the lighter flush all pass on 3.0.0-alpha.6. The load test on the Pi alone (`node scripts/bench-load.js` on the Pi) is still to run.
 
 What changed: the timing service keeps the event in memory instead of reading it on every operation, and rescores only the drivers a change touched before placing everyone again ([phase 4B, P4B.2](phase-04b-run-queue-timing.md) "Speed").
 
@@ -287,7 +357,7 @@ What changed: the timing service keeps the event in memory instead of reading it
 | [ ] | Pi 5: SQLite and password hashing speeds | `node scripts/bench-sqlite.js`, `node scripts/bench-scrypt.js` | [phase 0, P0.7](phase-00-foundations.md) | far slower than the laptop numbers there |
 | [ ] | Pi 5 (Pi 4 measured, see above): scoring a 300-driver, 3,000-run event | `node scripts/bench-scoring.js` | the table above and [phase 4A](phase-04a-scoring-engine.md) "Done when" | the per-finish rescore over 10 ms or the full rescore over 50 ms |
 | [ ] | Pi 5 (Pi 4 measured, see above): one finish through the timing service | `node scripts/bench-timing.js` | the table above and [phase 4B, P4B.2](phase-04b-run-queue-timing.md) | over 50 ms: profile with `node --cpu-prof scripts/bench-timing.js` |
-| [ ] | Pi 4 (150 phones passed, see above) or Pi 5: race-day load (finishes and cone calls with the worker screens and 50 phones connected, 150 as a stress run), on one machine and from a laptop over the event router's Wi-Fi | On the Pi: `node scripts/bench-load-server.js`, then on the laptop the `node scripts/bench-load.js --bench …` command it prints. On the Pi alone: `node scripts/bench-load.js`. How-to: [docs/load-test.md](../docs/load-test.md) | a row in the table above (finish → phone standings p50/p95/p99, HTTP p95, server CPU and RSS, dropped or missed updates) | any target in the report fails: profile the bench server with `node --cpu-prof scripts/bench-load-server.js` while the client runs |
+| [ ] | Pi 4 (over Wi-Fi: 50 and 150 phones, `--via timer` and `--synchronous normal` all passed on 3.0.0-alpha.6, see above; the Pi-alone run is still to do) or Pi 5: race-day load (finishes and cone calls with the worker screens and 50 phones connected, 150 as a stress run), on one machine and from a laptop over the event router's Wi-Fi | On the Pi: `node scripts/bench-load-server.js`, then on the laptop the `node scripts/bench-load.js --bench …` command it prints. On the Pi alone: `node scripts/bench-load.js`. How-to: [docs/load-test.md](../docs/load-test.md) | a row in the table above (finish → phone standings p50/p95/p99, HTTP p95, server CPU and RSS, dropped or missed updates) | any target in the report fails: profile the bench server with `node --cpu-prof scripts/bench-load-server.js` while the client runs |
 | [ ] | Real USB timer read by the spike executable | [ADR 002](adr/002-serialport-in-sea.md) | ADR 002 | the binding fails to load or open the port |
 | [ ] | Real byte captures from each timer (JaCircuits Chrono, JaCircuits Normal, TLink Direct) | `scripts/capture-serial.js` (P5.4), see [phase 5, P5.1](phase-05-hardware.md) | `server/test/fixtures/hardware/` next to the derived files | a capture disagrees with the derived fixtures: fix the parser and drop the assumption |
 | [ ] | RA6X80 scoreboard shows finish times (built from rm's bytes, never seen on a board) | Hardware page: Scoreboard "Race America RA6X80", the board on the timer's interface (AC4 or TLink Direct), run a few cars including one under 100 s | [phase 5, P5.6](phase-05-hardware.md) | junk or a blank on the left of times under 100 s: try `PAD_BYTE` 48 (the digit 0) in `server/src/hardware/display/ra6x80.js`; nothing at all: the board may need its own port |
