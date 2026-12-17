@@ -32,8 +32,17 @@ const auth = useAuthStore();
 const { club, event, eventId, loading, error, showError } = useEventPage();
 const { items, stats, loaded, updatedAt } = useEventResults(eventId, { onError: showError });
 const { runs, complete } = useAllRuns(eventId, { onError: showError });
-/** The sheet and the Print button wait for the results and every run (not just the recent ones). */
-const ready = computed(() => loaded.value && complete.value);
+// Day 2 and later of a multi-day event (phase-14 P14.5b): the combined results come first, as
+// the weekend's result, then the day's own.
+const combinedDay = computed(() => (event.value?.dayNumber ?? 0) > 1 && event.value?.multiDayId !== null);
+const { board } = useCombinedBoard(
+  computed(() => (combinedDay.value ? eventId.value : null)),
+  updatedAt,
+);
+/** The sheet and the Print button wait for the results, every run (not just the recent ones) and, from day 2, the combined board. */
+const ready = computed(
+  () => loaded.value && complete.value && (!combinedDay.value || board.value !== null),
+);
 
 const groups = computed(() => classGroups(items.value));
 const pax = computed(() => paxOrder(items.value).filter((p) => p.rankPax > 0));
@@ -50,13 +59,6 @@ const urls = computed(() => (event.value ? exportUrls(event.value.id) : null));
 const who = (p) => `${p.firstName} ${p.lastName}`;
 const print = () => window.print();
 
-// Day 2 and later of a multi-day event (phase-14 P14.5b): the combined results come first, as
-// the weekend's result, then the day's own.
-const combinedDay = computed(() => (event.value?.dayNumber ?? 0) > 1 && event.value?.multiDayId !== null);
-const { board } = useCombinedBoard(
-  computed(() => (combinedDay.value ? eventId.value : null)),
-  updatedAt,
-);
 const combinedTop = computed(() => combinedCards(board.value));
 const combinedGroups = computed(() => (board.value ? combinedClassGroups(board.value.lines) : []));
 const combinedPax = computed(() =>

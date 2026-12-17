@@ -197,6 +197,7 @@ test('boardEventOf: own board from day 2, day 2’s on day 1, none off a multi-d
 
 test('combined places in words, by each day’s entry id', () => {
   const placed = line('1', {
+    dayBestsMs: [50_000, 45_000],
     rankCombinedOverall: 3,
     rankCombinedClass: 2,
     rankCombinedPax: 5,
@@ -226,6 +227,9 @@ test('combined places in words, by each day’s entry id', () => {
     [[1, 'Combined: P3 overall · P2 in PRO · P5 PAX']],
   );
   assert.equal(combinedTexts(null, 1).size, 0);
+  // Before the board's own day has a time, nothing: the places would be day 1's alone.
+  const fresh = { ...board, lines: [{ ...placed, dayBestsMs: [50_000, 0] }, gone] };
+  assert.equal(combinedTexts(fresh, 1).size, 0);
 });
 
 test('combined top time cards: placed drivers only, ladies and men', () => {

@@ -227,6 +227,9 @@ export function combinedTexts(board, dayNumber) {
   /** @type {Map<number, string>} */
   const out = new Map();
   if (!board || dayNumber < 1) return out;
+  // Until the board's own day has a time, its places are only the earlier days' (and, under
+  // "placed after", would read as if that day had been run).
+  if (!board.lines.some((l) => (l.dayBestsMs.at(-1) ?? 0) > 0)) return out;
   const boardDay = board.days.at(-1);
   const after = boardDay && boardDay.dayNumber !== dayNumber ? boardDay.name : '';
   for (const l of board.lines) {
