@@ -1,6 +1,6 @@
 # Phase 17 — Event-day recording and replay
 
-**Goal:** RM keeps one recording per event day: a trimmed copy of the event when recording starts, every input in order, and a digest of the results when it stops. Replaying a recording loads the start copy, feeds the inputs through the real server on a fake clock and compares the outcome with the end digest. A club can download it to help us troubleshoot ("what happened at 11:42?"), and an anonymized export becomes a test fixture that replays a real event day on every CI run.
+**Goal:** RM keeps an activity log of who did what from which device and app (for debugging at the track), and one recording per event day: a trimmed copy of the event when recording starts, every input in order, and a digest of the results when it stops. Replaying a recording loads the start copy, feeds the inputs through the real server on a fake clock and compares the outcome with the end digest. A club can download it to help us troubleshoot ("what happened at 11:42?"), and an anonymized export becomes a test fixture that replays a real event day on every CI run.
 
 **Asked by Chris (2026-12-17):** "I'm wondering if we can keep a full log for event day to be able to replay it. Could help with troubleshooting and future test suites." Then: "I think just the inputs and some form of initial and end state of event. And an export would strip the PII."
 
@@ -13,6 +13,19 @@
 **Not in this phase:** sending recordings to live.axti.me from RM (open question 4), recording registration days before the event (open question 5), and replaying a recording onto another RM as a way to move an event (the USB copy and the backup computer do that).
 
 ---
+
+## Activity log beside the recording
+Chris (2026-12-17) also asked for full logs for debugging at the track: user or role, IP, app (web, iOS), version, action, result and time. That is a different tool from the recording, and both are worth having:
+
+| | Activity log (P17.1) | Recording (P17.3) |
+|---|---|---|
+| Answers | Who did what, from which device and app version, and did it work | What exactly went in, so it can be run again |
+| Scope | The whole install, every event and admin page | One event day |
+| Holds | One line per action, no request bodies | Full inputs plus start and end state |
+| Read by | An admin at the track, on an Activity page | A developer, with `axtime replay` |
+| Kept | 30 days or 50 MB | 20 recordings or 500 MB |
+
+They share the capture middleware, and an activity row links to its recording input, so "the Cone Counter on the iPad (iOS app 1.0.3) got a 409 at 11:42" leads straight to that input in the replay. Today RM only writes `METHOD path status ms` at debug level to `axtime.log` (`app.js`), with no actor, IP or app.
 
 ## What RM records today
 | Piece | What it holds | Limit | Use for replay |
@@ -53,7 +66,7 @@ Every line has `seq` (1, 2, …), `at` (server clock, epoch ms), `kind` and `che
 Never recorded: sign-in, sign-out, password and PIN routes (set, reset, change), user management, backups and restores, server settings, photo bytes (only that a photo was added, without the file), public reads, and socket traffic (sockets only push, non-negotiable 7).
 
 ### Checkpoints
-After each input the recorder stores `check`: the first 8 bytes (hex) of a SHA-256 over the event's digest (below) as it stands. It costs one digest per input on the live event; the digest reuses the scoring results the timing service keeps in memory, so it is a hash over a few hundred rows, well under a millisecond on a Pi 4 (to be measured in P17.2 with `scripts/bench-timing.js`, and skipped for inputs that cannot change results, such as a check-in, if it isn't).
+After each input the recorder stores `check`: the first 8 bytes (hex) of a SHA-256 over the event's digest (below) as it stands. It costs one digest per input on the live event; the digest reuses the scoring results the timing service keeps in memory, so it is a hash over a few hundred rows, well under a millisecond on a Pi 4 (to be measured in P17.3 with `scripts/bench-timing.js`, and skipped for inputs that cannot change results, such as a check-in, if it isn't).
 
 A replay compares each input's checkpoint, so it can name the **first** input after which the event differs, not only that the end differs.
 
@@ -122,31 +135,39 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 
 ## Chunks
 
-### P17.1 — Snapshot and digest
+### P17.1 — Activity log
+- `db/repos/activity.js` and migration `NNN_activity_log.sql`: one row per entry with `at`, `actor` (username, or `worker:<role>` for a PIN sign-in, or `visitor`), `session_id` (hashed), `ip`, `app` and `app_version` (from an `X-AXTime-Client: web/3.0.0` header the web app's `api/client.js` and the iOS and Android apps send; `unknown` when missing), `event_id`, `action` (method + route pattern, or a named action such as `auth.login`, `socket.connect`), `status`, `ms`, `error_code`.
+- What is logged: every API write (from the same middleware P17.3 records with), sign-ins and failed sign-ins, sign-outs and session ends, realtime connects, disconnects and resyncs, and every 5xx. Public reads are counted per minute, not logged one by one (50 phones would bury the rest).
+- Never logged: request bodies, passwords, PINs, tokens, cookies. Bodies belong to the recording, which is per event and anonymizable; the activity log is per install and short-lived.
+- Kept 30 days or 50 MB, whichever is smaller; per install (`MACHINE_SETTING_KEYS`), so a USB copy or the backup computer doesn't carry the main computer's log.
+- **Activity** page under Server settings (`audit.view`, the same as the audit log): newest first, filters for event, person or role, app, errors only, and a time range; tapping a row shows its details and, while recording, the matching recording input. Download as CSV for sending to us (IP addresses are left out of the download unless the admin ticks them).
+- **Tests:** a write, a refused write, a failed sign-in, a socket connect and a 500 each make one row with the right fields; no row contains a test secret; the page's API has validation, 400 and 403 tests; pruning by age and size.
+
+### P17.2 — Snapshot and digest
 - `db/repos/recordings.js`: trimmed copy (`VACUUM INTO` a temp file, then delete everything outside the event as listed in "The recording file"), keeping `sqlite_sequence`.
 - `domain/recording/digest.js` (pure): canonical digest from participants, runs, results, queue, cars on course and stats; `checkpoint(digest)`.
 - **Tests:** table tests for the digest (order-independent, ids not used, names not used); the trimmed copy opens, migrates and holds only the event; a test that every table is either kept, trimmed or listed as dropped, so a new table can't slip into recordings unnoticed.
 
-### P17.2 — Recorder
+### P17.3 — Recorder
 - `services/recording.js`: start and stop rules, `.axtrec` writer, buffered flush, rotation and keep limits, full-disk stop with a warning.
 - API middleware (`api/recordInputs.js`) with the not-recorded list; timer byte tap in the hardware manager; `change` inputs from the change log; ordering by change-log id; checkpoints.
 - Setting `recording.enabled` and keep limits (club-independent, per install: `MACHINE_SETTING_KEYS`).
 - **Tests:** a scripted event day through `startTestServer` (queue, finish, cones, DNF, rerun, reset finish, registration edit, check-in, an MSR-style outside write) yields every input in commit order; no recorded line contains a password, PIN or token (searched for the test's own secrets); a full disk never fails a timing request; checkpoint cost measured with `bench-timing.js` and noted in the PR.
 
-### P17.3 — Replay
+### P17.4 — Replay
 - `replay/replayRecording.js` and `axtime replay` (CLI): steps 1–5 above, the id map, the replay port, the three outcomes, `--speed`, `--until`, `--serve`, `--report`.
-- **Tests:** the P17.2 scripted day replays **same**; a changed cone count in one input is reported at that input with the per-driver diff; a removed route is **can't replay**; `--until` stops at the right input.
+- **Tests:** the P17.3 scripted day replays **same**; a changed cone count in one input is reported at that input with the per-driver diff; a removed route is **can't replay**; `--until` stops at the right input.
 
-### P17.4 — Anonymized export
+### P17.5 — Anonymized export
 - `domain/recording/anonymize.js` (pure, over rows and bodies) plus the repo side for `start.db`; the leak check.
 - **Tests:** every personal field in the schema is covered (a test lists member, participant and worker columns and fails on a new one that isn't marked kept or dropped); the leak check catches a name planted in a request body; an anonymized recording replays **same** with the same digest.
 
-### P17.5 — Screens and docs
+### P17.6 — Screens and docs
 - Event page card, Server settings card, routes `GET /events/:eventId/recordings`, `GET …/recordings/:name` (full), `GET …/recordings/:name/anonymized`, `POST …/recordings/marks` (`events.manage`, validation, 400/403 tests).
 - Guide page `docs/event-recording.md` (what is kept, privacy, how to send one to us), in the docs site sidebar.
 - **Tests:** API tests; Playwright smoke path: run a few demo timer runs, download the anonymized recording, check it replays **same**.
 
-### P17.6 — Recordings as tests
+### P17.7 — Recordings as tests
 - `server/test/fixtures/recordings/` with `README.md` and `KNOWN_DIFFERENCES.md`; `server/test/recordings.test.js` replays each fixture (instant speed) and fails with the diff report.
 - `scripts/import-recording.js` (`--name`, `--refresh`).
 - First fixture: a demo club day made with the demo timer (deterministic, no real data). A real club day once a club exports one and Chris picks it.
@@ -164,4 +185,6 @@ Each has a recommendation.
 3. **Who can download the full recording (with names)?** Recommended: `events.manage`, as for the event-day timer recording; the same for the anonymized one.
 4. **Send anonymized recordings to AXti.me from RM, like timer captures?** Recommended: later. Download only at first; a Send button needs a private, size-capped endpoint on live.axti.me like the timer capture one.
 5. **Record registration days before the event?** Recommended: no. Only the event day, from its first input that day; earlier registration is already in `start.db`.
-6. **When to build.** Recommended: after 3.0.0, with P17.1 to P17.3 first if a real event-day problem needs them sooner.
+6. **When to build.** Recommended: P17.1 (activity log) soon, since it is small and helps at the first events on RM 3; the recording (P17.2 onward) after 3.0.0, or sooner if a real event-day problem needs it.
+7. **IP addresses in the activity log?** Recommended: yes, on the RM computer only (they identify a device on the club Wi-Fi, which is what helps at the track), left out of CSV downloads unless ticked and never in recordings.
+8. **How long to keep the activity log?** Recommended: 30 days or 50 MB, whichever is smaller.
