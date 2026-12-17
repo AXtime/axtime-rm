@@ -31,7 +31,6 @@ const SECRETS = {
   session: 'planted-session-id-0123456789',
   clubKey: 'planted-club-key-abcdef',
   otherDriver: 'Otherclubperson',
-  unentered: 'Neverentered',
 };
 
 /** @param {import('node:test').TestContext} t */
@@ -55,7 +54,7 @@ function setup(t) {
 
   const ada = aMember(db, club.id, { firstName: 'Ada', lastName: 'Lane' });
   const bea = aMember(db, club.id, { firstName: 'Bea', lastName: 'Moss' });
-  aMember(db, club.id, { firstName: SECRETS.unentered, lastName: 'Member' });
+  aMember(db, club.id, { firstName: 'Walkup', lastName: 'Member' });
   for (const event of [day1, day2]) {
     aParticipant(db, event.id, { carNumber: '1', memberId: ada.id, firstName: 'Ada' });
     aParticipant(db, event.id, {
@@ -131,7 +130,7 @@ test('every table has a recording rule', (t) => {
   assert.deepEqual(gone, [], 'RECORDING_TABLES names a table that no longer exists');
 });
 
-test('the trimmed copy holds only the event, its other days, club, season and entered members', (t) => {
+test('the trimmed copy holds only the event, its other days, club, season and members', (t) => {
   const { db, club, season, day1, day2 } = setup(t);
   const dir = tempDir(t);
   const file = path.join(dir, 'start.db');
@@ -149,7 +148,8 @@ test('the trimmed copy holds only the event, its other days, club, season and en
   assert.deepEqual(ids('SELECT id FROM seasons'), [season.id]);
   assert.equal(count(copy, 'SELECT count(*) AS n FROM multi_day_events'), 1);
   assert.equal(count(copy, 'SELECT count(*) AS n FROM participants'), 4);
-  assert.equal(count(copy, 'SELECT count(*) AS n FROM members'), 2);
+  // All the club's members, so a walk-up registered from the member list replays.
+  assert.equal(count(copy, 'SELECT count(*) AS n FROM members'), 3);
   assert.equal(count(copy, 'SELECT count(*) AS n FROM runs WHERE event_id = ' + day2.id), 3);
   assert.ok(count(copy, 'SELECT count(*) AS n FROM run_cone_hits') > 0);
   assert.ok(count(copy, 'SELECT count(*) AS n FROM event_run_groups') > 0);

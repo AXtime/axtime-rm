@@ -11,7 +11,7 @@ import { openDatabase } from '../sqlite.js';
  * What a recording's `start.db` does with each table (phase-17 "The recording file"):
  * - `keep`: copied whole;
  * - `trim`: only the rows of the recorded event (and the other days of its multi-day event),
- *   its club and season, and the members its entries name;
+ *   its club and season, and the club's members;
  * - `empty`: no rows. Users, sessions, PIN hashes, keys, the change log, sync state and photos
  *   are never part of a recording.
  * A table added by a later migration must be listed here, or the recordings test fails, so
@@ -83,8 +83,9 @@ const TRIM_STEPS = [
   'DELETE FROM event_class_run_groups WHERE event_id NOT IN (SELECT id FROM events)',
   'DELETE FROM event_stats WHERE event_id NOT IN (SELECT id FROM events)',
   'DELETE FROM participants WHERE event_id NOT IN (SELECT id FROM events)',
-  `DELETE FROM members
-     WHERE id NOT IN (SELECT member_id FROM participants WHERE member_id IS NOT NULL)`,
+  // Every member of the club, not only those entered when recording starts: a walk-up
+  // registered from the member list during the day must find their member row on replay.
+  'DELETE FROM members WHERE club_id NOT IN (SELECT id FROM clubs)',
   'DELETE FROM member_cars WHERE member_id NOT IN (SELECT id FROM members)',
   'DELETE FROM runs WHERE event_id NOT IN (SELECT id FROM events)',
   'DELETE FROM run_cone_hits WHERE run_id NOT IN (SELECT id FROM runs)',
