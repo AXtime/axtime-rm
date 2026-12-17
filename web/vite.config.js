@@ -43,8 +43,14 @@ const target =
 const DEFAULT_WEB_PORT = 5180;
 const webPort = Number(process.env.AXTIME_DEV_WEB_PORT) || DEFAULT_WEB_PORT;
 
+// The app's version, sent with every request as X-AXTime-Client (web/src/api/clientName.js).
+const appVersion = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+).version;
+
 export default defineConfig({
   plugins: [vue(), serviceWorker()],
+  define: { 'globalThis.__RM_VERSION__': JSON.stringify(appVersion) },
   // A dev server on another port keeps its own dependency cache, so two never rewrite the same
   // files.
   cacheDir: webPort === DEFAULT_WEB_PORT ? 'node_modules/.vite' : `node_modules/.vite-${webPort}`,

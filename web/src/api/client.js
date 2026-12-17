@@ -2,6 +2,8 @@
 
 // Every network call from the web app goes through here (conventions §7).
 
+import { CLIENT_HEADER, CLIENT_NAME } from './clientName.js';
+
 /** An error response from the API: `{ error: { code, message, fields?, reason? } }`. */
 export class ApiError extends Error {
   name = 'ApiError';
@@ -50,7 +52,7 @@ export async function request(method, path, body, { signal, fetch: doFetch = fet
     method,
     signal,
     credentials: 'same-origin',
-    headers: { accept: 'application/json' },
+    headers: { accept: 'application/json', [CLIENT_HEADER]: CLIENT_NAME },
   };
   // Every write is JSON, even without a body: the server refuses other content types as a CSRF
   // guard (phase-01 "Sessions").

@@ -42,7 +42,7 @@ test('the menu shows club admins the computer pages, and the owner Backups and C
   const owner = serverNav(() => true);
   assert.deepEqual(
     owner.main.map((i) => i.label),
-    ['Overview', 'Timer', 'Backups', 'Updates', 'Clubs', 'This computer'],
+    ['Overview', 'Timer', 'Backups', 'Updates', 'Clubs', 'Activity', 'This computer'],
   );
   assert.deepEqual(
     owner.more.map((i) => i.label),
@@ -51,7 +51,7 @@ test('the menu shows club admins the computer pages, and the owner Backups and C
   const clubAdmin = serverNav((p) => p === 'server.manage');
   assert.deepEqual(
     clubAdmin.main.map((i) => i.label),
-    ['Overview', 'Timer', 'Updates', 'This computer'],
+    ['Overview', 'Timer', 'Updates', 'Activity', 'This computer'],
   );
   assert.deepEqual(
     clubAdmin.more.map((i) => i.label),

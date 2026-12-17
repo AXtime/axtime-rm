@@ -60,3 +60,57 @@ export const startDownload = (version) => post('/server/updates/download', { ver
 
 /** @returns {Promise<{ download: DownloadState }>} */
 export const removeDownload = () => del('/server/updates/download');
+
+/**
+ * @typedef {object} ActivityRow One line of the activity log (phase-17 P17.1).
+ * @property {number} id
+ * @property {number} at
+ * @property {string} actor
+ * @property {string | null} role
+ * @property {number | null} clubId
+ * @property {number | null} eventId
+ * @property {string | null} session
+ * @property {string | null} ip
+ * @property {string} app
+ * @property {string | null} appVersion
+ * @property {string} action
+ * @property {number | null} status
+ * @property {string | null} errorCode
+ * @property {number | null} ms
+ * @property {number} count
+ */
+
+/**
+ * @typedef {object} ActivityFilter
+ * @property {number} [eventId]
+ * @property {string} [who]
+ * @property {string} [app]
+ * @property {boolean} [errorsOnly]
+ * @property {number} [from]
+ * @property {number} [beforeId]
+ * @property {number} [limit]
+ */
+
+/** @param {Record<string, unknown>} filter */
+function activityQuery(filter) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) {
+    if (value === undefined || value === '' || value === false) continue;
+    params.set(key, value === true ? '1' : String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+/**
+ * @param {ActivityFilter} filter
+ * @returns {Promise<{ items: ActivityRow[], more: boolean }>}
+ */
+export const listActivity = (filter) => get(`/activity${activityQuery({ ...filter })}`);
+
+/**
+ * Where the CSV download of these lines is.
+ * @param {ActivityFilter & { ip?: boolean }} filter
+ */
+export const activityCsvUrl = ({ beforeId: _page, limit: _limit, ...filter }) =>
+  `/api/v1/activity.csv${activityQuery({ ...filter })}`;

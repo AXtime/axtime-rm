@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import compression from 'compression';
 import express from 'express';
+import { activityRouter, captureActivity } from './api/activity.js';
 import { authRouter } from './api/auth.js';
 import { backupsRouter } from './api/backups.js';
 import { classRunGroupsRouter } from './api/classRunGroups.js';
@@ -42,6 +43,7 @@ import { loadSession } from './auth/middleware.js';
 import { apiRateLimit, limitsOf, loginRateLimit } from './auth/rateLimit.js';
 import { createLoginThrottle } from './auth/throttle.js';
 import { DEFAULT_LIVE_URL, DEFAULT_MSR_URL } from './config.js';
+import { eventsRepo } from './db/repos/events.js';
 import { listPorts as listSerialPorts } from './hardware/ports.js';
 import { msrClient } from './integrations/msr/client.js';
 import { createMsrIntegration } from './integrations/msr/index.js';
@@ -150,6 +152,9 @@ const CONTENT_SECURITY_POLICY = [
  *   sign-in, setup, photo uploads and the demo controls are refused (`api/publicDemo.js`).
  * @param {boolean} [deps.trustProxy] Behind a reverse proxy on this computer (`config.trustProxy`):
  *   `req.ip` is the visitor's address from X-Forwarded-For.
+ * @param {ReturnType<typeof import('./services/activity.js').createActivityLog>} [deps.activity]
+ *   The activity log (phase-17 P17.1); without it nothing is logged and the Activity page isn't
+ *   mounted.
  * @param {(api: import('express').Router) => void} [deps.mountApi] Hook for later chunks and tests
  *   to add routes under `/api/v1`.
  * @returns {import('express').Express}
@@ -214,6 +219,7 @@ export function createApp({
   connectInfo,
   publicDemo = false,
   trustProxy = false,
+  activity,
 }) {
   const startedAt = clock();
   const app = express();
@@ -259,6 +265,17 @@ export function createApp({
   });
   if (db) {
     api.use(loadSession(db));
+    // Who did what, from which app (phase-17 P17.1): before the rate limit, so a 429 is logged.
+    if (activity) {
+      const events = eventsRepo(db);
+      api.use(
+        captureActivity({
+          activity,
+          clubOfEvent: (id) => events.getById(id)?.clubId ?? null,
+          clock,
+        }),
+      );
+    }
     // After the session is known: volunteers are counted per session, others per address.
     api.use(apiRateLimit(limits));
   }
@@ -316,6 +333,7 @@ export function createApp({
       );
     }
     if (backups) api.use(backupsRouter({ db, backups }));
+    if (activity) api.use(activityRouter({ activity }));
     if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
     if (sync && syncSender) {

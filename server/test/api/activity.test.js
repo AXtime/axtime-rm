@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { io as connect } from 'socket.io-client';
+import { actorOf, paramsFromPath, parseClient, plainIp } from '../../src/api/activity.js';
+import { hashPassword } from '../../src/auth/password.js';
+import { aClub, anEvent, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
+import { apiClient } from '../helpers/client.js';
+import { startTestServer } from '../helpers/server.js';
+
+const PASSWORD = 'a long test password';
+const HOUR = 60 * 60 * 1000;
+
+/** @param {import('node:test').TestContext} t */
+async function setup(t) {
+  const { url, running } = await startTestServer(t, { env: { AXTIME_RATE_LIMIT: '0' } });
+  const { db } = running;
+  const club = aClub(db, { shortName: 'home' });
+  const other = aClub(db, { shortName: 'away' });
+  const season = aSeason(db, club.id);
+  const event = anEvent(db, { clubId: club.id, seasonId: season.id }, { name: 'Today' });
+  const otherSeason = aSeason(db, other.id);
+  const otherEvent = anEvent(db, { clubId: other.id, seasonId: otherSeason.id });
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(db, { clubId: null, username: 'owner', role: 'owner', passwordHash });
+  aUser(db, { clubId: club.id, username: 'admin', role: 'club_admin', passwordHash });
+  aUser(db, { clubId: other.id, username: 'awayadmin', role: 'club_admin', passwordHash });
+  aUser(db, { clubId: club.id, username: 'keeper', role: 'time_keeper', passwordHash });
+  /** @param {string} username */
+  const loginAs = async (username) => {
+    const api = apiClient(url);
+    assert.equal((await api.post('/auth/login', { username, password: PASSWORD })).status, 200);
+    return api;
+  };
+  const activity = /** @type {NonNullable<typeof running.activity>} */ (running.activity);
+  return { url, db, club, event, otherEvent, loginAs, activity };
+}
+
+test('the client header, addresses and route parameters', () => {
+  assert.deepEqual(parseClient('web/3.0.0-alpha.6'), { app: 'web', appVersion: '3.0.0-alpha.6' });
+  assert.deepEqual(parseClient(' ios/1.0.3 '), { app: 'ios', appVersion: '1.0.3' });
+  for (const junk of [
+    undefined,
+    '',
+    'Mozilla/5.0 (X11)',
+    'web',
+    'WEB/1',
+    `web/${'9'.repeat(50)}`,
+  ]) {
+    assert.deepEqual(parseClient(junk), { app: 'unknown', appVersion: null }, String(junk));
+  }
+  assert.equal(plainIp('::ffff:192.168.1.20'), '192.168.1.20');
+  assert.equal(plainIp('fe80::1'), 'fe80::1');
+  assert.equal(plainIp(undefined), null);
+  assert.deepEqual(paramsFromPath('/events/:eventId/timing/finish', '/events/7/timing/finish'), {
+    eventId: '7',
+  });
+  assert.deepEqual(paramsFromPath('/events/:id', '/events/7/x'), {});
+  assert.deepEqual(actorOf(null), { actor: 'visitor', role: null, session: null });
+});
+
+test('writes, refusals and failed sign-ins are logged with who, app and result', async (t) => {
+  const { url, club, event, loginAs, activity } = await setup(t);
+  const path = `/events/${event.id}/worker-pins`;
+  const body = { roles: ['cone_counter'], expiresAt: Date.now() + 4 * HOUR };
+
+  const keeper = await loginAs('keeper');
+  assert.equal((await keeper.post(path, body)).status, 403);
+  // A device that names its app (the web app always does).
+  const sent = await fetch(`${url}/api/v1${path}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      cookie: /** @type {string} */ ((await loginAs('admin')).cookie),
+      'x-axtime-client': 'ios/1.0.3',
+    },
+    body: JSON.stringify(body),
+  });
+  assert.equal(sent.status, 201);
+  const pin = /** @type {any} */ (await sent.json()).items[0].pin;
+  assert.equal(
+    (await apiClient(url).post('/auth/login', { username: 'admin', password: 'wrong one' })).status,
+    401,
+  );
+
+  const rows = activity.list({ limit: 50 });
+  const refused = rows.find((r) => r.actor === 'keeper' && r.status === 403);
+  assert.ok(refused, 'the refusal');
+  assert.equal(refused.action, 'POST /events/:id/worker-pins');
+  assert.equal(refused.errorCode, 'forbidden');
+  assert.equal(refused.eventId, event.id, 'the event, though Express dropped the params');
+  assert.equal(refused.clubId, club.id, 'the club, from the event');
+  assert.equal(refused.role, 'time_keeper');
+  assert.equal(refused.ip, '127.0.0.1');
+  assert.match(String(refused.session), /^[0-9a-f]{8}$/);
+
+  const made = rows.find((r) => r.actor === 'admin' && r.action === 'POST /events/:id/worker-pins');
+  assert.ok(made);
+  assert.deepEqual([made.status, made.app, made.appVersion], [201, 'ios', '1.0.3']);
+  assert.equal(typeof made.ms, 'number');
+
+  const failed = rows.find((r) => r.action === 'POST /auth/login' && r.status === 401);
+  assert.ok(failed, 'a failed sign-in');
+  assert.equal(failed.actor, 'visitor');
+
+  // Nothing from a body is kept: not the password tried, not the PIN made.
+  const text = JSON.stringify(activity.list({ limit: 500 }));
+  for (const secret of [PASSWORD, 'wrong one', pin]) assert.ok(!text.includes(secret), secret);
+});
+
+test('reads are counted, not logged; a staff read that fails is logged', async (t) => {
+  const { url, event, loginAs, activity } = await setup(t);
+  const visitor = apiClient(url);
+  for (let i = 0; i < 3; i++) await visitor.get(`/events/${event.id}`);
+  assert.equal((await visitor.get('/events/999999')).status, 404);
+  const keeper = await loginAs('keeper');
+  assert.equal((await keeper.get(`/events/${event.id}/worker-pins`)).status, 403);
+  activity.stop();
+  const rows = activity.list({ limit: 100 });
+  assert.equal(rows.filter((r) => r.action.startsWith('GET')).length, 1, 'only the staff 403');
+  const visitorReads = rows.find((r) => r.action === 'reads' && r.actor === 'visitor');
+  assert.ok(visitorReads);
+  assert.equal(visitorReads.count, 4, 'the visitor’s 404 is counted, not logged');
+});
+
+test('live update connections are logged with the app they name', async (t) => {
+  const { url, activity } = await setup(t);
+  const socket = connect(url, {
+    transports: ['websocket'],
+    auth: { client: 'android/2.1.0' },
+    reconnection: false,
+  });
+  t.after(() => socket.close());
+  await new Promise((resolve) => socket.once('connect', () => resolve(undefined)));
+  socket.close();
+  // The server notices the close a moment later.
+  for (let i = 0; i < 50; i++) {
+    if (activity.list().some((r) => r.action === 'socket.disconnect')) break;
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const rows = activity.list();
+  const connected = rows.find((r) => r.action === 'socket.connect');
+  assert.ok(connected);
+  assert.deepEqual(
+    [connected.app, connected.appVersion, connected.actor],
+    ['android', '2.1.0', 'visitor'],
+  );
+  assert.ok(rows.some((r) => r.action === 'socket.disconnect' && r.errorCode));
+});
+
+test('the Activity page: owner sees all, club admins their club, others nothing', async (t) => {
+  const { url, event, otherEvent, loginAs } = await setup(t);
+  const awayAdmin = await loginAs('awayadmin');
+  assert.equal(
+    (await awayAdmin.post(`/events/${otherEvent.id}/worker-pins`, { roles: ['bogus'] })).status,
+    400,
+  );
+  const admin = await loginAs('admin');
+  assert.equal(
+    (await admin.post(`/events/${event.id}/worker-pins`, { roles: ['bogus'] })).status,
+    400,
+  );
+
+  assert.equal((await apiClient(url).get('/activity')).status, 401);
+  assert.equal((await (await loginAs('keeper')).get('/activity')).status, 403);
+  assert.equal((await admin.get('/activity?limit=0')).status, 400);
+  assert.equal((await admin.get('/activity?nope=1')).status, 400);
+
+  const mine = await admin.get('/activity?errorsOnly=1');
+  assert.equal(mine.status, 200);
+  assert.ok(mine.body.items.length > 0);
+  assert.ok(
+    mine.body.items.every((/** @type {any} */ r) => r.clubId === event.clubId),
+    'own club',
+  );
+  const all = await (await loginAs('owner')).get('/activity?errorsOnly=1');
+  const clubs = new Set(all.body.items.map((/** @type {any} */ r) => r.clubId));
+  assert.ok(clubs.has(event.clubId) && clubs.has(otherEvent.clubId), 'every club');
+  const one = await admin.get('/activity?limit=1');
+  assert.equal(one.body.items.length, 1);
+  assert.equal(one.body.more, true);
+});
+
+test('the CSV leaves addresses out unless asked', async (t) => {
+  const { url, event, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+  await admin.post(`/events/${event.id}/worker-pins`, { roles: ['bogus'] });
+  const csv = async (/** @type {string} */ q) => {
+    const res = await fetch(`${url}/api/v1/activity.csv${q}`, {
+      headers: { cookie: /** @type {string} */ (admin.cookie) },
+    });
+    assert.equal(res.status, 200);
+    assert.match(String(res.headers.get('content-type')), /text\/csv/);
+    return res.text();
+  };
+  const without = await csv('?errorsOnly=1');
+  assert.ok(!without.includes('127.0.0.1'));
+  assert.match(without, /POST \/events\/:id\/worker-pins/);
+  const withIp = await csv('?errorsOnly=1&ip=1');
+  assert.ok(withIp.includes('127.0.0.1'));
+  assert.match(withIp.split('\r\n')[0], /,IP,/);
+});

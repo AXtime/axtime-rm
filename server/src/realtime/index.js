@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Server } from 'socket.io';
+import { actorOf, parseClient, plainIp } from '../api/activity.js';
 import { authResolver } from '../auth/middleware.js';
 import { can } from '../auth/permissions.js';
 import { limitsOf } from '../auth/rateLimit.js';
@@ -102,11 +103,13 @@ function streamDefs(db, timing) {
  *   `system:hello`, so an app knows the live event and its live sync status straight away.
  * @param {import('../auth/rateLimit.js').Limits} [deps.limits] Connections per address and
  *   messages per connection; the defaults when not given.
+ * @param {ReturnType<typeof import('../services/activity.js').createActivityLog>} [deps.activity]
+ *   The activity log (phase-17 P17.1): connects, disconnects and resyncs.
  * @returns {Server}
  */
 export function attachRealtime(
   httpServer,
-  { log, version, clock = Date.now, db, hub, timing, connectInfo, limits = limitsOf() },
+  { log, version, clock = Date.now, db, hub, timing, connectInfo, limits = limitsOf(), activity },
 ) {
   const limiter = socketLimits(limits, { clock });
   const io = new Server(httpServer, {
@@ -157,6 +160,19 @@ export function attachRealtime(
   io.on('connection', (socket) => {
     limiter.limitJoins(socket, EVENTS.STREAM_JOIN);
     log.debug(`socket connected ${socket.id}`, { address: socket.handshake.address });
+    // Who this socket is, for the activity log: the cookie and app as they were at the handshake.
+    const who = activity
+      ? {
+          ...actorOf(resolveAuth(socket.request.headers.cookie, { touch: false })),
+          ip: plainIp(socket.handshake.address),
+          ...parseClient(socket.handshake.auth?.client),
+        }
+      : null;
+    /** @param {string} action @param {Record<string, unknown>} [more] */
+    const note = (action, more = {}) => {
+      if (who) activity?.record({ at: clock(), ...who, action, ...more });
+    };
+    note('socket.connect');
     socket.emit(EVENTS.SYSTEM_HELLO, {
       version,
       serverTime: clock(),
@@ -190,6 +206,10 @@ export function attachRealtime(
       const current = hub.currentSeq(event.id, stream);
       const upToDate = seq === current;
       reply({ ok: true, seq: current, upToDate });
+      // A rejoin that missed messages (seq given but behind) is a resync; a first join isn't.
+      if (!upToDate && Number.isInteger(seq)) {
+        note(`socket.resync ${stream}`, { eventId: event.id, clubId: event.clubId });
+      }
       if (!upToDate) {
         socket.emit(def.initEvent, { eventId: event.id, seq: current, ...def.snapshot(event.id) });
       }
@@ -204,6 +224,7 @@ export function attachRealtime(
 
     socket.on('disconnect', (reason) => {
       log.debug(`socket disconnected ${socket.id}`, { reason });
+      note('socket.disconnect', { errorCode: String(reason).slice(0, 40) });
     });
   });
 
