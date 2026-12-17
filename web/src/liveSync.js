@@ -74,10 +74,15 @@ export function linkStatusText(link, now) {
   }
   switch (link.status) {
     case 'waiting': {
-      const left = timeLeftText(link.expiresAt, now);
-      const base = 'Waiting for you to approve it on live.axti.me.';
-      const offline = link.offline ? ` ${link.message ?? ''}` : '';
-      return `${base}${left ? ` ${left}.` : ''}${offline}`;
+      // RM keeps asking after the code's 30 minutes: once approved, live keeps the key for RM
+      // for a day, so "ran out" alone would be wrong for a code approved in time.
+      const ranOut = link.expiresAt !== null && link.expiresAt <= now;
+      const base = ranOut
+        ? 'The code’s time is up. If you approved it on live.axti.me in time, RM picks up the key by itself; if not, press Cancel and connect again.'
+        : `Waiting for you to approve it on live.axti.me.${link.expiresAt === null ? '' : ` ${timeLeftText(link.expiresAt, now)}.`}`;
+      // Why the last question to live failed (offline, or live refused it), so a stuck pairing
+      // says so instead of waiting quietly.
+      return link.message ? `${base} ${link.message}` : base;
     }
     case 'review':
       return 'Approved. The new club is waiting for live.axti.me’s review; the key comes by itself once it is approved (RM checks every 10 minutes).';
