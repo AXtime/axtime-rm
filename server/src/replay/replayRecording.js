@@ -25,6 +25,7 @@ import { openDatabase } from '../db/sqlite.js';
 import { checkpoint, diffDigests } from '../domain/recording/digest.js';
 import { createHardwareManager } from '../hardware/manager.js';
 import { createHub } from '../realtime/hub.js';
+import { attachRealtime } from '../realtime/index.js';
 import { eventDigestOf, RECORDING_FORMAT } from '../services/recording.js';
 import { createTimingService } from '../services/timing.js';
 
@@ -131,8 +132,10 @@ export async function replayRecording(
   const timing = createTimingService({ db, hub, clock });
   for (const sub of ['uploads', 'captures', 'imports']) mkdirSync(path.join(dir, sub));
   const quiet = () => {};
+  const appLog =
+    log ?? /** @type {any} */ ({ debug: quiet, info: quiet, warn: quiet, error: quiet });
   const app = createApp({
-    log: log ?? /** @type {any} */ ({ debug: quiet, info: quiet, warn: quiet, error: quiet }),
+    log: appLog,
     db,
     clock,
     hub,
@@ -146,6 +149,18 @@ export async function replayRecording(
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
   const address = /** @type {import('node:net').AddressInfo} */ (server.address());
+  // Screens get their live data over socket.io: only needed when someone looks (`serve`).
+  const io = serve
+    ? attachRealtime(server, {
+        log: appLog,
+        version: 'replay',
+        clock,
+        db,
+        hub,
+        timing,
+        limits: limitsOf({ rateLimit: 0 }),
+      })
+    : null;
   const base = `http://127.0.0.1:${address.port}/api/v1`;
 
   // Routes the app has, to tell "can't replay" (the route is gone) from a different answer.
@@ -223,13 +238,6 @@ export async function replayRecording(
     const n = Number(value);
     return idMap.get(kind)?.get(n) ?? value;
   };
-  /** The kind a route's `:id` names: `/participants/:id/…` → `participant`. */
-  /** @param {string} route */
-  const kindOfRoute = (route) =>
-    route
-      .split('/')[1]
-      ?.replace(/s$/, '')
-      .replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
   /** @type {ReplayReport['firstDifference']} */
   let firstDifference = null;
@@ -276,10 +284,14 @@ export async function replayRecording(
           };
           break;
         }
-        const kind = kindOfRoute(input.route);
+        const routeKind = kindOfRoute(input.route);
         let url = input.route;
         for (const [name, value] of Object.entries(input.params ?? {})) {
-          url = url.replace(`:${name}`, String(name === 'id' ? mapId(kind, value) : value));
+          const kind = name === 'id' ? routeKind : name.endsWith('Id') ? kindOf(name) : null;
+          url = url.replace(`:${name}`, String(kind ? mapId(kind, value) : value));
+        }
+        if (input.query && typeof input.query === 'object') {
+          url += `?${new URLSearchParams(/** @type {Record<string, string>} */ (input.query))}`;
         }
         /** @type {Record<string, string>} */
         const headers = {};
@@ -304,11 +316,13 @@ export async function replayRecording(
         } catch {
           answer = null;
         }
-        const got = createdOf(answer);
-        for (const [k, recordedId] of Object.entries(input.created ?? {})) {
-          if (got[k] !== undefined && got[k] !== recordedId) {
-            if (!idMap.has(k)) idMap.set(k, new Map());
-            idMap.get(k)?.set(Number(recordedId), got[k]);
+        // Only a create makes new ids; other answers name rows that are already mapped.
+        const got = input.method === 'POST' ? createdOf(answer) : {};
+        for (const [key, recordedId] of Object.entries(input.created ?? {})) {
+          if (got[key] !== undefined && got[key] !== recordedId) {
+            const kind = key === 'id' ? routeKind : kindOf(key);
+            if (!idMap.has(kind)) idMap.set(kind, new Map());
+            idMap.get(kind)?.set(Number(recordedId), got[key]);
           }
         }
       } else if (input.kind === 'timer') {
@@ -349,6 +363,7 @@ export async function replayRecording(
 
   const close = async () => {
     await hardware?.stop();
+    if (io) await io.close();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(() => resolve(undefined)));
     db.close();
@@ -425,20 +440,43 @@ function createdOf(body) {
   return out;
 }
 
+/** Names that don't spell their kind the way the created answer does. */
+const KIND_ALIASES = /** @type {Record<string, string>} */ ({ workercheckin: 'checkin' });
+
 /**
- * A request body with `<kind>Id` fields moved to the replay's ids, where they differ.
+ * One spelling for a kind of row, from a route part, a parameter, a body key or a created key:
+ * `worker-checkins`, `checkinId` and `checkin` are all `checkin`; `runIds` is `run`.
+ * @param {string} name
+ */
+export function kindOf(name) {
+  const key = name.replace(/Ids?$/, '').replace(/[-_]/g, '').toLowerCase().replace(/s$/, '');
+  return KIND_ALIASES[key] ?? key;
+}
+
+/** The kind a route's `:id` names: `/participants/:id/…` → `participant`. */
+/** @param {string} route */
+const kindOfRoute = (route) => kindOf(route.split('/')[1] ?? '');
+
+/**
+ * A request body with its ids moved to the replay's, where they differ: `<kind>Id` numbers and
+ * `<kind>Ids` lists, at any depth.
  * @param {unknown} body
  * @param {Map<string, Map<number, number>>} idMap
  * @returns {unknown}
  */
-function mapBodyIds(body, idMap) {
-  if (idMap.size === 0 || !body || typeof body !== 'object' || Array.isArray(body)) return body;
+export function mapBodyIds(body, idMap) {
+  if (idMap.size === 0 || !body || typeof body !== 'object') return body;
+  if (Array.isArray(body)) return body.map((item) => mapBodyIds(item, idMap));
+  /** @param {string} kind @param {unknown} value */
+  const mapOne = (kind, value) =>
+    Number.isSafeInteger(value) ? (idMap.get(kind)?.get(Number(value)) ?? value) : value;
   /** @type {Record<string, unknown>} */
   const out = {};
   for (const [key, value] of Object.entries(body)) {
-    const kind = key.endsWith('Id') ? key.slice(0, -2) : null;
-    out[key] =
-      kind && Number.isSafeInteger(value) ? (idMap.get(kind)?.get(Number(value)) ?? value) : value;
+    if (/[a-z]Id$/.test(key)) out[key] = mapOne(kindOf(key), value);
+    else if (/[a-z]Ids$/.test(key) && Array.isArray(value)) {
+      out[key] = value.map((v) => mapOne(kindOf(key), v));
+    } else out[key] = mapBodyIds(value, idMap);
   }
   return out;
 }

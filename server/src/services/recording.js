@@ -561,12 +561,14 @@ export function createRecordingService({
     /**
      * Ends a recorded request.
      * @param {Context} ctx
-     * @param {{ at: number, actor: Actor | null, method: string, route: string, params: Record<string, string>, body: unknown, status: number, created: Record<string, number> }} request
+     * @param {{ at: number, actor: Actor | null, method: string, route: string, params: Record<string, string>, query?: Record<string, unknown>, body: unknown, status: number, created: Record<string, number> }} request
      */
-    finishRequest(ctx, { at, actor, method, route, params, body, status, created }) {
+    finishRequest(ctx, { at, actor, method, route, params, query, body, status, created }) {
       if (ctx.recs.length === 0) return;
       /** @type {Record<string, unknown>} */
       const line = { at, kind: 'request', actor, method, route, params, status, created };
+      // Some writes read the query (`?force=1`, `?mode=`), so the replay sends it again.
+      if (query && Object.keys(query).length > 0) line.query = query;
       if (Buffer.isBuffer(body)) {
         if (body.length > MAX_BODY_BYTES) line.bodyTooBig = body.length;
         else line.bodyBase64 = body.toString('base64');

@@ -10,7 +10,12 @@ import { hashPassword } from '../../src/auth/password.js';
 import { parseSpeed, parseUntil } from '../../src/cli/replay.js';
 import { runCli } from '../../src/cli.js';
 import { startServer } from '../../src/index.js';
-import { formatReport, replayRecording } from '../../src/replay/replayRecording.js';
+import {
+  formatReport,
+  kindOf,
+  mapBodyIds,
+  replayRecording,
+} from '../../src/replay/replayRecording.js';
 import { localDate } from '../../src/services/recording.js';
 import {
   aClub,
@@ -67,6 +72,7 @@ async function recordADay(t) {
   );
   const ada = aMember(db, club.id, { firstName: 'Ada', lastName: 'Lane' });
   const bea = aMember(db, club.id, { firstName: 'Bea', lastName: 'Moss' });
+  const cy = aMember(db, club.id, { firstName: 'Cy', lastName: 'Park' });
   const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
   aUser(db, { clubId: null, username: 'owner', role: 'owner', passwordHash });
   aUser(db, { clubId: club.id, username: 'keeper', role: 'time_keeper', passwordHash });
@@ -93,6 +99,7 @@ async function recordADay(t) {
   for (const [memberId, car, cls] of [
     [ada.id, '1', 'SS'],
     [bea.id, '2', 'STR'],
+    [cy.id, '3', 'SS'],
   ]) {
     assert.equal(
       (
@@ -106,6 +113,12 @@ async function recordADay(t) {
     );
   }
   const wait = () => new Promise((resolve) => setImmediate(resolve));
+  // Car 3 runs once and is removed: that needs `?force=1`, which the replay must send too.
+  assert.equal((await keeper.post(`/events/${event.id}/queue`, { carNumber: '3' })).status, 201);
+  assert.equal((await keeper.post(`/events/${event.id}/finish`, { rawMs: 50000 })).status, 200);
+  const entries = await owner.get(`/events/${event.id}/participants`);
+  const three = entries.body.items.find((/** @type {any} */ p) => p.carNumber === '3');
+  assert.equal((await owner.del(`/participants/${three.id}?force=1`)).status, 200);
   // Car 1 starts and finishes on the timer.
   assert.equal((await keeper.post(`/events/${event.id}/queue`, { carNumber: '1' })).status, 201);
   // Two chunks in one tick: each timer input's checkpoint must show only its own bytes.
@@ -137,7 +150,14 @@ async function recordADay(t) {
   await wait();
   await running.recorder.stop();
   const [file] = running.recorder.list();
+  const recorded = readFileSync(path.join(dataDir, 'recordings', file.name));
+  assert.match(unzipText(recorded, 'inputs.jsonl'), /"query":\{"force":"1"\}/);
   return new Uint8Array(readFileSync(path.join(dataDir, 'recordings', file.name)));
+}
+
+/** @param {Uint8Array} bytes @param {string} name */
+function unzipText(bytes, name) {
+  return new TextDecoder().decode(unzipSync(new Uint8Array(bytes))[name]);
 }
 
 /** @param {Uint8Array} bytes @param {(inputs: any[]) => void} change */
@@ -215,6 +235,9 @@ test('--serve leaves the replayed day running for a look', async (t) => {
   assert.equal(served.result, 'same');
   const health = await fetch(`${served.url}/api/v1/health`);
   assert.equal(health.status, 200);
+  // Screens get live data over socket.io.
+  const socket = await fetch(`${served.url}/socket.io/?EIO=4&transport=polling`);
+  assert.equal(socket.status, 200);
   // The printed account signs in, and sees the replayed event.
   assert.ok(served.signIn);
   const login = await fetch(`${served.url}/api/v1/auth/login`, {
@@ -280,4 +303,23 @@ test('--until and --speed', () => {
   assert.equal(parseSpeed('5'), 5);
   assert.equal(parseSpeed('0'), null);
   assert.equal(parseSpeed('fast'), null);
+});
+
+test("ids are moved to the replay's, by kind, in routes and bodies", () => {
+  assert.equal(kindOf('worker-checkins'), 'checkin');
+  assert.equal(kindOf('checkin'), 'checkin');
+  assert.equal(kindOf('participantId'), 'participant');
+  assert.equal(kindOf('runIds'), 'run');
+  assert.equal(kindOf('events'), 'event');
+  const idMap = new Map([
+    ['run', new Map([[5, 7]])],
+    ['participant', new Map([[1, 9]])],
+  ]);
+  assert.deepEqual(
+    mapBodyIds(
+      { runIds: [5, 6], participantId: 1, nested: { runId: 5 }, list: [{ runId: 5 }], n: 5 },
+      idMap,
+    ),
+    { runIds: [7, 6], participantId: 9, nested: { runId: 7 }, list: [{ runId: 7 }], n: 5 },
+  );
 });

@@ -185,7 +185,8 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
   - **Differs** names the first input whose status or checkpoint differs, with what that input changed in the replayed event (per driver), since the recording keeps only a checkpoint per input, not the digest. The end of the day is then compared with `end.json` per driver.
   - **Can't replay** covers a route that is gone and a body too big to record. A field that is gone shows as **differs** (a 400 where the recording had a 200).
   - `--until` takes an input number or a time of day (`10:14` takes the whole minute). Stopping early skips the end comparison.
-  - `--serve` keeps the copy running with its clock moving on from where it stopped, and prints a sign-in for a throwaway owner (`replay`, random password), because `start.db` holds no accounts.
+  - A request input keeps its query string (`?force=1`, `?mode=`), which some writes read. Ids that came out differently in the replay are mapped by kind (`checkin`, `run`…) in route parameters and in body `<kind>Id` and `<kind>Ids` fields at any depth; `change` inputs are applied with their recorded ids.
+  - `--serve` keeps the copy running with its clock moving on from where it stopped, and prints a sign-in for a throwaway owner (`replay`, random password), because `start.db` holds no accounts. Screens get live data from a socket.io server on the copy.
   - Found while building: two timer chunks handled in the same tick both got the second one's checkpoint, because the change log's notice runs on a microtask. A timer input now takes its checkpoint as soon as its bytes are handled.
 
 ### P17.5 — Anonymized export
