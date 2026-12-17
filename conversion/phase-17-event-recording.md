@@ -10,7 +10,7 @@
 
 **Phase number:** 15 and 16 are proposed for rallycross and member accounts (plan docs, not yet in this folder), so this is 17.
 
-**Not in this phase:** sending recordings to live.axti.me from RM (open question 4), recording registration days before the event (open question 5), and replaying a recording onto another RM as a way to move an event (the USB copy and the backup computer do that).
+**Not in this phase:** recording registration days before the event (decision 5), and replaying a recording onto another RM as a way to move an event (the USB copy and the backup computer do that).
 
 ---
 
@@ -23,7 +23,7 @@ Chris (2026-12-17) also asked for full logs for debugging at the track: user or 
 | Scope | The whole install, every event and admin page | One event day |
 | Holds | One line per action, no request bodies | Full inputs plus start and end state |
 | Read by | An admin at the track, on an Activity page | A developer, with `axtime replay` |
-| Kept | 30 days or 50 MB | 20 recordings or 500 MB |
+| Kept | 60 days or 100 MB, in its own `activity.db` | 20 recordings or 500 MB |
 
 They share the capture middleware, and an activity row links to its recording input, so "the Cone Counter on the iPad (iOS app 1.0.3) got a 409 at 11:42" leads straight to that input in the replay. Today RM only writes `METHOD path status ms` at debug level to `axtime.log` (`app.js`), with no actor, IP or app.
 
@@ -87,10 +87,10 @@ Names, members and contact details are not in the digest, so an anonymized recor
 - Writing never waits for the disk in the request path: lines are buffered and flushed every second and at stop, as the USB writer does. A full disk stops the recording with a warning on Server settings; it never stops timing (Chris, 2026-12-10: nothing in the primary flow waits for a copy).
 
 ### When it records
-On by default, with an off switch on Server settings (open question 1). A recording starts at the first recorded input for an event on a calendar day, or when the event becomes the live event, and stops when results are settled, at midnight local time, when another event becomes live, or when RM stops (a restart the same day starts a second part, `-2`, whose `start.db` is taken at restart). Each day of a multi-day event (Phase 14) is its own recording.
+On by default. A club can turn it off for all its events (club settings, **Record event days**), and an event can turn it off for itself (event setup, **Record this event**: follow the club, or off) (decision 1). A recording starts at the first recorded input for an event on a calendar day, or when the event becomes the live event, and stops when results are settled, at midnight local time, when another event becomes live, or when RM stops (a restart the same day starts a second part, `-2`, whose `start.db` is taken at restart). Each day of a multi-day event (Phase 14) is its own recording.
 
 ### Size and keeping
-A 300-driver day: about 1,500 runs and 5,000 to 8,000 recorded writes at roughly 300 bytes each, plus a few hundred KB of timer bytes, so 2 to 5 MB before zip. `start.db` for one event is under 1 MB. RM keeps the newest 20 recordings or 500 MB, whichever is smaller (open question 2), and deletes an event's recordings with the event.
+A 300-driver day: about 1,500 runs and 5,000 to 8,000 recorded writes at roughly 300 bytes each, plus a few hundred KB of timer bytes, so 2 to 5 MB before zip. `start.db` for one event is under 1 MB. RM keeps the newest 20 recordings or 500 MB, whichever is smaller (decision 2), and deletes an event's recordings with the event.
 
 ### Replay
 `axtime replay <file.axtrec>` (and the same as a function for tests, `replay/replayRecording.js`):
@@ -117,7 +117,7 @@ Outcomes: **same** (every checkpoint and the end match); **differs** (the first 
 The manifest names format, RM and schema versions. A newer RM migrates `start.db` and replays requests against `/api/v1` (conventions §5), whose routes are expected to stay stable within 3.x. A recording whose `format` is newer than the running RM says so and stops. When a change to RM is meant to change results, the affected fixtures' `end.json` and checkpoints are regenerated with `node scripts/import-recording.js --refresh <fixture>` and the change is explained in the PR and in `server/test/fixtures/recordings/KNOWN_DIFFERENCES.md`, the same rule as golden fixtures (non-negotiable 11).
 
 ### Privacy
-The full recording stays on the RM computer, which already holds the same data, and only people with `events.manage` can download it (open question 3). **Download anonymized**:
+The full recording stays on the RM computer, which already holds the same data, and only people with `events.manage` can download it (decision 3). **Download anonymized**:
 - renames every person consistently (`Driver 001`, `Member 001`, `Worker 001`) in `start.db` **and** inside request bodies, so a registration input and the snapshot still agree;
 - drops emails, contact details (`contact_json`: addresses, phones, notes), club member numbers, external ids (MSR, CSV), entry notes, payment state and photos, in both places;
 - keeps what a public results sheet shows: car number, class, make, model, color, run group, times;
@@ -128,7 +128,9 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 
 ### Screens
 - **Event page**, beside the event-day timer recording card: **Event-day recording** with today's recording (size, inputs, started), **Download recording**, **Download anonymized** and **Add a note** (a `mark`). Older days of the event are listed below.
-- **Server settings:** **Record event days** (on/off) and **Keep** (recordings, MB), with the current total.
+- **Club settings:** **Record event days** (on by default). **Event setup:** **Record this event** (follow the club, or off).
+- **Server settings:** **Keep** (recordings, MB), with the current total.
+- **Send to AXti.me** on the event page card (decision 4): sends the anonymized recording to live.axti.me, only when someone ticks the agreement and presses it, like the timer test page's Send (non-negotiable 2 lists it). It reuses the timer capture endpoint (`POST /api/v1/captures`, sync-protocol "Timer captures") with a new `X-Capture-Mode: recording`, a `.axtrec` instead of an `.axtcap`, and a 10 MB cap for that mode; live keeps it private, encrypted, like captures. That needs a small rm-live change (a companion chunk on live) before P17.6 ships the button.
 - Developers: `axtime replay` (above) and `node scripts/import-recording.js <file.axtrec> --name <scenario>`, which checks `anonymized`, re-runs the leak check, replays it and writes the fixture.
 
 ---
@@ -136,10 +138,11 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 ## Chunks
 
 ### P17.1 — Activity log
-- `db/repos/activity.js` and migration `NNN_activity_log.sql`: one row per entry with `at`, `actor` (username, or `worker:<role>` for a PIN sign-in, or `visitor`), `session_id` (hashed), `ip`, `app` and `app_version` (from an `X-AXTime-Client: web/3.0.0` header the web app's `api/client.js` and the iOS and Android apps send; `unknown` when missing), `event_id`, `action` (method + route pattern, or a named action such as `auth.login`, `socket.connect`), `status`, `ms`, `error_code`.
+- **Storage:** its own SQLite file, `activity.db` in the data folder, opened by `db/activity.js` with its own migrations folder (`db/activity-migrations/`) and repo (`db/repos/activity.js`). Not one file per day: SQLite filters by time, event and role at once, which the Activity page needs, and pruning is a `DELETE` by age. Not the main database either, so the high-volume rows stay out of backups, the change log, the USB copy and the backup computer, and a full or broken log file can never touch results (Chris left the split to us, 2026-12-17).
+- One row per entry with `at`, `actor` (username, or `worker:<role>` for a PIN sign-in, or `visitor`), `session_id` (hashed), `ip`, `app` and `app_version` (from an `X-AXTime-Client: web/3.0.0` header the web app's `api/client.js` and the iOS and Android apps send; `unknown` when missing), `event_id`, `action` (method + route pattern, or a named action such as `auth.login`, `socket.connect`), `status`, `ms`, `error_code`.
 - What is logged: every API write (from the same middleware P17.3 records with), sign-ins and failed sign-ins, sign-outs and session ends, realtime connects, disconnects and resyncs, and every 5xx. Public reads are counted per minute, not logged one by one (50 phones would bury the rest).
 - Never logged: request bodies, passwords, PINs, tokens, cookies. Bodies belong to the recording, which is per event and anonymizable; the activity log is per install and short-lived.
-- Kept 30 days or 50 MB, whichever is smaller; per install (`MACHINE_SETTING_KEYS`), so a USB copy or the backup computer doesn't carry the main computer's log.
+- Kept 60 days or 100 MB, whichever is smaller (decision 8), pruned hourly and at start. Per install by nature (its own file), so a USB copy or the backup computer doesn't carry the main computer's log.
 - **Activity** page under Server settings (`audit.view`, the same as the audit log): newest first, filters for event, person or role, app, errors only, and a time range; tapping a row shows its details and, while recording, the matching recording input. Download as CSV for sending to us (IP addresses are left out of the download unless the admin ticks them).
 - **Tests:** a write, a refused write, a failed sign-in, a socket connect and a 500 each make one row with the right fields; no row contains a test secret; the page's API has validation, 400 and 403 tests; pruning by age and size.
 
@@ -151,7 +154,7 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 ### P17.3 — Recorder
 - `services/recording.js`: start and stop rules, `.axtrec` writer, buffered flush, rotation and keep limits, full-disk stop with a warning.
 - API middleware (`api/recordInputs.js`) with the not-recorded list; timer byte tap in the hardware manager; `change` inputs from the change log; ordering by change-log id; checkpoints.
-- Setting `recording.enabled` and keep limits (club-independent, per install: `MACHINE_SETTING_KEYS`).
+- Settings: `recording.enabled` per club (default on) and `events.recording` (`club` | `off`, new migration); keep limits per install (`MACHINE_SETTING_KEYS`).
 - **Tests:** a scripted event day through `startTestServer` (queue, finish, cones, DNF, rerun, reset finish, registration edit, check-in, an MSR-style outside write) yields every input in commit order; no recorded line contains a password, PIN or token (searched for the test's own secrets); a full disk never fails a timing request; checkpoint cost measured with `bench-timing.js` and noted in the PR.
 
 ### P17.4 — Replay
@@ -163,7 +166,7 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 - **Tests:** every personal field in the schema is covered (a test lists member, participant and worker columns and fails on a new one that isn't marked kept or dropped); the leak check catches a name planted in a request body; an anonymized recording replays **same** with the same digest.
 
 ### P17.6 — Screens and docs
-- Event page card, Server settings card, routes `GET /events/:eventId/recordings`, `GET …/recordings/:name` (full), `GET …/recordings/:name/anonymized`, `POST …/recordings/marks` (`events.manage`, validation, 400/403 tests).
+- Event page card, club and event switches, Server settings card, **Send to AXti.me** (`POST …/recordings/:name/send` with `{ consent: true }`, after the live companion chunk), routes `GET /events/:eventId/recordings`, `GET …/recordings/:name` (full), `GET …/recordings/:name/anonymized`, `POST …/recordings/marks` (`events.manage`, validation, 400/403 tests).
 - Guide page `docs/event-recording.md` (what is kept, privacy, how to send one to us), in the docs site sidebar.
 - **Tests:** API tests; Playwright smoke path: run a few demo timer runs, download the anonymized recording, check it replays **same**.
 
@@ -177,14 +180,14 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 
 ---
 
-## Open questions
-Each has a recommendation.
+## Decisions
+Chris answered the open questions on 2026-12-17.
 
-1. **Always on, or opt in per event?** Recommended: always on, with an off switch on Server settings. The data is already on the computer, and a problem is usually noticed after it happened.
-2. **How much to keep?** Recommended: the newest 20 recordings or 500 MB, whichever is smaller.
-3. **Who can download the full recording (with names)?** Recommended: `events.manage`, as for the event-day timer recording; the same for the anonymized one.
-4. **Send anonymized recordings to AXti.me from RM, like timer captures?** Recommended: later. Download only at first; a Send button needs a private, size-capped endpoint on live.axti.me like the timer capture one.
-5. **Record registration days before the event?** Recommended: no. Only the event day, from its first input that day; earlier registration is already in `start.db`.
-6. **When to build.** Recommended: P17.1 (activity log) soon, since it is small and helps at the first events on RM 3; the recording (P17.2 onward) after 3.0.0, or sooner if a real event-day problem needs it.
-7. **IP addresses in the activity log?** Recommended: yes, on the RM computer only (they identify a device on the club Wi-Fi, which is what helps at the track), left out of CSV downloads unless ticked and never in recordings.
-8. **How long to keep the activity log?** Recommended: 30 days or 50 MB, whichever is smaller.
+1. **Recording on by default**, with an off switch per club and per event.
+2. **Keep** the newest 20 recordings or 500 MB, whichever is smaller.
+3. **Downloads** (full and anonymized) need `events.manage`.
+4. **Send to AXti.me now**, not later: likely most helpful in the early days. Needs the live companion chunk (Screens).
+5. **Event day only**; registration days before are not recorded.
+6. **Build both now**: the activity log and the recording.
+7. **IP addresses** are kept in the activity log, on the RM computer only; left out of CSV downloads unless ticked, never in recordings.
+8. **Activity log** kept 60 days or 100 MB, whichever is smaller, in its own SQLite file (`activity.db`).
