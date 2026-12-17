@@ -172,7 +172,7 @@ export function activityRepo(db) {
         removed += Number(
           db
             .prepare(
-              'DELETE FROM activity WHERE id IN (SELECT id FROM activity ORDER BY id LIMIT ?)',
+              'DELETE FROM activity WHERE id IN (SELECT id FROM activity ORDER BY at, id LIMIT ?)',
             )
             .run(cut).changes ?? 0,
         );

@@ -110,7 +110,7 @@ export function createActivityLog({ db, clock = Date.now, log, limits = ACTIVITY
       at = clock(),
     }) {
       const minute = Math.floor(at / MINUTE_MS) * MINUTE_MS;
-      const key = JSON.stringify([minute, actor, action, status, ip, errorCode]);
+      const key = JSON.stringify([minute, actor, action, status, ip, errorCode, app]);
       const entry = reads.get(key);
       if (entry) {
         entry.count += 1;
