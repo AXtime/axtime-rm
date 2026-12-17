@@ -186,6 +186,14 @@ export async function startFakeLive(
     const body = raw.length > 0 && isJson ? JSON.parse(raw.toString('utf8')) : null;
     const install = req.headers['x-rm-install'] ? String(req.headers['x-rm-install']) : null;
     state.requests.push({ path: String(req.url), key, body, install });
+    // Like live, which runs every link write behind its "writes must send JSON" guard (its
+    // validate.js requireJsonWrites): a write without a JSON content type is refused with 415.
+    if (String(req.url).startsWith('/api/v1/link/') && req.method !== 'GET' && !isJson) {
+      send(415, {
+        error: { code: 'validation', message: 'Requests that change data must send JSON' },
+      });
+      return;
+    }
     if (String(req.url).startsWith('/api/v1/link/') && req.method === 'POST') {
       const fail = state.linkFailWith.shift();
       if (fail) {

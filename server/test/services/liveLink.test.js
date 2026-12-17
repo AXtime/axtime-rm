@@ -30,7 +30,10 @@ const PREFILL = {
  * `tick`; passes run with `link.passNow()`.
  * @param {import('node:test').TestContext} t
  */
-async function setup(t, { timers = undefined } = /** @type {{ timers?: any }} */ ({})) {
+async function setup(
+  t,
+  { timers = undefined, log = undefined } = /** @type {{ timers?: any, log?: any }} */ ({}),
+) {
   const live = await startFakeLive(t, { keys: { [KEY]: 'home' } });
   let now = 1_750_000_000_000;
   const clock = () => now;
@@ -47,6 +50,7 @@ async function setup(t, { timers = undefined } = /** @type {{ timers?: any }} */
     install: INSTALL,
     clock,
     timers,
+    log,
   });
   t.after(() => link.stop());
   return {
@@ -124,6 +128,37 @@ test('a new club waiting for live’s review is asked about every 10 minutes, fo
   tick(1);
   await link.passNow();
   assert.equal(sync.clubKey(club.id), KEY);
+});
+
+test('the poll sends JSON, as live refuses any other write (a bodyless poll got 415 forever)', async (t) => {
+  const { club, sync, live, link, tick } = await setup(t);
+  await link.startPairing(club.id, PREFILL);
+  live.approve('PAIR-0001', 'home');
+  tick(5000);
+  await link.passNow();
+  const poll = live.state.requests.find((r) => r.path === '/api/v1/link/poll');
+  assert.deepEqual(poll?.body, {});
+  assert.equal(sync.clubKey(club.id), KEY);
+});
+
+test('live refusing the poll is logged once per new answer, not on every try', async (t) => {
+  /** @type {{ msg: string, meta: any }[]} */
+  const warnings = [];
+  const log = {
+    info() {},
+    error() {},
+    warn: (/** @type {string} */ msg, /** @type {any} */ meta) => warnings.push({ msg, meta }),
+  };
+  const { club, live, link, tick } = await setup(t, { log });
+  await link.startPairing(club.id, PREFILL);
+  for (let i = 0; i < 3; i += 1) {
+    live.state.linkFailWith.push({ status: 500 });
+    tick(60_000);
+    await link.passNow();
+  }
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].meta.status, 500);
+  assert.equal(link.view(club.id)?.status, 'waiting', 'RM keeps trying');
 });
 
 test('a pairing turned down on live, or one that ran out, says so and stops asking', async (t) => {
