@@ -119,6 +119,8 @@ export const RESULT_FIELDS = /** @type {const} */ ([
  * @property {boolean} isFun
  * @property {boolean} isRookie
  * @property {number | null} runGroupId
+ * @property {number | null} [previousDayParticipantId] The same driver's entry on the day before
+ *   (multi-day events); sent on day 2 and later only, as `previousDayId`.
  */
 
 /**
@@ -150,6 +152,9 @@ export function participantData(p, results, combined = null) {
     for (const f of COMBINED_FIELDS) data[f] = combined[f] ?? 0;
     data.dayBestMs = [...(combined.dayBestsMs ?? [])];
     data.dayBestPaxMs = [...(combined.dayBestsPaxMs ?? [])];
+    // Live follows these links to find an earlier day's drivers who didn't come back, which the
+    // combined board lists too (sync-protocol "Multi-day events").
+    data.previousDayId = p.previousDayParticipantId ?? null;
   }
   return data;
 }
