@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { appendFile, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, zip, zipSync } from 'fflate';
 import { changeLogOf } from '../db/changeLog.js';
 import { schemaVersion } from '../db/migrate.js';
 import { clubsRepo } from '../db/repos/clubs.js';
@@ -71,6 +71,23 @@ export function localDate(ms) {
   const d = new Date(ms);
   const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Zips without holding up the server: fflate compresses on a worker thread made from its own
+ * code (no module to load, so it runs in the single executable too). Where no worker can start,
+ * it zips here instead.
+ * @param {Record<string, Uint8Array>} files
+ * @returns {Promise<Uint8Array>}
+ */
+function zipAside(files) {
+  return new Promise((resolve) => {
+    try {
+      zip(files, { level: 6 }, (err, out) => resolve(err ? zipSync(files, { level: 6 }) : out));
+    } catch {
+      resolve(zipSync(files, { level: 6 }));
+    }
+  });
 }
 
 /**
@@ -142,10 +159,33 @@ export function createRecordingService({
   /** Whether `event` records today (decisions 1 and 5: on unless switched off, event day only). */
   /** @param {import('../db/repos/events.js').Event} event */
   function wanted(event) {
-    if (event.recording === 'off' || event.resultsSettled) return false;
+    if (event.resultsSettled || switchedOff(event)) return false;
     if (event.date !== localDate(clock())) return false;
-    const club = clubs.getById(event.clubId);
-    return Boolean(club) && club?.settings.recordEventDays !== false;
+    return Boolean(clubs.getById(event.clubId));
+  }
+
+  /** Whether the event's or its club's switch says not to record. */
+  /** @param {import('../db/repos/events.js').Event} event */
+  function switchedOff(event) {
+    return (
+      event.recording === 'off' || clubs.getById(event.clubId)?.settings.recordEventDays === false
+    );
+  }
+
+  /** Days whose finished parts were already removed after a switch went off. */
+  const cleared = new Set();
+
+  /**
+   * Removes the finished parts of an event's day (one packed before a restart): a switch turned
+   * off throws away all that was recorded of the event that day, not just the part going on.
+   * @param {number} eventId
+   * @param {string} date
+   */
+  function removeDayParts(eventId, date) {
+    cleared.add(`${eventId}@${date}`);
+    for (const f of list()) {
+      if (f.eventId === eventId && f.date === date) rmSync(path.join(dir, f.name), { force: true });
+    }
   }
 
   /** @param {string} base */
@@ -172,10 +212,18 @@ export function createRecordingService({
     // Checked on every input, so a switch turned off a moment ago is already obeyed.
     if (!event || !wanted(event)) {
       if (current) checkStillWanted(current);
+      else if (event && switchedOff(event)) {
+        const today = localDate(clock());
+        if (event.date === today && !cleared.has(`${eventId}@${today}`)) {
+          removeDayParts(eventId, today);
+        }
+      }
       return null;
     }
     const date = localDate(clock());
     if (current && current.date === date) return current;
+    // Recording again: a switch turned off later must remove the new parts too.
+    cleared.delete(`${eventId}@${date}`);
     if (current) void stopRecording(current, 'midnight');
     if (refused.has(`${eventId}@${date}`)) return null;
     try {
@@ -406,6 +454,7 @@ export function createRecordingService({
     if (reason === 'switched off') {
       // Someone said not to record this event: what was recorded of it today goes too.
       discard(rec);
+      removeDayParts(rec.eventId, rec.date);
       return;
     }
     active.delete(rec.eventId);
@@ -447,7 +496,7 @@ export function createRecordingService({
     files['inputs.jsonl'] ??= new Uint8Array();
     // Written under another name first: list() must never see a half-written file.
     const file = path.join(dir, name + RECORDING_EXT);
-    await writeFile(`${file}.tmp`, zipSync(files, { level: 6 }));
+    await writeFile(`${file}.tmp`, await zipAside(files));
     await rename(`${file}.tmp`, file);
     await rm(partDir, { recursive: true, force: true });
   }
@@ -683,6 +732,16 @@ export function createRecordingService({
     },
 
     /**
+     * Where a finished recording is on disk, by name, or null when there is none of that name
+     * (a download sends the file from there rather than holding it in memory).
+     * @param {string} name
+     * @returns {string | null}
+     */
+    fileOf(name) {
+      return list().some((f) => f.name === name) ? path.join(dir, name) : null;
+    },
+
+    /**
      * A copy of today's recording of an event while it goes on, as a `.axtrec`: the inputs
      * written so far, and the event as it is now as the end (an input still on its way may
      * already show in it). The recording carries on.
@@ -719,7 +778,7 @@ export function createRecordingService({
       }
       const digest = digestOf(rec.eventId);
       if (digest) files['end.json'] = strToU8(canonicalJson(digest));
-      return { name: rec.name + RECORDING_EXT, bytes: zipSync(files, { level: 6 }) };
+      return { name: rec.name + RECORDING_EXT, bytes: await zipAside(files) };
     },
 
     /**

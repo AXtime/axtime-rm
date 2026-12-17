@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
@@ -12,6 +14,24 @@ import { parseBody } from './validate.js';
 
 /** A recording's file name, as the recorder makes them. */
 const NAME = /^event-\d+-\d{4}-\d{2}-\d{2}(-\d+)?\.axtrec$/;
+
+/**
+ * Sends a file from disk as it is read. Gone meanwhile (the keep limits) is a 404.
+ * @param {import('express').Response} res
+ * @param {string} file
+ * @returns {Promise<void>}
+ */
+function sendFile(res, file) {
+  return new Promise((resolve, reject) => {
+    res.sendFile(path.resolve(file), { dotfiles: 'allow' }, (err) => {
+      if (!err) resolve();
+      else if (res.headersSent) resolve();
+      else if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') {
+        reject(new HttpError('not_found', 'No such recording'));
+      } else reject(err);
+    });
+  });
+}
 
 /**
  * Event-day recordings on the event page and Server settings (phase-17 P17.6): the list,
@@ -60,31 +80,54 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
   };
 
   /**
-   * A recording of this event by name: a finished one, or today's while it goes on.
+   * A recording of this event by name: today's while it goes on (zipped now), or a finished one
+   * (read only when its bytes are needed: a download sends the file).
    * @param {import('express').Request} req
-   * @returns {Promise<{ name: string, bytes: Uint8Array, inProgress?: boolean }>}
+   * @returns {Promise<{ name: string, bytes?: Uint8Array, file?: string, inProgress?: boolean }>}
    */
   async function recordingOf(req) {
     const event = eventOf(req);
     const name = String(req.params.name);
     const mine = NAME.test(name) && name.startsWith(`event-${event.id}-`);
     if (mine) {
-      const current = await recorder.current(event.id);
-      if (current && current.name === name) return { ...current, inProgress: true };
-      const bytes = await recorder.read(name);
-      if (bytes) return { name, bytes };
+      const live = recorder.status().recording.find((r) => r.eventId === event.id);
+      if (live && `${live.name}.axtrec` === name) {
+        const current = await recorder.current(event.id);
+        if (current && current.name === name) return { ...current, inProgress: true };
+      }
+      const file = recorder.fileOf(name);
+      if (file) return { name, file };
     }
     throw new HttpError('not_found', 'No such recording');
   }
 
   /**
+   * A recording's bytes.
+   * @param {{ bytes?: Uint8Array, file?: string }} rec
+   * @returns {Promise<Uint8Array>}
+   */
+  async function bytesOf(rec) {
+    if (rec.bytes) return rec.bytes;
+    try {
+      return new Uint8Array(await readFile(/** @type {string} */ (rec.file)));
+    } catch {
+      // Removed meanwhile (the keep limits, a switch).
+      throw new HttpError('not_found', 'No such recording');
+    }
+  }
+
+  /** @param {Uint8Array} bytes */
+  const asBuffer = (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  /**
    * The anonymized copy, made off the server's thread. A refusal (the leak check, a column with
    * no rule, a broken file) is a 409 with a message a person can act on.
-   * @param {{ name: string, bytes: Uint8Array }} rec
+   * @param {{ name: string, bytes?: Uint8Array, file?: string }} rec
    */
   async function anonymized(rec) {
+    const bytes = await bytesOf(rec);
     try {
-      return await anonymizeInHelper(rec.bytes);
+      return await anonymizeInHelper(bytes);
     } catch (err) {
       if (err instanceof AnonymizeError) throw new HttpError('conflict', err.message);
       throw err;
@@ -128,7 +171,9 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
     const rec = await recordingOf(req);
     record(req, 'download', { name: rec.name });
     res.attachment(rec.name);
-    res.type('application/zip').send(Buffer.from(rec.bytes));
+    res.type('application/zip');
+    if (rec.bytes) res.send(asBuffer(rec.bytes));
+    else await sendFile(res, /** @type {string} */ (rec.file));
   });
 
   router.get('/events/:eventId/recordings/:name/anonymized', manageEvent, async (req, res) => {
@@ -136,7 +181,7 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
     const bytes = await anonymized(rec);
     record(req, 'download_anonymized', { name: rec.name });
     res.attachment(rec.name.replace(/\.axtrec$/, '-anonymized.axtrec'));
-    res.type('application/zip').send(Buffer.from(bytes));
+    res.type('application/zip').send(asBuffer(bytes));
   });
 
   router.post('/events/:eventId/recordings/:name/send', manageEvent, async (req, res) => {

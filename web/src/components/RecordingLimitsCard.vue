@@ -43,9 +43,18 @@ async function save() {
   if (!Number.isInteger(k) || k < 1 || k > 500) fields.value.keep = 'Enter 1 to 500';
   if (!Number.isInteger(m) || m < 10 || m > 100_000) fields.value.maxMb = 'Enter 10 to 100,000 MB';
   if (Object.keys(fields.value).length > 0) return;
-  // Lower limits remove the oldest recordings at once, for good: say so first.
-  const now = limits.value;
-  if (now && now.count > 0 && (k < now.count || m * 1024 * 1024 < now.bytes)) {
+  // Lower limits remove the oldest recordings at once, for good: say so first, counting what's
+  // there now (recordings made since the page opened too). If that can't be read, don't save.
+  /** @type {import('../api/recordings.js').RecordingLimits} */
+  let now;
+  try {
+    now = await api.getRecordingLimits();
+    limits.value = now;
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+    return;
+  }
+  if (now.count > 0 && (k < now.count || m * 1024 * 1024 < now.bytes)) {
     const ok = await confirm.ask({
       title: 'Remove old recordings?',
       message:
