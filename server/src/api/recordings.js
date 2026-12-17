@@ -4,8 +4,8 @@ import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { AnonymizeError, anonymizeInHelper } from '../services/anonymizeProcess.js';
 import { RECORDING_CONSENT_TEXT } from '../services/captureSend.js';
-import { anonymizeRecording, LeakError } from '../services/recordingExport.js';
 import { HttpError } from './errors.js';
 import { MarkSchema, RecordingLimitsSchema, SendRecordingSchema } from './schemas/recordings.js';
 import { parseBody } from './validate.js';
@@ -62,7 +62,7 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
   /**
    * A recording of this event by name: a finished one, or today's while it goes on.
    * @param {import('express').Request} req
-   * @returns {Promise<{ name: string, bytes: Uint8Array }>}
+   * @returns {Promise<{ name: string, bytes: Uint8Array, inProgress?: boolean }>}
    */
   async function recordingOf(req) {
     const event = eventOf(req);
@@ -70,19 +70,23 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
     const mine = NAME.test(name) && name.startsWith(`event-${event.id}-`);
     if (mine) {
       const current = await recorder.current(event.id);
-      if (current && current.name === name) return current;
+      if (current && current.name === name) return { ...current, inProgress: true };
       const bytes = await recorder.read(name);
       if (bytes) return { name, bytes };
     }
     throw new HttpError('not_found', 'No such recording');
   }
 
-  /** @param {{ name: string, bytes: Uint8Array }} rec */
-  function anonymized(rec) {
+  /**
+   * The anonymized copy, made off the server's thread. A refusal (the leak check, a column with
+   * no rule, a broken file) is a 409 with a message a person can act on.
+   * @param {{ name: string, bytes: Uint8Array }} rec
+   */
+  async function anonymized(rec) {
     try {
-      return anonymizeRecording(rec.bytes);
+      return await anonymizeInHelper(rec.bytes);
     } catch (err) {
-      if (err instanceof LeakError) throw new HttpError('conflict', err.message);
+      if (err instanceof AnonymizeError) throw new HttpError('conflict', err.message);
       throw err;
     }
   }
@@ -129,7 +133,7 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
 
   router.get('/events/:eventId/recordings/:name/anonymized', manageEvent, async (req, res) => {
     const rec = await recordingOf(req);
-    const bytes = anonymized(rec);
+    const bytes = await anonymized(rec);
     record(req, 'download_anonymized', { name: rec.name });
     res.attachment(rec.name.replace(/\.axtrec$/, '-anonymized.axtrec'));
     res.type('application/zip').send(Buffer.from(bytes));
@@ -139,7 +143,15 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
     const body = parseBody(SendRecordingSchema, req.body);
     if (!sender) throw new HttpError('not_found', 'No such recording');
     const rec = await recordingOf(req);
-    const bytes = anonymized(rec);
+    if (rec.inProgress) {
+      // A copy of a day still going on would leave the developers without the rest of it, and
+      // its receipt would show on the finished day.
+      throw new HttpError(
+        'conflict',
+        'Today’s recording is still going. Send it once the day has ended, or download the anonymized copy now.',
+      );
+    }
+    const bytes = await anonymized(rec);
     let receipt;
     try {
       receipt = await sender.sendRecording(rec.name, bytes, { club: body.club, note: body.note });

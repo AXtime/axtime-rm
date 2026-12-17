@@ -24,6 +24,8 @@ export { CONSENT_TEXT, EVENT_CONSENT_TEXT, RECORDING_CONSENT_TEXT };
 export const MAX_SEND_BYTES = 5 * 1024 * 1024;
 /** live.axti.me's limit for an event-day recording (sync-protocol "Timer captures"). */
 export const MAX_RECORDING_SEND_BYTES = 10 * 1024 * 1024;
+/** Up to 10 MB on a slow event-site link: live waits 4 minutes for the body, so RM does too. */
+export const RECORDING_SEND_TIMEOUT_MS = 4 * 60 * 1000;
 export const SEND_TIMEOUT_MS = 30_000;
 
 /**
@@ -253,9 +255,16 @@ export function createCaptureSender({
    * @param {{ mode: 'guided' | 'live' | 'event-day' | 'recording', timer: string, club?: string, note?: string }} about
    * @param {string} receiptName
    * @param {number} [maxBytes]
+   * @param {number} [timeoutMs]
    * @returns {Promise<{ id: string, sentAt: string }>}
    */
-  async function upload(zip, about, receiptName, maxBytes = MAX_SEND_BYTES) {
+  async function upload(
+    zip,
+    about,
+    receiptName,
+    maxBytes = MAX_SEND_BYTES,
+    timeoutMs = SEND_TIMEOUT_MS,
+  ) {
     if (!enabled)
       throw new Error(
         'Sending to live.axti.me is turned off on this computer. Download the zip instead.',
@@ -278,7 +287,7 @@ export function createCaptureSender({
         method: 'POST',
         headers,
         body: zip,
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new Error(
@@ -408,6 +417,7 @@ export function createCaptureSender({
         { mode: 'recording', timer: '', club: about.club, note: about.note },
         recordingSentFile(name),
         MAX_RECORDING_SEND_BYTES,
+        RECORDING_SEND_TIMEOUT_MS,
       );
     },
   };

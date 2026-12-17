@@ -205,7 +205,9 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
   - Today's recording can be downloaded (and sent) while it goes on: the inputs written so far with the event as it is now as the end (`stoppedBy: "in progress"`).
   - Downloads go through `fetch` on the card, so a leak-check refusal shows as a message instead of a downloaded error page.
   - Send uploads a zip holding the one anonymized `.axtrec` with `X-Capture-Mode: recording` (10 MB), and keeps the receipt as `captures/recording-<name>.sent.json`.
-  - The anonymizing runs on the server's thread when someone presses a download or Send. On a big club's day that can take a moment, during which timing waits; a helper process can take it over later if it proves slow on a Pi.
+  - The anonymizing runs in a helper process (the hidden `axtime anonymize-recording` command, `services/anonymizeProcess.js`, one at a time), so a big club's day never holds up timing; a leak found there comes back as 409 with the paths only.
+  - Send refuses today's recording while it is still going (409): it can be downloaded mid-day, but only a finished day goes to live. Send waits up to 4 minutes, matching live's own limit.
+  - Lowering the Server settings limits below what this computer already keeps asks first, since the oldest recordings are removed at once.
 - **Tests:** API tests; Playwright smoke path: run a few demo timer runs, download the anonymized recording, check it replays **same**.
 
 ### P17.7 — Recordings as tests

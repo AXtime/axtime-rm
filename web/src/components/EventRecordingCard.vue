@@ -192,7 +192,7 @@ async function send() {
         <div class="file-actions">
           <button class="btn" type="button" :disabled="downloading !== ''" @click="download(api.downloadUrl(eventId, row.name), row.name)">Download</button>
           <button class="btn" type="button" :disabled="downloading !== ''" data-testid="event-recording-anonymized" @click="download(api.anonymizedUrl(eventId, row.name), row.name.replace(/\.axtrec$/, '-anonymized.axtrec'))">Download anonymized</button>
-          <button v-if="data.canSend" class="btn" type="button" @click="openSend(row.name)">Send to AXti.me</button>
+          <button v-if="data.canSend && !row.live" class="btn" type="button" @click="openSend(row.name)">Send to AXti.me</button>
         </div>
         <p v-if="row.sent" class="muted small">
           Sent {{ new Date(row.sent.sentAt).toLocaleString() }}, receipt <span class="mono">{{ row.sent.id }}</span>

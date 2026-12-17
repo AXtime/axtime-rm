@@ -2,6 +2,7 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import * as api from '../api/recordings.js';
+import { useConfirmStore } from '../stores/confirm.js';
 import { useToastsStore } from '../stores/toasts.js';
 import FormField from './FormField.vue';
 
@@ -9,6 +10,7 @@ import FormField from './FormField.vue';
 // and how much room they may take. The oldest go first once either is reached.
 
 const toasts = useToastsStore();
+const confirm = useConfirmStore();
 /** @type {import('vue').Ref<import('../api/recordings.js').RecordingLimits | null>} */
 const limits = ref(null);
 const keep = ref('');
@@ -41,6 +43,17 @@ async function save() {
   if (!Number.isInteger(k) || k < 1 || k > 500) fields.value.keep = 'Enter 1 to 500';
   if (!Number.isInteger(m) || m < 10 || m > 100_000) fields.value.maxMb = 'Enter 10 to 100,000 MB';
   if (Object.keys(fields.value).length > 0) return;
+  // Lower limits remove the oldest recordings at once, for good: say so first.
+  const now = limits.value;
+  if (now && now.count > 0 && (k < now.count || m * 1024 * 1024 < now.bytes)) {
+    const ok = await confirm.ask({
+      title: 'Remove old recordings?',
+      message:
+        'With these limits, the oldest recordings on this computer are removed now, and can’t be brought back. Download any you still need first.',
+      confirmLabel: 'Save and remove',
+    });
+    if (!ok) return;
+  }
   busy.value = true;
   try {
     show(await api.setRecordingLimits({ keep: k, maxMb: m }));

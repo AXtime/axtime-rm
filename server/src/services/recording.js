@@ -686,20 +686,29 @@ export function createRecordingService({
       if (!rec) return null;
       await flushRecording(rec);
       await rec.writing;
+      // It may have stopped meanwhile (midnight, a switch): then it's a finished file, or gone.
+      if (active.get(eventId) !== rec || rec.stopping) return null;
       /** @type {Record<string, Uint8Array>} */
-      const files = {
-        'manifest.json': strToU8(
-          JSON.stringify(
-            manifestOf(rec, { stoppedAt: clock(), stoppedBy: 'in progress' }),
-            null,
-            2,
+      let files;
+      try {
+        const inputsFile = path.join(rec.dir, 'inputs.jsonl');
+        files = {
+          'manifest.json': strToU8(
+            JSON.stringify(
+              manifestOf(rec, { stoppedAt: clock(), stoppedBy: 'in progress' }),
+              null,
+              2,
+            ),
           ),
-        ),
-        'start.db': new Uint8Array(await readFile(path.join(rec.dir, 'start.db'))),
-        'inputs.jsonl': existsSync(path.join(rec.dir, 'inputs.jsonl'))
-          ? new Uint8Array(await readFile(path.join(rec.dir, 'inputs.jsonl')))
-          : new Uint8Array(),
-      };
+          'start.db': new Uint8Array(await readFile(path.join(rec.dir, 'start.db'))),
+          'inputs.jsonl': existsSync(inputsFile)
+            ? new Uint8Array(await readFile(inputsFile))
+            : new Uint8Array(),
+        };
+      } catch {
+        // Packed or removed while it was read.
+        return null;
+      }
       const digest = digestOf(rec.eventId);
       if (digest) files['end.json'] = strToU8(canonicalJson(digest));
       return { name: rec.name + RECORDING_EXT, bytes: zipSync(files, { level: 6 }) };

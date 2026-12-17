@@ -163,6 +163,13 @@ export async function runCli(argv, io) {
       runWriterProcess();
       return 0;
     }
+    // Not in the help: anonymizing an event-day recording off the server's thread
+    // (services/anonymizeProcess.js).
+    case 'anonymize-recording': {
+      if (rest.length !== 2) return usage(io, 'anonymize-recording needs an input and an output');
+      const { runAnonymizeCommand } = await import('./services/anonymizeProcess.js');
+      return runAnonymizeCommand(path.resolve(io.cwd, rest[0]), path.resolve(io.cwd, rest[1]));
+    }
     case 'start': {
       if (rest.length > 0) return usage(io, `start takes no arguments`);
       const { main } = await import('./index.js');

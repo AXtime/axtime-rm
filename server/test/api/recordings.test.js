@@ -169,6 +169,8 @@ test('the event page lists, notes, downloads and sends a recording, for the club
   assert.equal((await owner.post(`${base}/${name}/send`, {})).status, 400);
   assert.equal((await owner.post(`${base}/${name}/send`, { consent: false })).status, 400);
   assert.equal((await keeper.post(`${base}/${name}/send`, { consent: true })).status, 403);
+  // Not today's while it goes on: the developers would miss the rest of the day.
+  assert.equal((await owner.post(`${base}/${name}/send`, { consent: true })).status, 409);
   assert.equal(live.received.length, 0);
   await running.recorder.stop();
   const sent = await owner.post(`${base}/${name}/send`, { consent: true, club: 'Home club' });
