@@ -66,7 +66,7 @@ On a Mac, leave out `sudo`. It:
 5. keeps the installed program beside it as `axtime.previous` (`/usr/local/bin/axtime.previous` on a Pi);
 6. installs the new version with its own `install-service` and waits until it answers.
 
-If the new version doesn't start within two minutes, it stops it, restores the backup from step 4 with the old program and starts the old program again, so you are back where you were.
+Once AXti.me is stopped, it keeps going even if you press Ctrl+C or the SSH connection drops, so it never leaves AXti.me half replaced. If the new version doesn't start within two minutes, it stops it, restores the backup from step 4 with the old program and starts the old program again, so you are back where you were.
 
 | To | Run |
 |---|---|

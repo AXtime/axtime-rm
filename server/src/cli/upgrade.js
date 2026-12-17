@@ -16,7 +16,7 @@
 // rule, AGENTS.md §2.2). Windows isn't handled: install-service there can't replace the program
 // that is running it, so Windows keeps the Server settings steps.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -52,8 +52,8 @@ import { LINUX_UNIT, LINUX_USER, MAC_LABEL, programLocation, refusal } from './s
 
 /**
  * Runs a program. `asService` runs it as the Linux service's user (so files it makes in the data
- * folder belong to that user); `show` lets its output go straight to the terminal.
- * @typedef {(cmd: string, args: string[], options?: { asService?: boolean, show?: boolean }) => RunResult} Exec
+ * folder belong to that user); `show` prints its output once it is done.
+ * @typedef {(cmd: string, args: string[], options?: { asService?: boolean, show?: boolean }) => RunResult | Promise<RunResult>} Exec
  */
 
 /**
@@ -62,7 +62,8 @@ import { LINUX_UNIT, LINUX_USER, MAC_LABEL, programLocation, refusal } from './s
  * @property {string | undefined} to The version to install, instead of asking.
  * @property {boolean} yes Don't ask before stopping AXti.me.
  * @property {boolean} stable Leave test versions (pre-releases) out.
- * @property {string | null} dataDir The data folder given with `--data-dir` or AXTIME_DATA_DIR.
+ * @property {string | null} dataDir The data folder given with `--data-dir`, used when the
+ *   service's own can't be read.
  */
 
 /**
@@ -82,6 +83,9 @@ import { LINUX_UNIT, LINUX_USER, MAC_LABEL, programLocation, refusal } from './s
  * @property {(dir: string) => number} freeBytes
  * @property {(ms: number) => Promise<void>} sleep
  * @property {() => number} clock
+ * @property {() => () => void} holdOn From the moment AXti.me is stopped until it runs again, keep
+ *   going through Ctrl+C and a dropped SSH connection, so a half-done swap finishes or rolls back.
+ *   Returns the function that ends it.
  * @property {string} [installedPath] The installed program (default: where install-service puts it).
  * @property {number} [healthTimeoutMs] How long the new version may take to answer.
  * @property {number} [stallTimeoutMs] A download that receives nothing for this long stops.
@@ -232,7 +236,7 @@ export async function runUpgrade(options, io, deps) {
   }
 
   const installedPath = deps.installedPath ?? programLocation(machine);
-  const installedVersion = readVersion(deps, installedPath) ?? deps.runningVersion;
+  const installedVersion = (await readVersion(deps, installedPath)) ?? deps.runningVersion;
 
   // The releases.
   /** @type {Release[]} */
@@ -322,9 +326,27 @@ export async function runUpgrade(options, io, deps) {
     release.assets.find((a) => a.name === 'SHA256SUMS')
   );
 
-  const dataDir = options.dataDir ?? installedDataDir(machine, deps.readFile);
+  // The service's own folder: install-service rewrites the unit with the folder it is given, so
+  // another one would quietly move the service onto other data.
+  const serviceDir = installedDataDir(machine, deps.readFile);
+  if (serviceDir && options.dataDir && path.resolve(options.dataDir) !== path.resolve(serviceDir)) {
+    io.err(
+      `The service uses the data in ${serviceDir}, not ${options.dataDir}. Leave --data-dir out to upgrade it.`,
+    );
+    return 1;
+  }
+  const dataDir = serviceDir ?? options.dataDir;
   if (!dataDir) {
-    io.err(`Could not tell which data folder the service uses. Add --data-dir <folder>.`);
+    io.err('Could not tell which data folder the service uses. Add --data-dir <folder>.');
+    return 1;
+  }
+  // Read before anything stops: the wait for the new version needs the port.
+  /** @type {{ host: string, port: number }} */
+  let config;
+  try {
+    config = deps.config(dataDir);
+  } catch (err) {
+    io.err(`Could not read the settings in ${dataDir}: ${messageOf(err)}`);
     return 1;
   }
 
@@ -343,7 +365,6 @@ export async function runUpgrade(options, io, deps) {
   chmodSync(work, 0o755);
   try {
     return await install({
-      options,
       io,
       deps,
       release,
@@ -351,6 +372,7 @@ export async function runUpgrade(options, io, deps) {
       sums,
       work,
       dataDir,
+      config,
       installedPath,
       installedVersion,
       target,
@@ -381,7 +403,6 @@ function findRelease(wanted, releases, installedVersion, target) {
 /**
  * Steps 1 to 6, in a work folder that the caller deletes afterwards.
  * @param {object} input
- * @param {UpgradeOptions} input.options
  * @param {{ out: (text: string) => void, err: (text: string) => void }} input.io
  * @param {UpgradeDeps} input.deps
  * @param {Release} input.release
@@ -389,6 +410,7 @@ function findRelease(wanted, releases, installedVersion, target) {
  * @param {import('../domain/updates/releases.js').ReleaseAsset} input.sums
  * @param {string} input.work
  * @param {string} input.dataDir
+ * @param {{ host: string, port: number }} input.config
  * @param {string} input.installedPath
  * @param {string} input.installedVersion
  * @param {string} input.target
@@ -402,6 +424,7 @@ async function install({
   sums,
   work,
   dataDir,
+  config,
   installedPath,
   installedVersion,
   target,
@@ -423,7 +446,7 @@ async function install({
   io.out('OK  Downloaded, and it matches the release’s SHA256SUMS');
 
   // 2. Unpack and try it.
-  const unpacked = exec('tar', ['-xf', archive, '--no-same-owner', '-C', work]);
+  const unpacked = await exec('tar', ['-xf', archive, '--no-same-owner', '-C', work]);
   const newProgram = path.join(work, releaseFolderName(release.version, target), 'axtime');
   if (unpacked.status !== 0 || !existsSync(newProgram)) {
     io.err(
@@ -431,7 +454,7 @@ async function install({
     );
     return 1;
   }
-  const newVersion = readVersion(deps, newProgram);
+  const newVersion = await readVersion(deps, newProgram);
   if (newVersion !== release.version) {
     io.err(
       `The new program doesn't run on this computer (it said ${JSON.stringify(newVersion)}).\nNothing was changed.`,
@@ -440,10 +463,18 @@ async function install({
   }
   // The new version's health report reads the database without changing it. One that can't open
   // it (a database changed by a newer version) says so, and nothing is stopped.
-  const doctor = exec(newProgram, ['doctor', ...dirArgs], { asService: true });
+  const doctor = await exec(newProgram, ['doctor', ...dirArgs], { asService: true });
   if (/newer than this version knows/.test(doctor.stdout)) {
     io.err(
       `${release.version} can't open this database: a newer version has changed it. Nothing was changed.\nTo go back that far, restore a backup made before the upgrade (${GUIDE}#going-back-to-the-old-version).`,
+    );
+    return 1;
+  }
+  // Any other failure to read the settings or the database (or no report at all) stops here too;
+  // other FAIL lines (a timer port, say) are not about this.
+  if (doctor.status === null || /^FAIL\s+(Configuration|Database)\b/m.test(doctor.stdout)) {
+    io.err(
+      `${release.version} couldn't check the data in ${dataDir}, so nothing was changed. Its report:\n${(doctor.stdout || doctor.stderr).trim()}`,
     );
     return 1;
   }
@@ -451,68 +482,81 @@ async function install({
 
   // 3. Stop, and back up with the installed program.
   const { stop, start } = serviceCommands(machine);
-  const stopped = exec(stop[0], stop.slice(1));
-  if (stopped.status !== 0 && machine.platform === 'linux') {
-    io.err(`Could not stop AXti.me: ${stopped.stderr.trim()}\nNothing was changed.`);
-    return 1;
-  }
-  io.out('OK  Stopped AXti.me');
-  const backup = exec(installedPath, ['backup', ...dirArgs], { asService: true });
-  const backupFile = /Backup written to (.+?)(?: \(also kept as .*\))?$/m.exec(backup.stdout)?.[1];
-  if (backup.status !== 0 || !backupFile) {
-    exec(start[0], start.slice(1));
-    io.err(
-      `The backup failed, so nothing was changed and AXti.me was started again:\n${(backup.stderr || backup.stdout).trim()}`,
-    );
-    return 1;
-  }
-  io.out(`OK  Backup: ${backupFile}`);
-
-  // 4. Keep the installed program.
-  const previous = `${installedPath}.previous`;
+  const endHold = deps.holdOn();
   try {
-    copyFileSync(installedPath, previous);
-    chmodSync(previous, 0o755);
-  } catch (err) {
-    exec(start[0], start.slice(1));
-    io.err(
-      `Could not keep a copy of the installed program: ${messageOf(err)}\nNothing was changed and AXti.me was started again.`,
-    );
+    return await swap();
+  } finally {
+    endHold();
+  }
+
+  async function swap() {
+    const stopped = await exec(stop[0], stop.slice(1));
+    if (stopped.status !== 0 && machine.platform === 'linux') {
+      await exec(start[0], start.slice(1));
+      io.err(`Could not stop AXti.me: ${stopped.stderr.trim()}\nNothing was changed.`);
+      return 1;
+    }
+    io.out('OK  Stopped AXti.me');
+    const backup = await exec(installedPath, ['backup', ...dirArgs], { asService: true });
+    const backupFile = /Backup written to (.+?)(?: \(also kept as .*\))?$/m.exec(
+      backup.stdout,
+    )?.[1];
+    if (backup.status !== 0 || !backupFile) {
+      await exec(start[0], start.slice(1));
+      io.err(
+        `The backup failed, so nothing was changed and AXti.me was started again:\n${(backup.stderr || backup.stdout).trim()}`,
+      );
+      return 1;
+    }
+    io.out(`OK  Backup: ${backupFile}`);
+
+    // 4. Keep the installed program.
+    const previous = `${installedPath}.previous`;
+    try {
+      copyFileSync(installedPath, previous);
+      chmodSync(previous, 0o755);
+    } catch (err) {
+      await exec(start[0], start.slice(1));
+      io.err(
+        `Could not keep a copy of the installed program: ${messageOf(err)}\nNothing was changed and AXti.me was started again.`,
+      );
+      return 1;
+    }
+    io.out(`OK  Kept ${installedVersion} as ${previous}`);
+
+    // 5. Install the new one.
+    io.out(`\nInstalling ${release.version}:`);
+    const installed = await exec(newProgram, ['install-service', '--data-dir', dataDir], {
+      show: true,
+    });
+
+    // 6. Wait for it.
+    if (installed.status === 0 && (await answers(deps, config, release.version))) {
+      io.out(
+        `\nDone: AXti.me ${release.version} is running.\nThe backup from just before is ${backupFile}\nThe old program is kept as ${previous}; to go back, see ${GUIDE}#going-back-to-the-old-version`,
+      );
+      return 0;
+    }
+
+    io.err(`\n${release.version} didn't start. Putting ${installedVersion} back…`);
+    await exec(stop[0], stop.slice(1));
+    const restored = await exec(previous, ['restore', backupFile, ...dirArgs], { asService: true });
+    const back = await exec(previous, ['install-service', '--data-dir', dataDir], { show: true });
+    if (
+      restored.status === 0 &&
+      back.status === 0 &&
+      (await answers(deps, config, installedVersion))
+    ) {
+      io.err(
+        `${installedVersion} is running again, with the data from just before. The log of the failed start is in ${path.join(dataDir, 'logs')}.`,
+      );
+    } else {
+      io.err(
+        `Putting ${installedVersion} back didn't work either${restored.status === 0 ? '' : ` (restore: ${(restored.stderr || restored.stdout).trim()})`}.\nThe backup is ${backupFile} and the old program ${previous}: follow ${GUIDE}#going-back-to-the-old-version, or ask for help with the output of: axtime doctor${machine.platform === 'linux' ? ' --service' : ''}`,
+      );
+    }
     return 1;
   }
-  io.out(`OK  Kept ${installedVersion} as ${previous}`);
-
-  // 5. Install the new one.
-  io.out(`\nInstalling ${release.version}:`);
-  const installed = exec(newProgram, ['install-service', '--data-dir', dataDir], { show: true });
-
-  // 6. Wait for it.
-  const config = deps.config(dataDir);
-  if (installed.status === 0 && (await answers(deps, config, release.version))) {
-    io.out(
-      `\nDone: AXti.me ${release.version} is running.\nThe backup from just before is ${backupFile}\nThe old program is kept as ${previous}; to go back, see ${GUIDE}#going-back-to-the-old-version`,
-    );
-    return 0;
-  }
-
-  io.err(`\n${release.version} didn't start. Putting ${installedVersion} back…`);
-  exec(stop[0], stop.slice(1));
-  const restored = exec(previous, ['restore', backupFile, ...dirArgs], { asService: true });
-  const back = exec(previous, ['install-service', '--data-dir', dataDir], { show: true });
-  if (
-    restored.status === 0 &&
-    back.status === 0 &&
-    (await answers(deps, config, installedVersion))
-  ) {
-    io.err(
-      `${installedVersion} is running again, with the data from just before. The log of the failed start is in ${path.join(dataDir, 'logs')}.`,
-    );
-  } else {
-    io.err(
-      `Putting ${installedVersion} back didn't work either${restored.status === 0 ? '' : ` (restore: ${(restored.stderr || restored.stdout).trim()})`}.\nThe backup is ${backupFile} and the old program ${previous}: follow ${GUIDE}#going-back-to-the-old-version, or ask for help with the output of: axtime doctor${machine.platform === 'linux' ? ' --service' : ''}`,
-    );
-  }
-  return 1;
 }
 
 /** @param {string} version */
@@ -529,9 +573,9 @@ function githubHeaders(version) {
  * @param {UpgradeDeps} deps
  * @param {string} program
  */
-function readVersion(deps, program) {
+async function readVersion(deps, program) {
   if (!existsSync(program)) return null;
-  const done = deps.exec(program, ['--version']);
+  const done = await deps.exec(program, ['--version']);
   const word = done.status === 0 ? done.stdout.trim().split(/\s+/)[0] : '';
   return word && parseVersion(word) ? word : null;
 }
@@ -639,10 +683,19 @@ async function answers(deps, config, version) {
   return false;
 }
 
+/** Writes to the terminal, if there still is one. @param {string} text */
+function safeWrite(text) {
+  try {
+    process.stdout.write(text);
+  } catch {
+    // The terminal is gone (SSH dropped).
+  }
+}
+
 /**
  * The real machine: runs programs, asks in the terminal, reads files.
  * @param {Machine} machine
- * @returns {Pick<UpgradeDeps, 'exec' | 'ask' | 'readFile' | 'tmpDir' | 'freeBytes' | 'sleep' | 'clock' | 'fetch'>}
+ * @returns {Pick<UpgradeDeps, 'exec' | 'holdOn' | 'ask' | 'readFile' | 'tmpDir' | 'freeBytes' | 'sleep' | 'clock' | 'fetch'>}
  */
 export function realDeps(machine) {
   /** @type {{ uid: number, gid: number } | null | undefined} */
@@ -658,18 +711,43 @@ export function realDeps(machine) {
     return serviceUser;
   };
   return {
+    // Children get their own process group and pipes, not the terminal: Ctrl+C or a dropped SSH
+    // connection then can't kill an install-service halfway (see holdOn).
     exec(cmd, args, { asService = false, show = false } = {}) {
       const user = asService && machine.platform === 'linux' ? ids() : null;
-      const done = spawnSync(cmd, args, {
-        encoding: 'utf8',
-        stdio: ['ignore', show ? 'inherit' : 'pipe', show ? 'inherit' : 'pipe'],
-        ...(user ? { uid: user.uid, gid: user.gid } : {}),
-        maxBuffer: 16 * 1024 * 1024,
+      return new Promise((resolve) => {
+        /** @type {Buffer[]} */
+        const out = [];
+        /** @type {Buffer[]} */
+        const err = [];
+        const child = spawn(cmd, args, {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          detached: true,
+          ...(user ? { uid: user.uid, gid: user.gid } : {}),
+        });
+        child.stdout.on('data', (b) => out.push(b));
+        child.stderr.on('data', (b) => err.push(b));
+        child.on('error', (e) => resolve({ status: null, stdout: '', stderr: messageOf(e) }));
+        child.on('close', (status) => {
+          const stdout = Buffer.concat(out).toString('utf8');
+          const stderr = Buffer.concat(err).toString('utf8');
+          if (show) safeWrite(`${stdout}${stderr}`);
+          resolve({ status, stdout, stderr });
+        });
       });
-      return {
-        status: done.error ? null : done.status,
-        stdout: done.stdout ?? '',
-        stderr: done.stderr ?? (done.error ? messageOf(done.error) : ''),
+    },
+    holdOn() {
+      const ignore = () => {
+        safeWrite('\nStill working: AXti.me must not be left half replaced. Please wait.\n');
+      };
+      const signals = /** @type {const} */ (['SIGINT', 'SIGHUP', 'SIGTERM']);
+      for (const sig of signals) process.on(sig, ignore);
+      // A terminal that went away makes writes fail; carry on without it.
+      const quiet = () => {};
+      process.stdout.on('error', quiet);
+      process.stderr.on('error', quiet);
+      return () => {
+        for (const sig of signals) process.off(sig, ignore);
       };
     },
     async ask(question) {

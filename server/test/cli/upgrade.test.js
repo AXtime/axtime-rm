@@ -186,6 +186,10 @@ function aPi(over = {}) {
     },
     clock: () => now,
     installedPath,
+    holdOn: () => {
+      calls.push('(hold on)');
+      return () => calls.push('(let go)');
+    },
     healthTimeoutMs: 5000,
   };
   const io = {
@@ -204,9 +208,11 @@ test('upgrade downloads, checks, backs up, keeps the old program and installs th
   assert.deepEqual(pi.calls, [
     `tar -xf axtime-3.0.0-alpha.7-linux-arm64.tar.gz --no-same-owner -C ${pi.calls[0]?.split(' -C ')[1]}`,
     'new doctor --data-dir /var/lib/axtime --service [as axtime]',
+    '(hold on)',
     'systemctl stop axtime',
     'installed backup --data-dir /var/lib/axtime --service [as axtime]',
     'new install-service --data-dir /var/lib/axtime',
+    '(let go)',
   ]);
   assert.equal(readFileSync(`${pi.installedPath}.previous`, 'utf8'), 'old program');
   assert.match(pi.out.join('\n'), /Done: AXti\.me 3\.0\.0-alpha\.7 is running/);
@@ -273,9 +279,10 @@ test('a version that cannot open the database is refused before anything stops',
 test('a failed backup starts the old service again and changes nothing', async () => {
   const pi = aPi({ backupStatus: 1 });
   assert.equal(await runUpgrade({ ...base, to: '3.0.0-alpha.7', yes: true }, pi.io, pi.deps), 1);
-  assert.deepEqual(pi.calls.slice(-2), [
+  assert.deepEqual(pi.calls.slice(-3), [
     'installed backup --data-dir /var/lib/axtime --service [as axtime]',
     'systemctl start axtime',
+    '(let go)',
   ]);
   assert.match(pi.err.join('\n'), /disk full/);
 });
@@ -283,11 +290,12 @@ test('a failed backup starts the old service again and changes nothing', async (
 test('a new version that does not start is replaced by the old program and the backup', async () => {
   const pi = aPi({ healthy: (v) => v !== '3.0.0-alpha.7' });
   assert.equal(await runUpgrade({ ...base, to: '3.0.0-alpha.7', yes: true }, pi.io, pi.deps), 1);
-  assert.deepEqual(pi.calls.slice(-4), [
+  assert.deepEqual(pi.calls.slice(-5), [
     'new install-service --data-dir /var/lib/axtime',
     'systemctl stop axtime',
     'previous restore /var/lib/axtime/backups/axtime-1-manual.axtbak --data-dir /var/lib/axtime --service [as axtime]',
     'previous install-service --data-dir /var/lib/axtime',
+    '(let go)',
   ]);
   assert.match(pi.err.join('\n'), /3\.0\.0-alpha\.6 is running again/);
 });
@@ -307,15 +315,40 @@ test('upgrade refuses where it cannot work', async () => {
   }
 });
 
-test('--data-dir wins over the data folder in the unit', async () => {
+test('the data folder is the one in the unit; another --data-dir is refused', async () => {
+  const other = aPi();
+  const opts = { ...base, to: '3.0.0-alpha.7', yes: true, dataDir: '/srv/axtime data' };
+  assert.equal(await runUpgrade(opts, other.io, other.deps), 1);
+  assert.match(other.err.join('\n'), /The service uses the data in \/var\/lib\/axtime/);
+  assert.deepEqual(other.calls, []);
+
+  // Without a readable unit, --data-dir says where the data is.
   const pi = aPi();
-  const code = await runUpgrade(
-    { ...base, to: '3.0.0-alpha.7', yes: true, dataDir: '/srv/axtime data' },
-    pi.io,
-    pi.deps,
-  );
-  assert.equal(code, 0);
+  pi.deps.readFile = () => null;
+  assert.equal(await runUpgrade(opts, pi.io, pi.deps), 0, pi.err.join('\n'));
   assert.ok(pi.calls.includes('new install-service --data-dir /srv/axtime data'));
+});
+
+test('a doctor that cannot read the settings or the database stops before anything stops', async () => {
+  for (const doctor of [
+    'FAIL  Database      file is not a database\n',
+    'FAIL  Configuration  bad JSON\n',
+  ]) {
+    const pi = aPi({ doctor });
+    assert.equal(await runUpgrade({ ...base, to: '3.0.0-alpha.7', yes: true }, pi.io, pi.deps), 1);
+    assert.match(pi.err.join('\n'), /couldn't check the data/);
+    assert.equal(pi.calls.includes('systemctl stop axtime'), false);
+  }
+});
+
+test('settings that cannot be read stop it before the download', async () => {
+  const pi = aPi();
+  pi.deps.config = () => {
+    throw new Error('axtime.config.json is not valid JSON');
+  };
+  assert.equal(await runUpgrade({ ...base, to: '3.0.0-alpha.7', yes: true }, pi.io, pi.deps), 1);
+  assert.match(pi.err.join('\n'), /not valid JSON/);
+  assert.deepEqual(pi.calls, []);
 });
 
 test('installedDataDir reads the systemd unit and the launchd agent', () => {

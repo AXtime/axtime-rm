@@ -286,7 +286,9 @@ export async function runCli(argv, io) {
         import('./project.js'),
       ]);
       const machine = service.probeMachine({ env: io.env, home: os.homedir() });
-      const given = values['data-dir'] || io.env.AXTIME_DATA_DIR;
+      // Only an explicit --data-dir: the service's own folder comes from its unit, never from
+      // whatever AXTIME_DATA_DIR the shell has.
+      const given = values['data-dir'];
       const settings = loadConfig({ env, cwd: io.cwd, write: false });
       return upgrade.runUpgrade(
         {
@@ -306,7 +308,8 @@ export async function runCli(argv, io) {
           apiUrl: settings.updatesUrl,
           repo: GITHUB_REPO,
           config: (dir) => {
-            const c = loadConfig({ env: { ...io.env, AXTIME_DATA_DIR: dir }, write: false });
+            // The service's settings: its config file, not this shell's AXTIME_* variables.
+            const c = loadConfig({ env: { AXTIME_DATA_DIR: dir }, write: false });
             return { host: c.host, port: c.port };
           },
         },
