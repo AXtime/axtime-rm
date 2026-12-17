@@ -160,13 +160,18 @@ export function anonymizeRecording(bytes) {
       }
       if (input.kind === 'change') {
         const changes = readChangeset(new Uint8Array(Buffer.from(input.changeset, 'base64'))).map(
-          (c) =>
-            ANONYMIZE_COLUMNS[c.table]
-              ? withValues(c, {
-                  old: rowValues(c.table, c.old),
-                  new: rowValues(c.table, c.new, c.old),
-                })
-              : c,
+          (c) => {
+            // Fail closed: a table with no rule might hold a person, even one empty at the start.
+            if (!ANONYMIZE_COLUMNS[c.table]) {
+              throw new Error(
+                `No anonymizing rule for ${c.table} (changed at input ${input.seq}).`,
+              );
+            }
+            return withValues(c, {
+              old: rowValues(c.table, c.old),
+              new: rowValues(c.table, c.new, c.old),
+            });
+          },
         );
         /** @param {string} table @param {unknown[] | null} values */
         const asRow = (table, values) =>

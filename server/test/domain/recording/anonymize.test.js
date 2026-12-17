@@ -191,3 +191,47 @@ test('a table with rows and no anonymizing rules is refused', async () => {
     ['event_notes.*', 'members.shoe'],
   );
 });
+
+test("an entry with an out-of-date copy of its member's name gets the member's made-up name", () => {
+  const anon = createAnonymizer();
+  const member = anon.row('members', { id: 7, first_name: 'Ada', last_name: 'Wed' });
+  // The member married and was renamed; the entry still has the old name.
+  const entry = anon.row('participants', {
+    id: 3,
+    member_id: 7,
+    first_name: 'Ada',
+    last_name: 'Single',
+  });
+  assert.deepEqual([entry.first_name, entry.last_name], [member.first_name, member.last_name]);
+  const body = /** @type {any} */ (
+    anon.body({ memberId: 7, firstName: 'Ada', lastName: 'Single', carNumber: '9' })
+  );
+  assert.deepEqual([body.firstName, body.lastName], [member.first_name, member.last_name]);
+});
+
+test("an imported person's old id goes, and long member numbers are looked for", () => {
+  const anon = createAnonymizer();
+  const legacy = '5f1a2b3c4d5e6f7a8b9c0d1e';
+  const row = anon.row('members', {
+    id: 1,
+    first_name: 'Ada',
+    last_name: 'Lane',
+    legacy_id: legacy,
+    club_member_no: '104273',
+  });
+  assert.equal(row.legacy_id, '');
+  assert.equal(row.club_member_no, '');
+  const personal = personalValues({
+    members: [
+      { first_name: 'Ada', last_name: 'Lane', legacy_id: legacy, club_member_no: '104273' },
+    ],
+    participants: [{ first_name: 'Ada', last_name: 'Lane', club_member_no: '12' }],
+    workers: [],
+  });
+  assert.ok(personal.exact.has(legacy));
+  assert.ok(personal.exact.has('104273'));
+  // A short number can't be told from a car number.
+  assert.equal(personal.exact.has('12'), false);
+  assert.equal(findLeaks({ note: { x: '104273' } }, personal).length, 1);
+  assert.equal(findLeaks({ carNumber: '12', rawMs: 104273 }, personal).length, 0);
+});
