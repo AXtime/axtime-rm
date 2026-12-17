@@ -34,7 +34,7 @@ export function createActivityLog({ db, clock = Date.now, log, limits = ACTIVITY
   const repo = activityRepo(db);
   /** @type {ActivityEntry[]} */
   let pending = [];
-  /** Reads per minute, by minute start and a key that keeps visitors and staff apart. */
+  /** Counted lines (reads and the like) of each minute, by what they count. */
   /** @type {Map<string, ActivityEntry>} */
   const reads = new Map();
   let warned = false;
@@ -95,14 +95,22 @@ export function createActivityLog({ db, clock = Date.now, log, limits = ACTIVITY
     },
 
     /**
-     * Counts one successful read in its minute: one line per minute for visitors and one for
-     * staff, with the app of the first read counted.
-     * @param {{ staff: boolean, app?: string, at?: number }} read
+     * Counts one line in its minute instead of writing it: one line per minute for each kind of
+     * thing (who, action, result and, for visitors, address). Visitors' reads, connects and
+     * refusals go this way, so fifty phones, or someone sending junk, can't bury the rest.
+     * @param {{ actor: string, action: string, status?: number | null, ip?: string | null, app?: string, errorCode?: string | null, at?: number }} line
      */
-    countRead({ staff, app = 'unknown', at = clock() }) {
+    count({
+      actor,
+      action,
+      status = null,
+      ip = null,
+      app = 'unknown',
+      errorCode = null,
+      at = clock(),
+    }) {
       const minute = Math.floor(at / MINUTE_MS) * MINUTE_MS;
-      const actor = staff ? 'staff' : 'visitor';
-      const key = `${minute}:${actor}`;
+      const key = JSON.stringify([minute, actor, action, status, ip, errorCode]);
       const entry = reads.get(key);
       if (entry) {
         entry.count += 1;
@@ -115,15 +123,23 @@ export function createActivityLog({ db, clock = Date.now, log, limits = ACTIVITY
         clubId: null,
         eventId: null,
         session: null,
-        ip: null,
+        ip,
         app,
         appVersion: null,
-        action: 'reads',
-        status: 200,
-        errorCode: null,
+        action,
+        status,
+        errorCode,
         ms: null,
         count: 1,
       });
+    },
+
+    /**
+     * Counts one read in its minute: visitors' and staff's apart, by result.
+     * @param {{ staff: boolean, app?: string, at?: number, status?: number }} read
+     */
+    countRead({ staff, app = 'unknown', at = clock(), status = 200 }) {
+      this.count({ actor: staff ? 'staff' : 'visitor', action: 'reads', status, app, at });
     },
 
     /**
@@ -132,7 +148,8 @@ export function createActivityLog({ db, clock = Date.now, log, limits = ACTIVITY
      * @param {ActivityFilter} [filter]
      */
     list(filter) {
-      flush();
+      // The minute still being counted too: a later count in that minute adds another line.
+      flush({ allReads: true });
       return repo.list(filter);
     },
 

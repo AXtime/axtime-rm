@@ -100,8 +100,14 @@ test('writes, refusals and failed sign-ins are logged with who, app and result',
   assert.equal(typeof made.ms, 'number');
 
   const failed = rows.find((r) => r.action === 'POST /auth/login' && r.status === 401);
-  assert.ok(failed, 'a failed sign-in');
-  assert.equal(failed.actor, 'visitor');
+  assert.ok(failed, 'a failed sign-in, counted by address');
+  assert.deepEqual([failed.actor, failed.ip, failed.count], ['visitor', '127.0.0.1', 1]);
+  const signedIn = rows.find((r) => r.action === 'POST /auth/login' && r.actor === 'keeper');
+  assert.ok(signedIn, 'a sign-in names who signed in');
+  assert.deepEqual(
+    [signedIn.status, signedIn.clubId, signedIn.role],
+    [200, club.id, 'time_keeper'],
+  );
 
   // Nothing from a body is kept: not the password tried, not the PIN made.
   const text = JSON.stringify(activity.list({ limit: 500 }));
@@ -118,13 +124,28 @@ test('reads are counted, not logged; a staff read that fails is logged', async (
   activity.stop();
   const rows = activity.list({ limit: 100 });
   assert.equal(rows.filter((r) => r.action.startsWith('GET')).length, 1, 'only the staff 403');
-  const visitorReads = rows.find((r) => r.action === 'reads' && r.actor === 'visitor');
-  assert.ok(visitorReads);
-  assert.equal(visitorReads.count, 4, 'the visitor’s 404 is counted, not logged');
+  const visitorReads = rows.filter((r) => r.action === 'reads' && r.actor === 'visitor');
+  assert.deepEqual(
+    visitorReads.map((r) => [r.status, r.count]).sort(),
+    [
+      [200, 3],
+      [404, 1],
+    ],
+    'the visitor’s 404 is counted with its result, not logged',
+  );
 });
 
-test('live update connections are logged with the app they name', async (t) => {
-  const { url, activity } = await setup(t);
+test('live update connections: visitors counted, staff logged with their club', async (t) => {
+  const { url, club, loginAs, activity } = await setup(t);
+  const keeper = await loginAs('keeper');
+  const staff = connect(url, {
+    transports: ['websocket'],
+    extraHeaders: { cookie: /** @type {string} */ (keeper.cookie) },
+    auth: { client: 'ios/1.0.3' },
+    reconnection: false,
+  });
+  t.after(() => staff.close());
+  await new Promise((resolve) => staff.once('connect', () => resolve(undefined)));
   const socket = connect(url, {
     transports: ['websocket'],
     auth: { client: 'android/2.1.0' },
@@ -136,17 +157,19 @@ test('live update connections are logged with the app they name', async (t) => {
   // The server notices the close a moment later.
   for (let i = 0; i < 50; i++) {
     if (activity.list().some((r) => r.action === 'socket.disconnect')) break;
-    await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   const rows = activity.list();
-  const connected = rows.find((r) => r.action === 'socket.connect');
-  assert.ok(connected);
+  const visitor = rows.find((r) => r.action === 'socket.connect' && r.actor === 'visitor');
+  assert.ok(visitor);
+  assert.deepEqual([visitor.app, visitor.count, visitor.ip], ['android', 1, '127.0.0.1']);
+  assert.ok(rows.some((r) => r.action === 'socket.disconnect' && r.actor === 'visitor'));
+  const tablet = rows.find((r) => r.action === 'socket.connect' && r.actor === 'keeper');
+  assert.ok(tablet, 'a staff socket has its own line');
   assert.deepEqual(
-    [connected.app, connected.appVersion, connected.actor],
-    ['android', '2.1.0', 'visitor'],
+    [tablet.app, tablet.appVersion, tablet.clubId, tablet.role],
+    ['ios', '1.0.3', club.id, 'time_keeper'],
   );
-  assert.ok(rows.some((r) => r.action === 'socket.disconnect' && r.errorCode));
 });
 
 test('the Activity page: owner sees all, club admins their club, others nothing', async (t) => {
@@ -180,6 +203,11 @@ test('the Activity page: owner sees all, club admins their club, others nothing'
   const one = await admin.get('/activity?limit=1');
   assert.equal(one.body.items.length, 1);
   assert.equal(one.body.more, true);
+  const [top] = one.body.items;
+  const next = await admin.get(`/activity?limit=1&beforeAt=${top.at}&beforeId=${top.id}`);
+  assert.equal(next.status, 200);
+  assert.notEqual(next.body.items[0].id, top.id, 'the next page starts after the last line');
+  assert.ok(next.body.items[0].at <= top.at);
 });
 
 test('the CSV leaves addresses out unless asked', async (t) => {

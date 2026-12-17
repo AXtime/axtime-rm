@@ -60,6 +60,12 @@ export function appText({ app, appVersion }) {
  */
 export function actionText({ action, count, eventId }) {
   if (action === 'reads') return `${count} reads`;
+  const times = count > 1 ? ` (${count} times)` : '';
+  return `${actionWords(action, eventId)}${times}`;
+}
+
+/** @param {string} action @param {number | null} eventId */
+function actionWords(action, eventId) {
   if (action === 'socket.connect') return 'Connected (live updates)';
   if (action === 'socket.disconnect') return 'Disconnected (live updates)';
   if (action.startsWith('socket.resync '))

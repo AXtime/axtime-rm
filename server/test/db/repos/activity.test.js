@@ -73,7 +73,10 @@ test('filters by club, event, who, app, problems and time', () => {
   assert.deepEqual(ats({ errorsOnly: true }), [40, 30]);
   assert.deepEqual(ats({ from: 20, to: 40 }), [30, 20]);
   const first = repo.list({ limit: 2 });
-  assert.deepEqual(ats({ beforeId: first[1].id }), [20, 10]);
+  assert.deepEqual(ats({ before: { at: first[1].at, id: first[1].id } }), [20, 10]);
+  // Newest by time, even when an older line is saved later (a minute's counted reads).
+  repo.insertMany([entry({ at: 5 })]);
+  assert.deepEqual(ats({}).slice(-2), [10, 5]);
   db.close();
 });
 

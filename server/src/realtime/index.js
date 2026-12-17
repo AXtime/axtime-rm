@@ -161,16 +161,28 @@ export function attachRealtime(
     limiter.limitJoins(socket, EVENTS.STREAM_JOIN);
     log.debug(`socket connected ${socket.id}`, { address: socket.handshake.address });
     // Who this socket is, for the activity log: the cookie and app as they were at the handshake.
+    const socketAuth = activity
+      ? resolveAuth(socket.request.headers.cookie, { touch: false })
+      : null;
     const who = activity
       ? {
-          ...actorOf(resolveAuth(socket.request.headers.cookie, { touch: false })),
+          ...actorOf(socketAuth),
+          clubId: socketAuth?.clubId ?? null,
+          eventId: socketAuth?.eventId ?? null,
           ip: plainIp(socket.handshake.address),
           ...parseClient(socket.handshake.auth?.client),
         }
       : null;
-    /** @param {string} action @param {Record<string, unknown>} [more] */
+    /**
+     * A line for staff; visitors' connects and drops are counted per minute and address, so a
+     * crowd of phones on weak Wi-Fi can't bury the rest.
+     * @param {string} action
+     * @param {{ eventId?: number, clubId?: number, errorCode?: string }} [more]
+     */
     const note = (action, more = {}) => {
-      if (who) activity?.record({ at: clock(), ...who, action, ...more });
+      if (!who || !activity) return;
+      if (socketAuth) activity.record({ at: clock(), ...who, action, ...more });
+      else activity.count({ actor: 'visitor', action, ip: who.ip, app: who.app, at: clock() });
     };
     note('socket.connect');
     socket.emit(EVENTS.SYSTEM_HELLO, {

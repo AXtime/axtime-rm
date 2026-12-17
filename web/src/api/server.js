@@ -87,6 +87,7 @@ export const removeDownload = () => del('/server/updates/download');
  * @property {string} [app]
  * @property {boolean} [errorsOnly]
  * @property {number} [from]
+ * @property {number} [beforeAt]
  * @property {number} [beforeId]
  * @property {number} [limit]
  */
@@ -112,5 +113,5 @@ export const listActivity = (filter) => get(`/activity${activityQuery({ ...filte
  * Where the CSV download of these lines is.
  * @param {ActivityFilter & { ip?: boolean }} filter
  */
-export const activityCsvUrl = ({ beforeId: _page, limit: _limit, ...filter }) =>
+export const activityCsvUrl = ({ beforeAt: _at, beforeId: _page, limit: _limit, ...filter }) =>
   `/api/v1/activity.csv${activityQuery({ ...filter })}`;

@@ -33,6 +33,7 @@ const filterFields = {
 export const ActivityQuerySchema = v.strictObject(
   {
     ...filterFields,
+    beforeAt: ms('Not a page of the log'),
     beforeId: id('Not a page of the log'),
     limit: v.optional(
       v.pipe(

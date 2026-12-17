@@ -34,7 +34,7 @@
  * @property {boolean} [errorsOnly] Status 400 and up.
  * @property {number} [from] Epoch ms, inclusive.
  * @property {number} [to] Epoch ms, exclusive.
- * @property {number} [beforeId] Pages back: rows older than this id.
+ * @property {{ at: number, id: number }} [before] Pages back: rows after this one in the list.
  * @property {number} [limit]
  */
 
@@ -104,11 +104,12 @@ export function activityRepo(db) {
     },
 
     /**
-     * Rows matching the filter, newest first.
+     * Rows matching the filter, newest first (by time: a minute's counted reads are saved after
+     * the lines of that minute but belong at its start).
      * @param {ActivityFilter} [filter]
      * @returns {ActivityRow[]}
      */
-    list({ clubIds, eventId, who, app, errorsOnly, from, to, beforeId, limit = 200 } = {}) {
+    list({ clubIds, eventId, who, app, errorsOnly, from, to, before, limit = 200 } = {}) {
       /** @type {string[]} */
       const where = [];
       /** @type {(string | number)[]} */
@@ -139,13 +140,13 @@ export function activityRepo(db) {
         where.push('at < ?');
         params.push(to);
       }
-      if (beforeId !== undefined) {
-        where.push('id < ?');
-        params.push(beforeId);
+      if (before !== undefined) {
+        where.push('(at < ? OR (at = ? AND id < ?))');
+        params.push(before.at, before.at, before.id);
       }
       const sql = `SELECT ${COLUMNS} FROM activity
         ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY id DESC LIMIT ?`;
+        ORDER BY at DESC, id DESC LIMIT ?`;
       return db
         .prepare(sql)
         .all(...params, limit)

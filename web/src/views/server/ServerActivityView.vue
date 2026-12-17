@@ -39,8 +39,8 @@ const more = ref(false);
 const loading = ref(false);
 const error = ref('');
 let loadCount = 0;
-/** The moment the filter was read, so "Load older" pages the same window. */
-let from = /** @type {number | undefined} */ (undefined);
+/** The start of the window, read when the list loads, so "Load older" and the CSV keep it. */
+const from = ref(/** @type {number | undefined} */ (whenFrom('today', Date.now())));
 
 const eventId = computed(() => {
   const n = Number(route.query.eventId);
@@ -52,7 +52,7 @@ const filter = computed(() => ({
   who: who.value.trim() || undefined,
   app: app.value || undefined,
   errorsOnly: errorsOnly.value,
-  from,
+  from: from.value,
 }));
 
 const csvUrl = computed(() => serverApi.activityCsvUrl({ ...filter.value, ip: withIp.value }));
@@ -62,12 +62,12 @@ async function load({ older = false } = {}) {
   const mine = ++loadCount;
   loading.value = true;
   error.value = '';
-  if (!older) from = whenFrom(when.value, Date.now());
+  if (!older) from.value = whenFrom(when.value, Date.now());
   try {
     const got = await serverApi.listActivity({
       ...filter.value,
-      from,
       limit: PAGE,
+      beforeAt: older ? rows.value.at(-1)?.at : undefined,
       beforeId: older ? rows.value.at(-1)?.id : undefined,
     });
     if (mine !== loadCount) return;
@@ -103,7 +103,7 @@ watch(who, () => {
 
       <div class="card filters" data-testid="activity-filters">
         <SelectField v-model="when" label="When" :options="WHEN_OPTIONS" />
-        <FormField v-model="who" label="Who" hint="A name or role, for example Time" />
+        <FormField v-model="who" label="Who (name or role)" />
         <SelectField v-model="app" label="App" :options="APP_OPTIONS" />
         <label class="check">
           <input v-model="errorsOnly" type="checkbox" data-testid="activity-errors" />
@@ -139,7 +139,7 @@ watch(who, () => {
                 <td class="num nowrap">{{ new Date(r.at).toLocaleString() }}</td>
                 <td>{{ whoText(r, roles) }}</td>
                 <td class="nowrap">{{ appText(r) }}</td>
-                <td class="mono action">{{ actionText(r) }}</td>
+                <td class="action" :class="{ mono: /^[A-Z]+ \//.test(r.action) }">{{ actionText(r) }}</td>
                 <td class="nowrap">{{ resultText(r) }}</td>
                 <td class="num">{{ r.ms ?? '' }}</td>
                 <td class="mono nowrap">{{ r.ip ?? '' }}</td>
@@ -178,8 +178,14 @@ watch(who, () => {
 .nowrap {
   white-space: nowrap;
 }
+.filters :deep(input:not([type='checkbox'])),
+.filters :deep(select) {
+  width: 100%;
+  min-width: 0;
+}
 .action {
-  word-break: break-all;
+  min-width: 12rem;
+  overflow-wrap: break-word;
 }
 tr.problem td {
   color: var(--color-danger);

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
+import { SESSION_COOKIE } from '../auth/sessions.js';
 import { formatCsv } from '../domain/csv.js';
 import { ActivityCsvQuerySchema, ActivityQuerySchema } from './schemas/activity.js';
 import { parseBody } from './validate.js';
@@ -77,17 +78,33 @@ function idOf(value) {
 }
 
 /**
- * Middleware for the API router, after the session is known: one activity line per write, per
- * failed read by staff and per server error; other reads are only counted. Nothing from the body
- * is kept. Mount it before the rate limit, so a refused 429 is in the log too.
+ * The session a response just started (a sign-in), from its Set-Cookie header, or null.
+ * @param {import('express').Response} res
+ */
+function newSessionCookie(res) {
+  const header = res.getHeader('set-cookie');
+  const values = Array.isArray(header) ? header : header === undefined ? [] : [String(header)];
+  const prefix = `${SESSION_COOKIE}=`;
+  const value = values.find((v) => v.startsWith(prefix))?.split(';')[0];
+  return value && value.length > prefix.length ? value : null;
+}
+
+/**
+ * Middleware for the API router, after the session is known: one activity line per write by
+ * someone signed in, per failed read by staff and per server error. Visitors' reads and refusals
+ * are counted per minute instead (by address for refusals), so a crowd of phones or someone
+ * sending junk can't bury the rest. Nothing from the body is kept. Mount it before the rate
+ * limit, so a refused 429 is in the log too.
  *
  * @param {object} deps
  * @param {ReturnType<typeof import('../services/activity.js').createActivityLog>} deps.activity
  * @param {(eventId: number) => number | null} deps.clubOfEvent
+ * @param {(cookieHeader: string) => import('../auth/middleware.js').Auth | null} deps.resolveAuth
+ *   Names who just signed in, from the session cookie the sign-in set.
  * @param {() => number} [deps.clock]
  * @returns {import('express').RequestHandler}
  */
-export function captureActivity({ activity, clubOfEvent, clock = Date.now }) {
+export function captureActivity({ activity, clubOfEvent, resolveAuth, clock = Date.now }) {
   return (req, res, next) => {
     const started = performance.now();
     // Remember the error code of a refusal: every error response goes through res.json.
@@ -99,19 +116,38 @@ export function captureActivity({ activity, clubOfEvent, clock = Date.now }) {
     };
     res.on('finish', () => {
       try {
-        const auth = authOf(req);
         const status = res.statusCode;
+        // A sign-in starts its session in this very request: name who signed in, not a visitor.
+        const signIn = authOf(req) ? null : newSessionCookie(res);
+        const auth = authOf(req) ?? (signIn ? resolveAuth(signIn) : null);
         const read = req.method === 'GET' || req.method === 'HEAD';
         const client = parseClient(req.get(CLIENT_HEADER));
-        // A visitor's 4xx on a read is noise (a closed results page, an old link); staff's isn't.
+        const errorCode = status >= 400 ? (res.locals.activityError ?? null) : null;
+        // Reads are counted, by result; only staff's failed reads get a line of their own.
         if (read && status < 500 && (status < 400 || !auth)) {
-          activity.countRead({ staff: auth !== null, app: client.app, at: clock() });
+          activity.countRead({ staff: auth !== null, app: client.app, at: clock(), status });
           return;
         }
         const pattern = req.route?.path;
         const below = req.originalUrl.split('?')[0].replace(/^\/api\/v1/, '') || '/';
-        // An unknown endpoint has no pattern; its path is cut short (it is what someone typed).
-        const action = `${req.method} ${typeof pattern === 'string' ? pattern : below.slice(0, 120)}`;
+        // An unknown endpoint has no pattern. Staff see the path (cut short: it's what someone
+        // typed); a visitor's is left out, so made-up paths can't make lines of their own.
+        const route =
+          typeof pattern === 'string' ? pattern : auth ? below.slice(0, 120) : '(no such endpoint)';
+        const action = `${req.method} ${route}`;
+        // A visitor's refusals (a wrong password, a 429, junk) are counted per address and minute.
+        if (!auth && status >= 400 && status < 500) {
+          activity.count({
+            actor: 'visitor',
+            action,
+            status,
+            ip: plainIp(req.ip),
+            app: client.app,
+            errorCode,
+            at: clock(),
+          });
+          return;
+        }
         const params = typeof pattern === 'string' ? paramsFromPath(pattern, below) : {};
         const eventId =
           idOf(params.eventId) ??
@@ -131,7 +167,7 @@ export function captureActivity({ activity, clubOfEvent, clock = Date.now }) {
           ...client,
           action,
           status,
-          errorCode: status >= 400 ? (res.locals.activityError ?? null) : null,
+          errorCode,
           ms: Math.round(performance.now() - started),
         });
       } catch {
@@ -177,9 +213,11 @@ export function activityRouter({ activity }) {
   }
 
   router.get('/activity', manage, (req, res) => {
-    const { limit, ...filter } = parseBody(ActivityQuerySchema, req.query);
+    const { limit, beforeAt, beforeId, ...filter } = parseBody(ActivityQuerySchema, req.query);
+    const before =
+      beforeAt !== undefined && beforeId !== undefined ? { at: beforeAt, id: beforeId } : undefined;
     // One more than asked tells the page whether there is an older page.
-    const rows = activity.list({ ...filter, clubIds: scopeOf(req), limit: limit + 1 });
+    const rows = activity.list({ ...filter, before, clubIds: scopeOf(req), limit: limit + 1 });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ items: rows.slice(0, limit), more: rows.length > limit });
   });

@@ -39,7 +39,7 @@ import { usbBackupRouter } from './api/usbBackup.js';
 import { usersRouter } from './api/users.js';
 import { requireJsonWrites } from './api/validate.js';
 import { workersRouter } from './api/workers.js';
-import { loadSession } from './auth/middleware.js';
+import { authResolver, loadSession } from './auth/middleware.js';
 import { apiRateLimit, limitsOf, loginRateLimit } from './auth/rateLimit.js';
 import { createLoginThrottle } from './auth/throttle.js';
 import { DEFAULT_LIVE_URL, DEFAULT_MSR_URL } from './config.js';
@@ -268,10 +268,12 @@ export function createApp({
     // Who did what, from which app (phase-17 P17.1): before the rate limit, so a 429 is logged.
     if (activity) {
       const events = eventsRepo(db);
+      const resolveAuth = authResolver(db);
       api.use(
         captureActivity({
           activity,
           clubOfEvent: (id) => events.getById(id)?.clubId ?? null,
+          resolveAuth: (cookie) => resolveAuth(cookie, { touch: false }),
           clock,
         }),
       );

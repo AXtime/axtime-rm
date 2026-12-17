@@ -21,22 +21,35 @@ test('lines wait in memory and are saved together', () => {
   db.close();
 });
 
-test('reads are counted per minute, visitors and staff apart', () => {
+test('reads are counted per minute, visitors and staff apart, by result', () => {
   const db = openActivityDatabase(':memory:');
   let now = 10 * MINUTE + 5;
   const log = createActivityLog({ db, clock: () => now });
   for (let i = 0; i < 3; i++) log.countRead({ staff: false, app: 'web' });
+  log.countRead({ staff: false, status: 404 });
   log.countRead({ staff: true, app: 'ios' });
-  assert.deepEqual(log.list(), [], 'the minute being counted waits');
-  now += MINUTE;
-  log.countRead({ staff: false });
+  log.count({ actor: 'visitor', action: 'POST /auth/login', status: 401, ip: '10.0.0.9' });
+  log.count({ actor: 'visitor', action: 'POST /auth/login', status: 401, ip: '10.0.0.9' });
+  log.flush();
+  assert.equal(
+    Number(db.prepare('SELECT COUNT(*) AS n FROM activity').get()?.n),
+    0,
+    'the minute being counted waits for the timer',
+  );
   const rows = log.list();
-  assert.deepEqual(rows.map((r) => [r.actor, r.count, r.at, r.action]).sort(), [
-    ['staff', 1, 10 * MINUTE, 'reads'],
-    ['visitor', 3, 10 * MINUTE, 'reads'],
+  assert.deepEqual(rows.map((r) => [r.actor, r.action, r.status, r.count, r.at]).sort(), [
+    ['staff', 'reads', 200, 1, 10 * MINUTE],
+    ['visitor', 'POST /auth/login', 401, 2, 10 * MINUTE],
+    ['visitor', 'reads', 200, 3, 10 * MINUTE],
+    ['visitor', 'reads', 404, 1, 10 * MINUTE],
   ]);
+  assert.equal(rows.find((r) => r.status === 401)?.ip, '10.0.0.9');
+  // Listing saved the minute so far; later reads in it make a second line.
+  log.countRead({ staff: false });
+  now += MINUTE;
+  log.flush();
+  assert.equal(log.list().length, 5);
   log.stop();
-  assert.equal(log.list().length, 3, 'stopping saves the current minute too');
   db.close();
 });
 
