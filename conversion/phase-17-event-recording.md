@@ -1,0 +1,167 @@
+# Phase 17 — Event-day recording and replay
+
+**Goal:** RM keeps one recording per event day: a trimmed copy of the event when recording starts, every input in order, and a digest of the results when it stops. Replaying a recording loads the start copy, feeds the inputs through the real server on a fake clock and compares the outcome with the end digest. A club can download it to help us troubleshoot ("what happened at 11:42?"), and an anonymized export becomes a test fixture that replays a real event day on every CI run.
+
+**Asked by Chris (2026-12-17):** "I'm wondering if we can keep a full log for event day to be able to replay it. Could help with troubleshooting and future test suites." Then: "I think just the inputs and some form of initial and end state of event. And an export would strip the PII."
+
+**Outcome you can demo:** run a demo club event day with the demo timer for ten minutes, including a cone change, a rerun and a reset finish. On the event page, **Download anonymized** gives an `.axtrec` file. `axtime replay that.axtrec` prints "same: 214 inputs, every checkpoint matches". Edit one input's cone count in the file and replay again: "differs at input 57 (10:14:05, Cone Counter set cones): #42 STR best 47.210 → 49.210, PAX rank 3 → 6". `axtime replay that.axtrec --until 10:14 --serve` opens the app with the event as it stood at 10:14.
+
+**Depends on:** Phase 4B (timing service), Phase 5 (raw timer recording and the replay port), Phase 12 P12.1 (the change log, which gives the commit order), and the P5.9 event-day timer recording card (the new card sits beside it). It can ship in any 3.x release. **rm reference:** none. rm 2.3.7 kept a raw serial log that grew forever (rm-findings §2) and nothing else that could be replayed.
+
+**Phase number:** 15 and 16 are proposed for rallycross and member accounts (plan docs, not yet in this folder), so this is 17.
+
+**Not in this phase:** sending recordings to live.axti.me from RM (open question 4), recording registration days before the event (open question 5), and replaying a recording onto another RM as a way to move an event (the USB copy and the backup computer do that).
+
+---
+
+## What RM records today
+| Piece | What it holds | Limit | Use for replay |
+|---|---|---|---|
+| Raw timer bytes (`hw-*.axtcap`, P5.4, `hardware/recorder.js`) | Every chunk from the serial port, with ms times | 5 MB a file, newest 4 kept | Timer input, already replayable through framing, parser and timer (`hardware/replay.js`) |
+| Event-day timer recording (P5.9, `domain/captureKit/eventDay.js`) | The raw bytes sliced to the event's window | Made on request | Shows the slicing works |
+| `timer_events` table | Each start, finish, split and reset the server saw | Kept with the event | A cross-check; the chrono service reloads cars on course from it |
+| Change log (`replica_log`, P12.1, `db/changeLog.js`) | Every database write through `db.prepare` or `db.transaction`, in commit order | 7 days or 256 MB | Orders inputs exactly; captures background writes |
+| Audit log (`audit_log`) | Admin actions, timing resets, edits | Kept | Not every Time Keeper or Cone Counter tap |
+
+The timing service (`services/timing.js`) is the one place that changes runs (`apply`, `start`, `timerEvent`) and already takes a `clock`. Registration, check-in, tech, season and member edits go through their own routes.
+
+## Design
+
+### Inputs, not outputs
+A recording keeps what went **in** (requests, timer bytes, outside writes) and the state at both ends, not every row that changed. The change log already holds the outputs for the USB copy and the backup computer; replaying outputs would reproduce the database without exercising any logic, which is useless as a test. Replaying inputs re-runs the queue operations, scoring, the hardware state machine and the API, and the end digest says whether they still agree with what happened on the day.
+
+### The recording file
+One `.axtrec` file (a zip) per event per calendar day, in `recordings/` in the data folder:
+
+| Part | Contents | Made |
+|---|---|---|
+| `manifest.json` | `format` (1), RM version, schema version (last migration number), event id and date, start and stop times, input counts, `anonymized` flag | At start, rewritten at stop |
+| `start.db` | A trimmed copy of the database: the event, its club, season, season classes and PAX, points tables, run groups, the event's entries and the members they name, its runs, `timer_events` and settings. Other events and clubs, users, password and PIN hashes, sessions, the change log, sync outboxes and photos are removed. | When recording starts: `VACUUM INTO` a temp file, then trim |
+| `inputs.jsonl` | One input per line, in order (below) | Appended as inputs arrive |
+| `end.json` | The results digest (below) | When recording stops |
+
+`start.db` is a database copy rather than JSON on purpose: a newer RM opens it with the normal migrations, so old recordings keep replaying without a converter per schema change.
+
+### Inputs
+Every line has `seq` (1, 2, …), `at` (server clock, epoch ms), `kind` and `check` (the checkpoint after it, below). The kinds:
+
+- **`request`**: an API write (POST, PUT, PATCH, DELETE under `/api/v1`) that names this event, its club, season or members: `actor` (`{ kind: 'user', id, permissions }` or `{ kind: 'worker', role, permissions }`), `method`, `route` (the Express pattern, for example `/events/:eventId/timing/finish`), `params`, `body`, `status`, and `created` (ids the response returned). Refused requests (4xx) are kept, so a replay can check they are still refused. A write that names another event is not recorded.
+- **`timer`**: `{ port, bytes }` (base64) for each chunk from the timer port, plus `open` and `close` with the device and baud. The replay feeds them through a replay port, so they take the same path as on the day.
+- **`change`**: a database change that no recorded request made (a MotorsportReg sync, a CLI command, a background job): the changeset from the change log, base64.
+- **`mark`**: a note typed on the event page ("wrong finish around 11:42"), so a person reading the replay can find the moment.
+
+Never recorded: sign-in, sign-out, password and PIN routes (set, reset, change), user management, backups and restores, server settings, photo bytes (only that a photo was added, without the file), public reads, and socket traffic (sockets only push, non-negotiable 7).
+
+### Checkpoints
+After each input the recorder stores `check`: the first 8 bytes (hex) of a SHA-256 over the event's digest (below) as it stands. It costs one digest per input on the live event; the digest reuses the scoring results the timing service keeps in memory, so it is a hash over a few hundred rows, well under a millisecond on a Pi 4 (to be measured in P17.2 with `scripts/bench-timing.js`, and skipped for inputs that cannot change results, such as a check-in, if it isn't).
+
+A replay compares each input's checkpoint, so it can name the **first** input after which the event differs, not only that the end differs.
+
+### The digest
+`end.json` (and each checkpoint) is a canonical JSON of what decides results, keyed by car number and class, never by row id:
+- each entry: number, class, PAX class, index, run group, checked in, teched;
+- each run: driver run number, session, status, raw, cones, penalty, total, PAX;
+- each entry's best and best PAX, overall, PAX and class rank, event points;
+- the queue and cars on course (by car number), and the event stats (TTODs, cone killer).
+
+Names, members and contact details are not in the digest, so an anonymized recording's digest equals the original's.
+
+### Where inputs are captured
+- **API writes:** one Express middleware on `/api/v1`, after sign-in and body validation, records the request when the response finishes. It reads the route pattern and the actor from the request, the status and returned ids from the response. One place covers every route, including ones added later; a test lists the routes that are deliberately not recorded.
+- **Timer bytes:** the hardware manager's data handler, beside the existing raw recorder (`hardware/recorder.js`); the recording keeps its own copy so the raw recorder's 20 MB rotation can't cut it short.
+- **Outside writes:** after each commit, change-log entries that no recorded request wrote become `change` inputs.
+- **Order:** each input takes its place from the first change-log id it wrote, which is the real commit order. Inputs that wrote nothing go by the time they finished. `seq` is assigned in that order when lines are flushed.
+- Writing never waits for the disk in the request path: lines are buffered and flushed every second and at stop, as the USB writer does. A full disk stops the recording with a warning on Server settings; it never stops timing (Chris, 2026-12-10: nothing in the primary flow waits for a copy).
+
+### When it records
+On by default, with an off switch on Server settings (open question 1). A recording starts at the first recorded input for an event on a calendar day, or when the event becomes the live event, and stops when results are settled, at midnight local time, when another event becomes live, or when RM stops (a restart the same day starts a second part, `-2`, whose `start.db` is taken at restart). Each day of a multi-day event (Phase 14) is its own recording.
+
+### Size and keeping
+A 300-driver day: about 1,500 runs and 5,000 to 8,000 recorded writes at roughly 300 bytes each, plus a few hundred KB of timer bytes, so 2 to 5 MB before zip. `start.db` for one event is under 1 MB. RM keeps the newest 20 recordings or 500 MB, whichever is smaller (open question 2), and deletes an event's recordings with the event.
+
+### Replay
+`axtime replay <file.axtrec>` (and the same as a function for tests, `replay/replayRecording.js`):
+1. Copy `start.db` into a throwaway data folder and run the migrations.
+2. Start the real server there with one fake clock (database, timing service, sessions, hardware manager), the rate limits off, live sync and MSR off, and a replay port as the timer port.
+3. For each recorded actor, create a session straight in the temp database with that actor's permissions (as `server/test/helpers` do). No passwords are needed or kept.
+4. For each input in order: set the clock to its `at`; send the request (rewriting ids through the map of recorded to new `created` ids), push the timer bytes through the replay port, or apply the changeset; compare the response status and the checkpoint.
+5. At the end compare the digest with `end.json`.
+
+Determinism, source by source:
+
+| Drift | Fix |
+|---|---|
+| The clock | One fake clock set to each input's `at`. A Time Keeper finish with no time (now minus start) comes out the same. |
+| Overlapping inputs | Commit order from the change log; the replay runs strictly one input at a time. |
+| Row ids | `start.db` keeps SQLite's id counters, so the same inserts give the same ids; the `created` map is the safety net. The digest never uses ids. |
+| Randomness | Entry codes come from id and clock (`domain/entryCode.js`), so they match. Session tokens, temporary passwords and uploaded file names (`randomUUID`) are random and are not compared. |
+| Cars on course at start | Reloaded from `timer_events` in `start.db`, as the chrono service does after a restart. |
+| Writes from outside | `change` inputs, applied at their place. |
+
+Outcomes: **same** (every checkpoint and the end match); **differs** (the first input whose checkpoint differs, with a per-driver diff of the digest before and after it); **can't replay** (an input's route or field no longer exists, with the input named). Options: `--speed instant|1|5` (instant is the default; 1 and 5 drive the screens at real or 5× speed, as the demo timer does), `--until <HH:MM>` (stop there), `--serve` (keep the server running on the replayed data and print its address and a sign-in link), `--report <file>` (write the diff as JSON).
+
+### Versions
+The manifest names format, RM and schema versions. A newer RM migrates `start.db` and replays requests against `/api/v1` (conventions §5), whose routes are expected to stay stable within 3.x. A recording whose `format` is newer than the running RM says so and stops. When a change to RM is meant to change results, the affected fixtures' `end.json` and checkpoints are regenerated with `node scripts/import-recording.js --refresh <fixture>` and the change is explained in the PR and in `server/test/fixtures/recordings/KNOWN_DIFFERENCES.md`, the same rule as golden fixtures (non-negotiable 11).
+
+### Privacy
+The full recording stays on the RM computer, which already holds the same data, and only people with `events.manage` can download it (open question 3). **Download anonymized**:
+- renames every person consistently (`Driver 001`, `Member 001`, `Worker 001`) in `start.db` **and** inside request bodies, so a registration input and the snapshot still agree;
+- drops emails, contact details (`contact_json`: addresses, phones, notes), club member numbers, external ids (MSR, CSV), entry notes, payment state and photos, in both places;
+- keeps what a public results sheet shows: car number, class, make, model, color, run group, times;
+- runs a leak check like the golden fixtures' `findPersonalData` (`scripts/rm-golden-fixtures.js`): every original name, email and phone from `start.db` is searched for in the whole export, and any hit refuses the export with the field named;
+- sets `anonymized: true` in the manifest, and is checked by a test that an anonymized recording replays **same**.
+
+This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may become fixtures.
+
+### Screens
+- **Event page**, beside the event-day timer recording card: **Event-day recording** with today's recording (size, inputs, started), **Download recording**, **Download anonymized** and **Add a note** (a `mark`). Older days of the event are listed below.
+- **Server settings:** **Record event days** (on/off) and **Keep** (recordings, MB), with the current total.
+- Developers: `axtime replay` (above) and `node scripts/import-recording.js <file.axtrec> --name <scenario>`, which checks `anonymized`, re-runs the leak check, replays it and writes the fixture.
+
+---
+
+## Chunks
+
+### P17.1 — Snapshot and digest
+- `db/repos/recordings.js`: trimmed copy (`VACUUM INTO` a temp file, then delete everything outside the event as listed in "The recording file"), keeping `sqlite_sequence`.
+- `domain/recording/digest.js` (pure): canonical digest from participants, runs, results, queue, cars on course and stats; `checkpoint(digest)`.
+- **Tests:** table tests for the digest (order-independent, ids not used, names not used); the trimmed copy opens, migrates and holds only the event; a test that every table is either kept, trimmed or listed as dropped, so a new table can't slip into recordings unnoticed.
+
+### P17.2 — Recorder
+- `services/recording.js`: start and stop rules, `.axtrec` writer, buffered flush, rotation and keep limits, full-disk stop with a warning.
+- API middleware (`api/recordInputs.js`) with the not-recorded list; timer byte tap in the hardware manager; `change` inputs from the change log; ordering by change-log id; checkpoints.
+- Setting `recording.enabled` and keep limits (club-independent, per install: `MACHINE_SETTING_KEYS`).
+- **Tests:** a scripted event day through `startTestServer` (queue, finish, cones, DNF, rerun, reset finish, registration edit, check-in, an MSR-style outside write) yields every input in commit order; no recorded line contains a password, PIN or token (searched for the test's own secrets); a full disk never fails a timing request; checkpoint cost measured with `bench-timing.js` and noted in the PR.
+
+### P17.3 — Replay
+- `replay/replayRecording.js` and `axtime replay` (CLI): steps 1–5 above, the id map, the replay port, the three outcomes, `--speed`, `--until`, `--serve`, `--report`.
+- **Tests:** the P17.2 scripted day replays **same**; a changed cone count in one input is reported at that input with the per-driver diff; a removed route is **can't replay**; `--until` stops at the right input.
+
+### P17.4 — Anonymized export
+- `domain/recording/anonymize.js` (pure, over rows and bodies) plus the repo side for `start.db`; the leak check.
+- **Tests:** every personal field in the schema is covered (a test lists member, participant and worker columns and fails on a new one that isn't marked kept or dropped); the leak check catches a name planted in a request body; an anonymized recording replays **same** with the same digest.
+
+### P17.5 — Screens and docs
+- Event page card, Server settings card, routes `GET /events/:eventId/recordings`, `GET …/recordings/:name` (full), `GET …/recordings/:name/anonymized`, `POST …/recordings/marks` (`events.manage`, validation, 400/403 tests).
+- Guide page `docs/event-recording.md` (what is kept, privacy, how to send one to us), in the docs site sidebar.
+- **Tests:** API tests; Playwright smoke path: run a few demo timer runs, download the anonymized recording, check it replays **same**.
+
+### P17.6 — Recordings as tests
+- `server/test/fixtures/recordings/` with `README.md` and `KNOWN_DIFFERENCES.md`; `server/test/recordings.test.js` replays each fixture (instant speed) and fails with the diff report.
+- `scripts/import-recording.js` (`--name`, `--refresh`).
+- First fixture: a demo club day made with the demo timer (deterministic, no real data). A real club day once a club exports one and Chris picks it.
+- **Tests:** the fixture test itself; import refuses a recording that isn't anonymized or fails the leak check.
+
+**Done when:** a recorded event day replays **same** on the RM that recorded it and on the next release, a deliberate change is reported at the first input it affects, an anonymized export passes the leak check and replays the same, and recording never slows or stops timing.
+
+---
+
+## Open questions
+Each has a recommendation.
+
+1. **Always on, or opt in per event?** Recommended: always on, with an off switch on Server settings. The data is already on the computer, and a problem is usually noticed after it happened.
+2. **How much to keep?** Recommended: the newest 20 recordings or 500 MB, whichever is smaller.
+3. **Who can download the full recording (with names)?** Recommended: `events.manage`, as for the event-day timer recording; the same for the anonymized one.
+4. **Send anonymized recordings to AXti.me from RM, like timer captures?** Recommended: later. Download only at first; a Send button needs a private, size-capped endpoint on live.axti.me like the timer capture one.
+5. **Record registration days before the event?** Recommended: no. Only the event day, from its first input that day; earlier registration is already in `start.db`.
+6. **When to build.** Recommended: after 3.0.0, with P17.1 to P17.3 first if a real event-day problem needs them sooner.

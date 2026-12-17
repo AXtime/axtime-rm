@@ -197,6 +197,11 @@ The heart of the app. This phase is usable **without timing hardware**.
 **Scope:** link events as days of one competition; the result is each driver's best from each day added up (combined time, combined PAX, combined class), shown live on day 2 in RM and on live.axti.me, with points from the combined result or from each day. Each day still runs as a normal event. Built on a `combineSegments` scoring function that sessions (P4A.6) or courses could reuse later.
 **Done when:** a two-day event shows the combined board live on day 2, a day-1 correction moves it, and unlinked events score exactly as before.
 
+### Phase 17 — Event-day recording and replay
+**Detailed plan:** [phase-17-event-recording.md](phase-17-event-recording.md)
+**Scope:** one recording per event day: a trimmed copy of the event at the start, every input in order (API writes, timer bytes, outside writes) with a checkpoint after each, and a results digest at the end. `axtime replay` feeds it through the real server on a fake clock and names the first input where the outcome differs. An anonymized export (people renamed in the snapshot and in request bodies, leak-checked) becomes a test fixture. Phases 15 and 16 are proposed for rallycross and member accounts.
+**Done when:** a recorded event day replays the same on the RM that recorded it and on the next release, an anonymized export passes the leak check and replays the same, and recording never slows or stops timing.
+
 ---
 
 ## 5. Cross-cutting practices
