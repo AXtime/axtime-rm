@@ -1,1 +1,0 @@
-- **Drive sizes:** a USB drive's free space reads in GB or TB (it said "1073741824.0 MB free" on a big disk).

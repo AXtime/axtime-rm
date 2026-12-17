@@ -1,1 +1,0 @@
-- **Connecting to live.axti.me:** after a club was approved on live.axti.me, RM never collected its key, so the club stayed unconnected and its card said “The live server had a problem (HTTP 415)”. RM's question “was it approved yet?” sent no JSON, which live refuses. It does now, and a refused answer is written to RM's log once.
