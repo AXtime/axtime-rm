@@ -70,7 +70,7 @@ No timing hardware? Use **replay mode** with the recorded captures in `server/te
 4. Commit with clear messages. We use [Conventional Commits](https://www.conventionalcommits.org/) style: `feat(timing): add reset-finish endpoint (P4B.3)`, `fix(scoring): truncate PAX to ms`, `docs: …`, `test: …`, `chore: …`.
 5. If people would notice the change, add a changelog entry: a new file `changelog.d/<short-name>.<type>.md` (type `added`, `changed`, `fixed`…) with one list item, as [changelog.d/README.md](changelog.d/README.md) explains. Don't edit `CHANGELOG.md` itself; the release PR gathers the files into it, so PRs don't conflict there.
 6. Open a pull request using the template. Link the issue (`Closes #123`) and include "how to try it" steps and screenshots for UI changes.
-7. CI must pass on all platforms. A maintainer reviews; expect questions, and please don't take them personally.
+7. CI must pass. Pull requests run on Linux; Windows, macOS and Raspberry Pi (arm64) run after merge, and a maintainer may run them on your branch first for platform-specific changes. A docs-only PR skips the code checks. A maintainer reviews; expect questions, and please don't take them personally.
 
 ## Ground rules (summary of [conventions.md](conversion/conventions.md))
 - **Nothing is copied from the old rm repo.** Read it for behaviour, then write fresh code here.
