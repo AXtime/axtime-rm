@@ -47,10 +47,12 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;
  * @typedef {{
  *   kind: 'request' | 'timer' | 'changes', recs: Recording[], firstSeq: number | null,
  *   wrote: boolean, checks: Map<Recording, string | null>,
+ *   inserted?: Record<string, number[]>,
  * }} Context
  * `changes`: a write that isn't recorded as itself (an MSR import, a cloud restore); what it
  * writes becomes `change` inputs, row by row, of the recordings it touched. `checks`: each
- * recording's checkpoint right after this input's last commit.
+ * recording's checkpoint right after this input's last commit. `inserted`: ids of rows a request
+ * added to `INSERTED_TABLES`, so a replay can map ids that its answer doesn't return (an import).
  */
 
 /**
@@ -65,6 +67,19 @@ export function eventDigestOf({ db, timing, eventId }) {
     onCourse: timing.snapshots.chrono(eventId).onCourse.length,
   });
 }
+
+/** Tables whose new rows later inputs name by id; a request records the ids it added to them. */
+export const INSERTED_TABLES = new Set([
+  'events',
+  'seasons',
+  'participants',
+  'members',
+  'member_cars',
+  'runs',
+  'event_run_groups',
+  'worker_checkins',
+  'multi_day_events',
+]);
 
 /** @param {number} ms */
 export function localDate(ms) {
@@ -106,6 +121,8 @@ export function createRecordingService({
   /** Inputs on their way (started, not finished), for the flush's ordering. */
   /** @type {Set<Context>} */
   const inflight = new Set();
+  /** Recordings being stopped while their inputs on the way finish. @type {Set<Recording>} */
+  const draining = new Set();
   /** `eventId@date` whose recording couldn't start: not tried again that day. */
   /** @type {Set<string>} */
   const refused = new Set();
@@ -301,7 +318,8 @@ export function createRecordingService({
    * @param {number} seq
    */
   function onAppend(seq) {
-    if (active.size === 0) return;
+    // A recording being stopped still takes what its inputs on the way commit.
+    if (active.size === 0 && draining.size === 0) return;
     // This notice comes on a microtask: if something else has committed since (two timer chunks
     // in one tick, two background writes in a row), the event now shows that too, so this input
     // gets no checkpoint (the replay doesn't compare it) rather than a wrong one.
@@ -311,18 +329,42 @@ export function createRecordingService({
     if (ctx && own.length) {
       ctx.firstSeq ??= seq;
       ctx.wrote = true;
+      if (ctx.kind === 'request') noteInserted(ctx, seq);
       for (const rec of own) {
         const check = stale ? null : checkOf(rec);
         ctx.checks.set(rec, check);
         rec.lastCheck = check;
       }
     }
-    const others = [...active.values()].filter((r) => !own.includes(r));
+    const others = [...active.values(), ...draining].filter((r) => !own.includes(r));
     if (others.length === 0) return;
     try {
       addChange(seq, others, stale);
     } catch (err) {
       log?.warn('Could not record a change', { err });
+    }
+  }
+
+  /**
+   * Notes the ids of the rows a request added, from its change log entry.
+   * @param {Context} ctx
+   * @param {number} seq
+   */
+  function noteInserted(ctx, seq) {
+    try {
+      const entry = replicaLog.after(seq - 1, 1)[0];
+      if (!entry || entry.seq !== seq) return;
+      for (const change of readChangeset(entry.changeset)) {
+        const id = change.new?.[0];
+        if (change.op !== 'insert' || !INSERTED_TABLES.has(change.table)) continue;
+        if (!change.pk[0] || typeof id !== 'number' || !Number.isSafeInteger(id)) continue;
+        ctx.inserted ??= {};
+        const ids = ctx.inserted[change.table] ?? [];
+        ids.push(id);
+        ctx.inserted[change.table] = ids;
+      }
+    } catch (err) {
+      log?.warn('Could not read what a recorded request added', { err });
     }
   }
 
@@ -410,11 +452,17 @@ export function createRecordingService({
     }
     active.delete(rec.eventId);
     // Inputs still on their way (a request whose response hasn't closed) belong in it: their
-    // writes are in end.json. Not waited for past a few seconds.
-    for (let i = 0; i < 50 && [...inflight].some((c) => c.recs.includes(rec)); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    // writes are in end.json. Not waited for past a few seconds. Meanwhile it still takes what
+    // they commit (with checkpoints) and what anything else changes in the event.
+    draining.add(rec);
+    try {
+      for (let i = 0; i < 50 && [...inflight].some((c) => c.recs.includes(rec)); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      await flushRecording(rec, true);
+    } finally {
+      draining.delete(rec);
     }
-    await flushRecording(rec, true);
     rec.stopping = true;
     await rec.writing;
     try {
@@ -583,6 +631,7 @@ export function createRecordingService({
       const line = { at, kind: 'request', actor, method, route, params, status, created };
       // Some writes read the query (`?force=1`, `?mode=`), so the replay sends it again.
       if (query && Object.keys(query).length > 0) line.query = query;
+      if (ctx.inserted) line.inserted = ctx.inserted;
       if (Buffer.isBuffer(body)) {
         if (body.length > MAX_BODY_BYTES) line.bodyTooBig = body.length;
         else line.bodyBase64 = body.toString('base64');
