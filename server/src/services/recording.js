@@ -46,7 +46,8 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;
  * nothing) the newest entry when it finished, then a tie-break; then the order they finished.
  * @typedef {{
  *   kind: 'request' | 'timer' | 'changes', recs: Recording[], firstSeq: number | null,
- *   wrote: boolean, checks: Map<Recording, string>, inserted?: Record<string, number[]>,
+ *   wrote: boolean, checks: Map<Recording, string>, fixed?: boolean,
+ *   inserted?: Record<string, number[]>,
  * }} Context
  * `changes`: a write that isn't recorded as itself (an MSR import, a cloud restore); what it
  * writes becomes `change` inputs, row by row, of the recordings it touched. `checks`: each
@@ -54,8 +55,21 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;
  * added to `INSERTED_TABLES`, so a replay can map ids that its answer doesn't return (an import).
  */
 
+/**
+ * The results digest of an event as it stands (P17.2), as the recorder and the replay take it.
+ * @param {{ db: import('../db/sqlite.js').Db, timing: { snapshots: { chrono: (eventId: number) => { onCourse: unknown[] } } }, eventId: number }} deps
+ */
+export function eventDigestOf({ db, timing, eventId }) {
+  if (!eventsRepo(db).getById(eventId)) return null;
+  return eventDigest({
+    ...recordingsRepo(db).digestRows(eventId),
+    stats: eventStatsRepo(db).get(eventId),
+    onCourse: timing.snapshots.chrono(eventId).onCourse.length,
+  });
+}
+
 /** Tables whose new rows later inputs name by id; a request records the ids it added to them. */
-const INSERTED_TABLES = new Set([
+export const INSERTED_TABLES = new Set([
   'events',
   'seasons',
   'participants',
@@ -311,11 +325,13 @@ export function createRecordingService({
       ctx.firstSeq ??= seq;
       ctx.wrote = true;
       if (ctx.kind === 'request') noteInserted(ctx, seq);
-      for (const rec of own) {
-        const check = checkOf(rec);
-        ctx.checks.set(rec, check);
-        rec.lastCheck = check;
-      }
+      // A timer input took its checkpoint as soon as its bytes were handled (see timerBytes).
+      if (!ctx.fixed)
+        for (const rec of own) {
+          const check = checkOf(rec);
+          ctx.checks.set(rec, check);
+          rec.lastCheck = check;
+        }
     }
     const others = [...active.values(), ...draining].filter((r) => !own.includes(r));
     if (others.length === 0) return;
@@ -601,12 +617,14 @@ export function createRecordingService({
     /**
      * Ends a recorded request.
      * @param {Context} ctx
-     * @param {{ at: number, actor: Actor | null, method: string, route: string, params: Record<string, string>, body: unknown, status: number, created: Record<string, number> }} request
+     * @param {{ at: number, actor: Actor | null, method: string, route: string, params: Record<string, string>, query?: Record<string, unknown>, body: unknown, status: number, created: Record<string, number> }} request
      */
-    finishRequest(ctx, { at, actor, method, route, params, body, status, created }) {
+    finishRequest(ctx, { at, actor, method, route, params, query, body, status, created }) {
       if (ctx.recs.length === 0) return;
       /** @type {Record<string, unknown>} */
       const line = { at, kind: 'request', actor, method, route, params, status, created };
+      // Some writes read the query (`?force=1`, `?mode=`), so the replay sends it again.
+      if (query && Object.keys(query).length > 0) line.query = query;
       if (ctx.inserted) line.inserted = ctx.inserted;
       if (Buffer.isBuffer(body)) {
         if (body.length > MAX_BODY_BYTES) line.bodyTooBig = body.length;
@@ -636,8 +654,17 @@ export function createRecordingService({
       /** @type {Context} */
       const ctx = { kind: 'timer', recs: [rec], firstSeq: null, wrote: false, checks: new Map() };
       inflight.add(ctx);
+      const seqBefore = lastSeq();
       try {
         als.run(ctx, handle);
+        // Handling the bytes is synchronous, and the next chunk can be handled before the change
+        // log's microtask runs: the checkpoint is taken now, while it shows only these bytes.
+        if (lastSeq() !== seqBefore && !rec.stopping) {
+          const check = checkOf(rec);
+          ctx.checks.set(rec, check);
+          rec.lastCheck = check;
+          ctx.fixed = true;
+        }
       } finally {
         // After the change log's own microtask, so the commits it made are counted.
         queueMicrotask(() =>

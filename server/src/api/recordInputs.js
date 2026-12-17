@@ -262,6 +262,7 @@ export function recordInputs({ recorder, scopeOf, clock }) {
                 method: req.method,
                 route,
                 params: paramsFromPath(route, path),
+                query: req.query,
                 body: req.body,
                 status: res.statusCode,
                 created,

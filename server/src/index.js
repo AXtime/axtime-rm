@@ -343,6 +343,7 @@ export async function startServer({
     settings: machineSettings,
     log,
     tap: (info, chunk, handle) => recorder.timerBytes(info, chunk, handle),
+    ...(openPort ? { openPort } : {}),
     createRecorder: ({ device, splits, baud }) =>
       createRecorder({ dir: capturesDir, device, splits, baud }),
   });

@@ -12,6 +12,7 @@
 //   axtime import-rm <backup> [--club <short name>] [--dry-run] [--cone-penalty scored|setting]  (P9.4)
 //   axtime install-service | uninstall-service   start with the computer (P8.3, ADR 004)
 //   axtime timer-test [--out <folder>] [--no-browser]   record a timer, no setup needed (P5.9)
+//   axtime replay <file.axtrec> [--until <n|HH:MM>] [--speed instant|<n>] [--serve] [--report <file>]  (P17.4)
 //   axtime upgrade [--list] [--to <version>] [--yes] [--stable]   replace the installed service
 //   axtime --version | --help
 //
@@ -62,6 +63,12 @@ Commands:
                            Opens the timer test page on this computer only; recordings go
                            to ./axtime-captures (or --out <folder>). Ctrl+C ends it.
                            --no-browser prints the address instead of opening it.
+  replay <file.axtrec>     Replay an event-day recording on a throwaway copy and check that
+                           this RM gets the same results, input by input. Your data is not
+                           touched. --until <input number or HH:MM> stops there;
+                           --speed 1 (or 5) replays at real (or 5x) speed instead of at once;
+                           --serve keeps the replayed day running to look at (prints the
+                           address and a sign-in); --report <file> writes the result as JSON.
 
 Options:
   --data-dir <folder>      Where the database, settings, logs and uploads live
@@ -106,6 +113,10 @@ export async function runCli(argv, io) {
         to: { type: 'string' },
         yes: { type: 'boolean', short: 'y', default: false },
         stable: { type: 'boolean', default: false },
+        until: { type: 'string' },
+        speed: { type: 'string' },
+        serve: { type: 'boolean', default: false },
+        report: { type: 'string' },
         version: { type: 'boolean', short: 'v', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -179,6 +190,32 @@ export async function runCli(argv, io) {
       process.once('SIGINT', onSignal);
       process.once('SIGTERM', onSignal);
       return 0;
+    }
+    case 'replay': {
+      if (rest.length !== 1) return usage(io, 'replay needs one recording (.axtrec)');
+      const { replayFile } = await import('./cli/replay.js');
+      const done = await replayFile({
+        cwd: io.cwd,
+        file: rest[0],
+        until: values.until,
+        speed: values.speed,
+        serve: values.serve,
+        report: values.report,
+        out: io.out,
+      });
+      (done.ok ? io.out : io.err)(done.message);
+      if (values.serve && done.close) {
+        const close = done.close;
+        const onSignal = () => {
+          close().then(
+            () => process.exit(0),
+            () => process.exit(1),
+          );
+        };
+        process.once('SIGINT', onSignal);
+        process.once('SIGTERM', onSignal);
+      }
+      return done.ok ? 0 : 1;
     }
     case 'doctor': {
       if (rest.length > 0) return usage(io, 'doctor takes no arguments');

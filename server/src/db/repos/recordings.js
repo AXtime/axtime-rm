@@ -4,6 +4,7 @@
 // a recording starts from (`start.db`), and the rows the results digest is made of.
 
 import { rmSync } from 'node:fs';
+import { constants as sqliteConstants } from 'node:sqlite';
 import { snapshotDatabase } from '../backup.js';
 import { openDatabase } from '../sqlite.js';
 
@@ -343,6 +344,92 @@ export function recordingsRepo(db) {
         default:
           return null;
       }
+    },
+
+    /**
+     * The newest id in each table (P17.4): taken before a replayed request, so `idsAfter` can
+     * say which rows it added. Only tables with an integer `id`, named by the caller from a fixed
+     * list (services/recording.js INSERTED_TABLES).
+     * @param {readonly string[]} tables
+     * @returns {Record<string, number>}
+     */
+    idMarks(tables) {
+      /** @type {Record<string, number>} */
+      const marks = {};
+      for (const t of tables) {
+        if (!/^[a-z_]+$/.test(t)) continue;
+        marks[t] = Number(db.prepare(`SELECT coalesce(max(id), 0) AS n FROM "${t}"`).get()?.n ?? 0);
+      }
+      return marks;
+    },
+
+    /**
+     * Ids of the rows added since `idMarks`, oldest first.
+     * @param {Record<string, number>} marks
+     * @returns {Record<string, number[]>}
+     */
+    idsAfter(marks) {
+      /** @type {Record<string, number[]>} */
+      const out = {};
+      for (const [t, mark] of Object.entries(marks)) {
+        out[t] = db
+          .prepare(`SELECT id FROM "${t}" WHERE id > ? ORDER BY id`)
+          .all(mark)
+          .map((r) => Number(r.id));
+      }
+      return out;
+    },
+
+    /**
+     * A user a replay signs in as (P17.4): `start.db` holds no users, so each recorded actor is
+     * made again with the same id, role and club, and no password.
+     * @param {{ id: number, role: string, clubId: number | null }} actor
+     */
+    addReplayUser({ id, role, clubId }) {
+      const now = db.clock();
+      db.prepare(
+        `INSERT OR IGNORE INTO users (id, club_id, username, display_name, email, password_hash,
+           role, must_change_password, disabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '', NULL, ?, 0, 0, ?, ?)`,
+      ).run(id, clubId, `replay-${id}`, `Replay ${role}`, role, now, now);
+    },
+
+    /**
+     * A PIN row a replayed worker session hangs on (P17.4); the hash matches no PIN.
+     * @param {{ eventId: number, role: string }} worker
+     * @returns {number} Its id.
+     */
+    addReplayPin({ eventId, role }) {
+      return Number(
+        db
+          .prepare(
+            `INSERT INTO event_worker_pins (event_id, role, pin_hash, expires_at)
+             VALUES (?, ?, 'replay', ?)`,
+          )
+          .run(eventId, role, 8_640_000_000_000_000).lastInsertRowid,
+      );
+    },
+
+    /**
+     * Applies a recorded `change` input (P17.4). Its rows already hold what triggers wrote on
+     * the day, so a row the triggers just wrote again is replaced with the recorded one, and a
+     * change to a row that isn't there is left out.
+     * @param {Uint8Array} changeset
+     * @returns {boolean} Whether it applied without being aborted.
+     */
+    applyChange(changeset) {
+      const {
+        SQLITE_CHANGESET_DATA,
+        SQLITE_CHANGESET_CONFLICT,
+        SQLITE_CHANGESET_REPLACE,
+        SQLITE_CHANGESET_OMIT,
+      } = sqliteConstants;
+      return db.raw.applyChangeset(changeset, {
+        onConflict: (type) =>
+          type === SQLITE_CHANGESET_DATA || type === SQLITE_CHANGESET_CONFLICT
+            ? SQLITE_CHANGESET_REPLACE
+            : SQLITE_CHANGESET_OMIT,
+      });
     },
 
     /**

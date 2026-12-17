@@ -180,6 +180,14 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 ### P17.4 — Replay
 - `replay/replayRecording.js` and `axtime replay` (CLI): steps 1–5 above, the id map, the replay port, the three outcomes, `--speed`, `--until`, `--serve`, `--report`.
 - **Tests:** the P17.3 scripted day replays **same**; a changed cone count in one input is reported at that input with the per-driver diff; a removed route is **can't replay**; `--until` stops at the right input.
+- **As built (2026-12-17):** `replay/replayRecording.js` (`readRecording`, `replayRecording`, `formatReport`), `cli/replay.js` (`axtime replay`), and in `db/repos/recordings.js` the replay's own rows (`addReplayUser`, `addReplayPin`, `applyChange`). Differences from the plan above:
+  - The replay runs the real app (`createApp`, timing service, hardware manager on a replay port) on a temp copy, on a fake clock, over HTTP on `127.0.0.1` with a random port. Each recorded actor gets a session made straight in the copy (users as `replay-<id>` with no password; workers on a PIN row that matches no PIN).
+  - **Differs** names the first input whose status or checkpoint differs, with what that input changed in the replayed event (per driver), since the recording keeps only a checkpoint per input, not the digest. The end of the day is then compared with `end.json` per driver.
+  - **Can't replay** covers a route that is gone and a body too big to record. A field that is gone shows as **differs** (a 400 where the recording had a 200).
+  - `--until` takes an input number or a time of day (`10:14` takes the whole minute). Stopping early skips the end comparison.
+  - A request input keeps its query string (`?force=1`, `?mode=`), which some writes read. Ids that came out differently in the replay are mapped by kind (`checkin`, `run`…) in route parameters and in body `<kind>Id` and `<kind>Ids` fields at any depth; `change` inputs are applied with their recorded ids.
+  - `--serve` keeps the copy running with its clock moving on from where it stopped, and prints a sign-in for a throwaway owner (`replay`, random password), because `start.db` holds no accounts. Screens get live data from a socket.io server on the copy.
+  - Found while building: two timer chunks handled in the same tick both got the second one's checkpoint, because the change log's notice runs on a microtask. A timer input now takes its checkpoint as soon as its bytes are handled.
 
 ### P17.5 — Anonymized export
 - `domain/recording/anonymize.js` (pure, over rows and bodies) plus the repo side for `start.db`; the leak check.
