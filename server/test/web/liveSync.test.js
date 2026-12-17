@@ -76,6 +76,15 @@ test('a link under way says what it is waiting for', () => {
     ),
     /can’t reach/,
   );
+  // Live refusing the poll shows too, not only being offline.
+  assert.match(
+    linkStatusText({ ...pairing, message: 'The live server had a problem (HTTP 415).' }, now),
+    /30 minutes left\. The live server had a problem \(HTTP 415\)\.$/,
+  );
+  // Past the code's 30 minutes RM still collects a key approved in time; never "run out..".
+  const late = linkStatusText(pairing, now + 31 * 60_000);
+  assert.match(late, /If you approved it .* in time, RM picks up the key by itself/);
+  assert.doesNotMatch(late, /\.\./);
   assert.match(linkStatusText({ ...pairing, status: 'review' }, now), /review/);
   assert.match(linkStatusText({ ...pairing, status: 'expired', message: null }, now), /ran out/);
   assert.match(
