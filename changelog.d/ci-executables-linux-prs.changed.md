@@ -1,0 +1,1 @@
+- **CI:** a pull request that touches the packaging builds and smoke tests only the Linux x64 executable instead of all five; every target still builds after each merge to main and on every release tag (or on a branch with Run workflow).
