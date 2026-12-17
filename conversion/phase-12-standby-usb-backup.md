@@ -24,7 +24,7 @@
 |---|---|---|---|
 | Laptop or Pi dies (crash, power, SD card) | A standby running and **In sync** | Press **Take over** on the standby, move the timer cable | Nothing that reached the standby: normally all but the last fraction of a second, which the timer-gap notice lists (see "How far behind") |
 | Laptop or Pi dies | A USB stick in it, no standby | Plug the stick into any computer with AXti.me, choose **Restore from this USB backup** | Normally nothing: the stick trails the main database by milliseconds; at most the last moment before the cut, which the timer-gap notice lists |
-| Main computer is failing but still running (SD errors, battery, overheating) | A spare computer | Start AXti.me on the spare, **Join as standby** with the pairing code, wait for **In sync**, then **Hand over** on the main computer | Nothing: a planned hand-over stops writes, waits for the standby to confirm, then switches |
+| Main computer is failing but still running (SD errors, battery, overheating) | A spare computer | Start AXti.me on the spare, **Be the backup computer** and compare the check number, wait for **In sync**, then **Hand over** on the main computer | Nothing: a planned hand-over stops writes, waits for the standby to confirm, then switches |
 | Both died | Last night's backup, or a cloud backup | Restore from file or from the cloud (Phase 8, P10.6) | Everything since that backup |
 
 The tiers stack: a primary can write to its own stick **and** stream to a standby, and the standby can have its own stick.
@@ -72,39 +72,78 @@ A copy is **In sync** when its `seq` equals the primary's latest. Applying a cha
 - **What the screen checks before you press:** which clubs and event it holds, when it was last written, and whether it's older than this computer's data (then it warns, not refuses).
 - Live sync (Phase 10) treats it as any restore: new sync epoch, published events go whole.
 
-### Tier 2: warm standby
+### The backup computer on race day
+*Refreshed 2026-12-17: the race-day workflow, screen by screen. The engine below is unchanged from December 10 except where it says so.* On screen the two computers are the **main computer** and the **backup computer**; "primary" and "standby" stay the words in code and in this document's engine sections. A readable version with mockups: [Event-day backup computer: plan](https://claude.ai/artifact/FkFVJBEUdGNWCKMBctFjy6).
+
+**Pairing, once a season** (about two minutes, both computers side by side, no typing on the happy path):
+1. Main computer: **Server settings → Backups → Backup computer → Add a backup computer** (the Backups tab from #215, so `backups.manage`; open question 7). It shows "Waiting for a backup computer (10 minutes)" and its address.
+2. Spare: install AXti.me and start it. The setup page gets a third choice beside **Set up a new club** and **Restore from a USB backup**: **Be the backup computer for another AXti.me**. An install that already has data has **Make this the backup computer** on its Backups tab, which asks for typed REPLACE and keeps a backup of what was there first.
+3. The spare lists the AXti.me computers it finds by mDNS (computer name, club, today's event), with **Type an address** for networks that block multicast. Only one with an open pairing window can be chosen.
+4. Both screens show the same 6-digit check number; **They match** on each. **They don't match** starts over.
+5. The spare copies everything with a progress bar ("Copying Example Club: 38 MB of 52 MB"), then the photo files, then shows **In sync**.
+
+**Race morning:** switch both on in any order. The pair is kept in `node.json` on both sides; the spare finds its main computer by the install id hash in its mDNS record (so a new IP address doesn't matter), catches up (or snapshots, if the log no longer reaches) and turns green. The green **Backup computer** tile on the Server settings Overview is the whole morning check.
+
+**Health**, one word everywhere, from the backup's acknowledgement every 2 s:
+
+| State | Shown as | When |
+|---|---|---|
+| In sync | green "Backup: in sync" | connected, and at most 2 s behind |
+| Catching up | blue, with progress | snapshot or catch-up running; Take over not offered |
+| Behind | amber "Backup: 12 s behind" | connected, more than 5 s behind for 10 s |
+| Lost contact | red "Backup: no contact since 10:41" | no acknowledgement for 15 s while an event is live |
+| Off | grey "No backup computer" | not paired, or paired but not seen since before the event went live |
+
+Where it shows on the main computer: a chip on the Time Keeper status line beside the USB one; a red bar (the USB bar's component) on Time Keeper and admin screens for lost contact (open question 8); a line on the event home's Backups card; a **Backup computer** tile on the Server settings Overview; the card on the Backups tab (pair, unpair, status, **Hand over**); `axtime doctor`.
+
+**The backup computer's screen** (one full page, readable across the timing table, writes nothing): big status ("Backup for **Pi-Timing** · In sync · 0.3 s behind"); **the last five runs as received** (run, car, driver, time, cones, at), so the Time Keeper can see at a glance that both computers agree; today's event and run count; its own USB stick if it has one; **Take over** greyed with "Only if Pi-Timing has stopped" while the main computer is talking. Public results pages work on it read-only.
+
+**The failover moment:**
+1. Main computer stops. After 15 s without contact the backup's screen turns amber, "Lost contact with Pi-Timing at 10:42:31. If it has stopped, take over here", with the last run it holds, and beeps once. Tablets show their usual reconnecting state.
+2. **Take over…** opens a checklist, each line ticked by hand: **Hold cars at the start**; **Make sure Pi-Timing is off or unplugged** (it last spoke at …); **Move the timer cable to this computer**, which ticks itself when the timer's USB serial port appears ("Found the timer: FTDI USB serial (COM4)"; type and baud from the old main computer's settings; **No timer cable** for manual timing).
+3. Confirm with today's Time Keeper PIN, or a password with `timing.manage`.
+4. **Take over now:** about 5 s, then the Time Keeper opens with the timer-gap notice (P12.10): the cars on course or first in the queue at the switch, each with **Enter time**, **Give a rerun** or **It's fine**.
+5. Tablets and phones move by themselves and stay signed in (below), with a 10-second "Switched to the backup computer (Laptop-2)" banner. Tell the starter to go.
+
+**After:** the old main computer, switched back on, asks its partner who is in charge, finds a higher term and joins as the backup ("Laptop-2 took over at 10:43. This computer is now its backup."), keeping any changes the new main computer never got in a `before-rejoin` backup. Going back to the original computer is a planned **Hand over** at a break, with the cable moved back; staying on the laptop all day is just as fine. At the end of the day nothing special happens: the pair stays paired for next time.
+
+### Tier 2: warm standby (the engine)
 **Roles.** Each computer has a role, kept in the data folder (`node.json`, not the database): **Single** (default, today's behaviour), **Primary** or **Standby**, plus the peer's address and keys and the current **term** (a counter that goes up at each takeover).
 
-**Pairing.** On the main computer: Settings → **Standby computer** → **Add a standby** shows a 6-digit code (10 minutes). On the spare, with AXti.me installed: the setup wizard's first screen has **Join as a standby for another computer** (also in Settings on an install that is still Single and empty, or after confirming its data will be replaced). Enter the main computer's address (found by mDNS or typed) and the code. The connection is plain HTTP on the event Wi-Fi and the stream carries members' contact details and password hashes, so no secret ever crosses it in the clear:
-- **Key agreement:** the two computers run an X25519 key exchange (`node:crypto`). The spare first sends a hash of its public key (a commitment), then the keys are swapped, so a computer in the middle can't pick its key to match the code. Both screens then show the same 6-digit check number, worked out from both keys and the code, and the person pairing confirms they match (Bluetooth's numeric comparison). Both sides derive two keys from the shared secret with HKDF: one to encrypt, one to sign requests.
+**Pairing** (the steps people see are in "The backup computer on race day" above). The main computer opens a 10-minute pairing window (**Add a backup computer**); the spare finds it by mDNS (the `_axtime._tcp` record gains `role` and a short hash of the install id, `iid`) or by a typed address, and asks to pair. Outside an open window a main computer refuses. The connection is plain HTTP on the event Wi-Fi and the stream carries members' contact details and password hashes, so no secret ever crosses it in the clear:
+- **Key agreement:** the two computers run an X25519 key exchange (`node:crypto`). The spare first sends a hash of its public key and a random nonce (a commitment), then the keys and nonces are swapped, so a computer in the middle can't pick its key to match. Both screens then show the same 6-digit check number, worked out from both keys and both nonces, and the person pairing presses **They match** on each (Bluetooth's numeric comparison: a computer in the middle gets through one try in a million). There is no typed code: the check number is what stops a computer in the middle and the open window is what stops a stranger, so a code would add typing without adding safety. Both sides derive two keys from the shared secret with HKDF: one to encrypt, one to sign requests.
 - **Requests** carry an HMAC of method, path, time and a one-time nonce with the signing key, never the key itself; replays and clock skew over 2 minutes are refused.
 - **Everything** after pairing, the snapshot, the change stream, upload files and the hand-over of `secret.key` (so the MotorsportReg password still opens after a takeover), is encrypted with AES-256-GCM in chunks under the encryption key.
-- If anything fails to check, pairing starts again with a new code.  It refuses different AXti.me versions with a clear message ("Update the spare to 3.2.1 first").
+- If anything fails to check, or someone presses **They don't match**, pairing starts again with new keys. It refuses different AXti.me versions with a clear message ("Update the spare to 3.2.1 first").
 
 **Sync.** The standby pulls; the primary never needs the standby's address to be stable.
 - `GET /api/v1/replica/snapshot` (peer key) streams a fresh snapshot.
 - `GET /api/v1/replica/changes?after=N` streams log entries after N, then keeps the response open and sends new ones as they commit (newline-delimited, encrypted per entry), with a heartbeat every 2 s. When it drops (Wi-Fi blip, reboot), the standby asks again from its last `seq`. Plain HTTP and `fetch`, no new dependency.
-- The standby acknowledges its `seq` on each heartbeat, so the primary shows "Standby: in sync" or "Standby: 3 changes behind" or "Standby: not connected since 10:41" on the event home and the Time Keeper's status line.
+- The standby acknowledges its `seq` on each heartbeat, and the primary turns that into the health states in the race-day section (in sync, catching up, behind, lost contact, off), read by screens from `GET /api/v1/backup-computer`, polled every 5 s like the USB status (there is still no `admin` stream).
+- Replication requests are signed with the peer key and don't count toward the rate limits (`auth/rateLimit.js`), since every one of them comes from the same address.
+- The follower runs inside the standby's server, not in a helper process like the USB writer: a standby does no timing, so applying a changeset on its main thread holds nothing up.
 
 **How far behind.** Replication to the standby is asynchronous: a finish commits on the primary and reaches the standby a fraction of a second later on a LAN. A crash in that fraction loses that change on the standby; the stick on the primary most likely has it, and the takeover's timer-gap notice lists the cars to check against the timer console. So the promise is: **each copy holds everything that reached it**: on a stick that is normally all but the last few milliseconds, on a standby all but the last fraction of a second, and the timer-gap notice covers the rest.
 
-**A standby is read-only.** Its server answers every write route with `503 { code: 'standby' }`, runs no hardware manager, sync sender, live-link poller, daily backup or MSR job, and serves one screen: "Standby for *Pi-Timing* (192.168.8.20). In sync, 0.2 s behind. Last change 10:42:13: run 214 finished." with **Take over**. Public results pages work on it (read-only), which is handy as a second results server. It needs no session row to show this, so it writes nothing.
+**A standby is read-only.** Its server answers every write route with `503 { code: 'standby' }`, runs no hardware manager, sync sender, live-link poller, daily backup or MSR job, and serves one screen (the backup computer's screen in the race-day section: status, the last five runs as received, **Take over**). Public results pages work on it (read-only), which is handy as a second results server. It needs no session row to show this, so it writes nothing.
 
 Refusing write routes isn't enough on its own: today `loadSession` (`app.js`) touches a session on any request and deletes an expired one (`auth/sessions.js`), which on a standby would change rows the next changeset expects. So on a standby, sessions are only read (no touch, no clean-up; an expired one is just treated as absent), and the database wrapper refuses any write except the replica apply itself, so a missed case fails loudly in tests instead of quietly diverging.
 
 **Take over** (manual only, never automatic, so two computers never both think they are in charge):
-- Enabled only when the standby is **In sync** with the last entry it received, and the primary has been silent for 10 s (or the operator says it's off).
-- One screen with a checklist and one button: "1. Tell the starter to hold cars. 2. Make sure the old computer is off or unplugged. 3. Move the timer cable to this computer." Then **Take over**, signed in with `timing.manage` (Time Keeper, event admin, club admin) and their password typed again.
-- It raises the term, re-arms the triggers, switches to Primary, starts the hardware manager with this computer's own timer settings (asks for the port the first time), starts the sync sender, advertises the shared mDNS name, and opens the Time Keeper with a notice about the timer gap (below).
+- Offered once the standby has applied every entry it received and the primary has been silent for 15 s. If it was already behind when contact was lost, it says so first and the timer-gap notice reaches back to its last entry.
+- The checklist screen in the race-day section, then **Take over now**, confirmed by today's Time Keeper PIN or the password of a user with `timing.manage` (Time Keeper, event admin, club admin). PIN sign-in is new since December 10 (open question 6). Sessions replicate, so the PIN check needs nothing from the primary.
+- **The timer port:** the screen lists serial ports every second and ticks the cable step when a new one appears. The timer type and baud come from the old primary's hardware row (`hardware@<its install id>`, a replicated `settings` row since P12.1) as defaults for this computer's own row; the port is the one that appeared.
+- It raises the term, re-arms the triggers, switches to Primary, starts the hardware manager, renews the sync epoch and starts the sync sender (the club key is in the database, so live.axti.me carries on with the same key), announces the shared mDNS name, and opens the Time Keeper with the timer-gap notice (below).
 
-**Hand over** (planned, from the primary): stops accepting writes, waits until the standby confirms the last `seq`, and tells the standby to take over; the old primary becomes the standby. No gap in data at all.
+**Hand over** (planned, from the primary's Backups card: **Hand over to Laptop-2**): stops accepting writes, waits until the standby confirms the last `seq`, and tells the standby to take over; the old primary becomes the standby. No gap in data at all.
 
 **Rejoin, never fight.** Each computer knows its peer. A computer that starts as Primary asks its peer for its term before it accepts writes; if the peer's term is higher, it becomes a standby instead. A primary that hears from a peer with a higher term at any time stops writing at once. On becoming a standby again, if it holds changes the new primary never got (made after the last `seq` the standby had, which can happen if both were running during a network split), it first saves a backup (`before-rejoin`) and says so: "This computer had 2 changes the new main computer never received (runs at 10:42 and 10:43). They are kept in backup X." Then it takes a fresh snapshot. If the peer can't be reached at start, it runs as Primary with a warning ("Standby not connected"), which is also the normal case when the spare is switched off.
 
 ### Tablets and phones follow the new primary
 Phones and tablets loaded the app from the old primary's address; after a takeover they must reach the new one, ideally without signing in again.
-- **The name moves.** Only the primary answers the shared mDNS name (`axtime.local`, from P8.4); a standby advertises `axtime-standby.local`. Devices that opened `http://axtime.local:5181` reconnect to the same name, so the browser keeps its cookie and service worker, and nothing changes for them.
-- **Devices on a numbered address** (QR codes, typed IPs): the app learns both computers' addresses from `GET /api/v1/lan` (now with `peers`). When its socket drops and stays down, it checks the peer; only when the peer says it is Primary (a higher term), it moves there: `http://<new>/<same page>?handoff=<token>`. The handoff token is a short-lived token the old primary issued for the device's session (sessions replicate, so the new primary knows it), which sets the session cookie on the new address. Public pages (results, announcer, TV) just move. A device never moves only because the primary is unreachable: the peer has to confirm it took over.
+- **The name moves.** Only the primary answers the shared mDNS name (`axtime.local`, from P8.4); a standby advertises `axtime-standby.local`. On takeover the new primary sends an unsolicited announcement with the cache-flush bit (and a short TTL on that record), so phones drop the old address in seconds instead of waiting out their cache; the dead computer can't send a goodbye. Devices that opened `http://axtime.local:5181` reconnect to the same name, so the browser keeps its cookie and service worker, and nothing changes for them.
+- **Devices on a numbered address** (QR codes, typed IPs): the app learns both computers' addresses from `GET /api/v1/lan` (now with `peers`). When its socket has been down for 10 s, it checks the peer; only when the peer says it is Primary (a higher term), it moves there: `http://<new>/<same page>?handoff=<pass>`, and shows "Switched to the backup computer (Laptop-2)" for 10 s. **The handoff pass is issued in advance**, because the old primary is dead when it's needed: every signed-in page gets one from `GET /api/v1/lan` and refreshes it every few minutes. It is an HMAC, with a key both computers derived at pairing, of the session id, the term and an expiry no later than the session's own; the new primary accepts it only if its term is higher than the pass's, then sets the session cookie on its address (sessions replicate, so the session is there). The URL is replaced at once so the pass doesn't stay in history.
+- **The AXti.me apps** (iOS, Android) follow the same rule: `GET /api/v1/connect` and `system:hello` gain `role`, `term` and `peers`, a new capability `backup-computer` says this RM can hand over, and the Bonjour record's `role` lets an app hide or label a backup computer in its list. `docs/app-api.md` describes it; the iOS and Android plans each get a matching chunk. Public pages (results, announcer, TV) just move. A device never moves only because the primary is unreachable: the peer has to confirm it took over.
 - **Printed QR codes** point at one address. The docs suggest a DHCP reservation for both computers and printing the mDNS name; moving the address itself is not planned for now (open question 4).
 
 ### The timer during a switch
@@ -169,20 +208,20 @@ Setup wizard detection and one-press restore; Backups page **Restore from USB ba
 - **Tested here:** restore from the folder, the drive and the `.db`; a stick pulled mid-write (hot journal) rolled back with the stick unchanged; not a backup, a live database and a newer schema refused; the API (owner only, listed drive, in-use drive refused, the setup routes only once); the CLI; e2e restore on the Backups page. An older-schema stick isn't tested: every stick is made by a version with the change log (migration 013), the newest migration, so there is no older one yet; the shared restore path already migrates older backups.
 
 ### P12.6 — Pairing and roles
-`node.json`, roles, pairing code, peer key, version check, `secret.key` hand-over, unpairing. Wizard **Join as a standby**; Settings **Standby computer**.
-**Tests:** wrong or expired code, mismatched check number, a commitment that doesn't match the key sent, a replayed or unsigned request, mismatched version, unpair on either side, a third computer can't pair to a paired primary without unpairing first.
+`node.json` (role, peer install id and address, keys, term), the 10-minute pairing window, mDNS `role` and `iid` in the `_axtime._tcp` record and the spare's list of computers found, commitment and check number, signed requests, version check, `secret.key` hand-over, unpairing on either side, finding the partner again by `iid` after an address change. Screens: the **Backup computer** card on the Backups tab, the Overview tile (not yet with health), **Be the backup computer** on the setup page, **Make this the backup computer** (typed REPLACE) on an install with data.
+**Tests:** pairing outside an open window refused; mismatched check number and **They don't match** start over; a commitment that doesn't match the key sent; a replayed or unsigned request; mismatched version; unpair on either side; a third computer can't pair to a paired main computer without unpairing first; the spare finds its partner after the partner's address changes. e2e: pair two servers through both screens.
 
-### P12.7 — Replication stream and the read-only standby
-Snapshot and changes endpoints (encrypted, peer key), follower with reconnect, acknowledgements and lag, standby mode (writes 503, background jobs off), standby screen, primary's status line. Photo files (phase 13) aren't in the change log: once caught up, the standby fetches the files under `photos/` it lacks (as the USB copier does since P13.6).
-**Tests:** two servers in one test on random ports: register, time and score an event on the primary, the standby matches row by row; cut the stream at random points (chunk boundaries, mid-entry) and the standby recovers with no duplicate or missing entry; a wrong key is refused; a standby write route answers 503; every GET route on the standby, signed in with an active and with an expired replicated cookie, leaves its database byte for byte unchanged.
+### P12.7 — Copy stream and the backup computer's screen
+Snapshot and changes endpoints (encrypted, peer key, outside the rate limits), follower with reconnect inside the standby's server, acknowledgements, the five health states and `GET /api/v1/backup-computer`, standby mode (writes 503, background jobs off, sessions read-only), the backup computer's screen with the last five runs, the Time Keeper chip, the red bar for lost contact, the event home line, the Overview tile's health, `doctor`. Photo files (Phase 13) aren't in the change log: once caught up, the standby fetches the files under `photos/` it lacks (as the USB copier does since P13.6).
+**Tests:** two servers in one test on random ports: register, time and score an event on the primary, the standby matches row by row; cut the stream at random points (chunk boundaries, mid-entry) and the standby recovers with no duplicate or missing entry; a wrong key is refused; a standby write route answers 503; every GET route on the standby, signed in with an active and with an expired replicated cookie, leaves its database byte for byte unchanged; each health state from a clock-driven test (in sync, behind after 10 s, lost contact after 15 s, off before the event is live). e2e: the bar appears on the Time Keeper when the backup is stopped.
 
 ### P12.8 — Take over, hand over, rejoin
-Term, fencing, the takeover checklist screen and permission, planned hand-over, rejoin with the `before-rejoin` backup, per-computer timer settings on takeover, sync sender on the new primary.
-**Tests:** takeover disabled until in sync; old primary started after a takeover becomes standby; split (both running, stream cut, both write) ends with the old primary's extra changes in a backup and both computers equal; hand-over loses nothing under a stream of finishes; live sync carries on from the new primary against `fakeLive` with no lost change.
+Term and fencing, the lost-contact screen and the Take over checklist with serial port detection and the old primary's timer type and baud as defaults, PIN or password confirmation, planned **Hand over** from the Backups card, rejoin with the `before-rejoin` backup and its notice, sync epoch renewed and the sync sender on the new primary.
+**Tests:** Take over not offered while the primary talks or the standby is still applying; offered with a warning when it was behind; a PIN for another event or a role without `timing.manage` refused; a new serial port ticks the cable step; old primary started after a takeover becomes standby; split (both running, stream cut, both write) ends with the old primary's extra changes in a backup and both computers equal; hand-over loses nothing under a stream of finishes; live sync carries on from the new primary against `fakeLive` with no lost change. e2e: lost contact, checklist, Take over now, Time Keeper opens.
 
-### P12.9 — Tablets follow
-mDNS name only on the primary, `peers` in `/api/v1/lan`, the web app's failover check and move, handoff tokens, PIN cards and QR with both addresses if decided.
-**Tests:** e2e with two servers: a Time Keeper page and a public results page on the primary's numbered address move to the new primary after a takeover and stay signed in; they don't move while the peer is still a standby.
+### P12.9 — Devices follow
+mDNS name only on the primary with a cache-flush announcement on takeover, `peers` and the handoff pass in `/api/v1/lan`, `role`/`term`/`peers` in `/api/v1/connect` and `system:hello`, capability `backup-computer`, the web app's check and move with the "Switched" banner, `docs/app-api.md`. PIN cards and QR codes show the name too, if decided (open question 9).
+**Tests:** a pass is refused by a server whose term isn't higher, after the session's expiry, or when altered; e2e with two servers: a Time Keeper page and a public results page on the primary's numbered address move to the new primary after a takeover and stay signed in; they don't move while the peer is still a standby.
 
 ### P12.10 — Timer gap
 Rebuild the chrono on-course list from replicated `timer_events` on takeover or USB restore; the Time Keeper notice with **Enter time** per car.
@@ -202,6 +241,7 @@ Order: P12.1 → P12.2 → (P12.3 → P12.4 → P12.5) and (P12.6 → P12.7 → 
 - [ ] A standby that was in sync loses at most the changes of the last second before the cut, and the timer-gap notice lists every car they could affect.
 - [ ] A standby takes over in under a minute after a crash, tablets follow, and the old primary rejoins as standby.
 - [ ] Neither tier measurably slows a finish on a Pi 4 (timing bench).
+- [ ] At the drill, a volunteer who has never seen it pairs a backup computer and takes over using only what the screens say.
 - [ ] The drill above has been run at a test day.
 
 ## Open questions
@@ -209,4 +249,12 @@ Order: P12.1 → P12.2 → (P12.3 → P12.4 → P12.5) and (P12.6 → P12.7 → 
 2. ~~Who may press Take over?~~ *Answered (Chris, 2026-12-10): anyone with `timing.manage` (Time Keeper, event admin, club admin), with their password typed again, since the install owner is often not at the event.*
 3. ~~Restore from a stick on an install that already has data~~ *Answered (Chris, 2026-12-10): typed RESTORE, as in Phase 8. A fresh install needs no typing.*
 4. ~~Moving the address itself~~ *Answered (Chris, 2026-12-10): not now.* The mDNS name and the app's own move cover it. On a Pi, the new primary could also take the old one's numbered address (an extra IP on its network card), but that needs root and network know-how; possible later as an opt-in.
+
+Added with the race-day refresh (2026-12-17):
+
+6. **Take over with a Time Keeper PIN?** *Recommended: yes*, today's Time Keeper PIN or a password with `timing.manage`. Question 2's answer said password typed again, but the person at the timing table is usually signed in by PIN and has no password.
+7. **Who may pair a backup computer?** *Recommended: the install owner (`backups.manage`)*, the same people who see the Backups tab, because pairing copies every club's data, password hashes included. It is done once a season, so the owner being away on race day matters less than for Take over.
+8. **Where does "Backup: no contact" show?** *Recommended: a red bar on the Time Keeper and admin screens only*, since a cone counter can't fix it (the USB bar shows on every operator screen).
+9. **PIN cards and QR codes** once a backup is paired: *recommended:* add the `axtime.local` name, small, beside the main computer's address.
+10. **When to build** P12.6 to P12.11 (about six PRs): now, one PR per chunk, or after 3.0.0?
 5. ~~Build order~~ *Answered: USB first (Chris, 2026-12-10: the stick is the baseline for every club, the standby is for bigger clubs).*
