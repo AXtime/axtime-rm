@@ -38,6 +38,7 @@ Each phase is broken into **chunks**. A chunk is about one pull request (a few d
 | 12 | [phase-12-standby-usb-backup.md](phase-12-standby-usb-backup.md) | Event-day USB live backup and warm standby, with easy restores |
 | 13 | [phase-13-photos.md](phase-13-photos.md) | Photos: car photos on entries, event photos with approval, sent to live.axti.me |
 | 14 | [phase-14-multi-day-events.md](phase-14-multi-day-events.md) | Multi-day events: each driver's best per day added up into a combined result |
+| 17 | [phase-17-event-recording.md](phase-17-event-recording.md) | Activity log, and event-day recording and replay for troubleshooting and as test fixtures |
 
 ## Dependency order
 ```
@@ -47,6 +48,7 @@ P0 ─► P1 ─► P2 ─► P3 ─► P4A ─► P4B ─► P5 ─► P6 ─�
 P8 ─► P9, P10 ─► P11
 P8 ─► P12
 P6, P7, P10 ─► P14
+P5, P12 ─► P17
 ```
 P4A (the pure scoring engine) has no dependency on the database or UI, so it can be built in parallel with Phases 1 to 3.
 
