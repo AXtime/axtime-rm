@@ -3,12 +3,10 @@
 # as an artifact for trying on real hardware (Pi, timing laptops). Phase 8 replaces this.
 name: Spike SEA
 
+# Manual only (Actions → Spike SEA → Run workflow): its executables are for the real-hardware
+# checks in ADR 001 and 002, and Executables (sea.yml) covers packaging on pull requests.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - scripts/spike/**
-      - .github/workflows/spike-sea.yml
 
 permissions:
   contents: read
