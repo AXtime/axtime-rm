@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: spike-sea-${{ github.ref }}
+  # A newer push to a branch or PR replaces its run; runs on main all finish, so every merge is checked.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   sea:
     name: sea (${{ matrix.target }})
