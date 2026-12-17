@@ -277,7 +277,23 @@ Analysis: the whole tail is two finishes (9 and 45), whose standings reached all
 | Server CPU / RSS / event loop | 21% average (50% peak) of one core, 167 MB, p99 76 ms (max 129 ms) | pass |
 | Dropped / missed / failed | 0 / 0 / 0 | pass |
 
-The same two reordering finishes (9 and 45, the bench sends the same times on a fresh server) now reach the phones in 435 and 552 ms at worst instead of about 1.5 s. The Pi 4 on an SD card handles 150 phones, three times the realistic 50, within every target. Still to run: 50 phones, `--synchronous normal` and `--via timer` (informational).
+The same two reordering finishes (9 and 45, the bench sends the same times on a fresh server) now reach the phones in 435 and 552 ms at worst instead of about 1.5 s. The Pi 4 on an SD card handles 150 phones, three times the realistic 50, within every target. 
+**Recheck on 3.0.0-alpha.6, 150 phones** (Chris, 17 December 2026, same Pi 4 on its SD card, the server from the `v3.0.0-alpha.6` source on Node 26.15.0, the client on an M4 Pro MacBook on Node 24.20.0 over Wi-Fi; `bench-load-server.js` defaults, a finish every 3 s for 180 s): **every target passes again.**
+
+| Measure | Result | Target |
+|---|---|---|
+| Finish → phone standings | p50 74 ms, p95 172 ms, p99 236 ms, max 245 ms, 0% over 1 s | 100 / 250 / 500 ms, 0.1%: pass |
+| Finish → phone run list | p50 58 ms, p95 146 ms, max 245 ms | (not a target) |
+| Cone call → phone run list | p50 78 ms, p95 197 ms, max 208 ms | (not a target) |
+| `POST /finish` / `POST /start` / `POST /queue` | p50 67 / 22 / 45 ms, p95 151 / 120 / 128 ms | (not a target) |
+| Stream join (with snapshot) | p50 91 ms, p95 194 ms, max 356 ms | (not a target) |
+| Timing save / of which disk wait | p50 9 / 8 ms, p99 84 / 43 ms, max 115 / 98 ms | (not a target) |
+| HTTP p95, all routes | 93 ms | 200 ms: pass |
+| Server CPU / RSS / event loop | 21% average (87% peak) of one core, 166 MB, p99 83 ms (max 123 ms) | pass |
+| Phone Wi-Fi drop-outs | 90 drop-outs, 141 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
+| Dropped / missed / failed | 0 / 0 / 0 | pass |
+
+Compared with the 8 December run after the fix, the standings tail is shorter (p99 236 ms against 323, max 245 against 552) and the median save is about a third (9 ms against 25), with the rest about the same. The phones that dropped off the Wi-Fi all came back through a snapshot without a resync or an error. Still to run: 50 phones, `--synchronous normal` and `--via timer` (informational).
 
 What changed: the timing service keeps the event in memory instead of reading it on every operation, and rescores only the drivers a change touched before placing everyone again ([phase 4B, P4B.2](phase-04b-run-queue-timing.md) "Speed").
 
