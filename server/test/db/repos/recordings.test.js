@@ -175,6 +175,21 @@ test('the trimmed copy holds only the event, its other days, club, season and me
   assert.equal(digestOf(copy), digestOf(db));
 });
 
+test('a one-day event keeps no other event of the club', (t) => {
+  const { db, otherEvent } = setup(t);
+  const file = path.join(tempDir(t), 'start.db');
+  snapshotEvent(db, otherEvent.id, file);
+  const copy = openDatabase(file, { copy: true });
+  t.after(() => copy.close());
+  const ids = copy
+    .prepare('SELECT id FROM events')
+    .all()
+    .map((r) => Number(r.id));
+  assert.deepEqual(ids, [otherEvent.id]);
+  assert.equal(count(copy, 'SELECT count(*) AS n FROM multi_day_events'), 0);
+  assert.equal(count(copy, 'SELECT count(*) AS n FROM participants'), 1);
+});
+
 test('no secret or other person is left anywhere in the file, free pages included', (t) => {
   const { db, day2 } = setup(t);
   const file = path.join(tempDir(t), 'start.db');
