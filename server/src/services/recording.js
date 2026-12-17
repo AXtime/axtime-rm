@@ -9,7 +9,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import { changeLogOf } from '../db/changeLog.js';
@@ -445,7 +445,10 @@ export function createRecordingService({
       if (existsSync(full)) files[file] = new Uint8Array(await readFile(full));
     }
     files['inputs.jsonl'] ??= new Uint8Array();
-    await writeFile(path.join(dir, name + RECORDING_EXT), zipSync(files, { level: 6 }));
+    // Written under another name first: list() must never see a half-written file.
+    const file = path.join(dir, name + RECORDING_EXT);
+    await writeFile(`${file}.tmp`, zipSync(files, { level: 6 }));
+    await rename(`${file}.tmp`, file);
     await rm(partDir, { recursive: true, force: true });
   }
 
