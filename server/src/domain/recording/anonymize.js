@@ -396,3 +396,95 @@ export function findLeaks(values, { names, exact, contained }) {
   walk(values, '', '');
   return hits;
 }
+
+/** What the anonymizer puts in place of a typed note's text. */
+export const MARK_PLACEHOLDER = '(note left out when anonymized)';
+
+const ALIAS_FIRST = /^(Member|Driver|Worker)$/;
+const ALIAS_LAST = /^\d{3,}$/;
+const ALIAS_WHOLE = /^(Member|Driver|Worker) \d{3,}$/;
+
+/** @param {unknown} v Empty as the anonymizer leaves it: `''`, `0`, `false`, `null`, `[]`, `{}`. */
+function isBlank(v) {
+  if (v === null || v === undefined || v === '' || v === 0 || v === 0n || v === false) return true;
+  if (Array.isArray(v)) return v.length === 0;
+  if (typeof v === 'object') return Object.values(v).every(isBlank);
+  return false;
+}
+
+/**
+ * The check on a recording said to be anonymized already (P17.7: before it becomes a test
+ * fixture), where the original names are gone so the leak check can't run: every name is a
+ * made-up one, every dropped column and body key is empty, no raw or CSV body is left, and every
+ * typed note's text is gone. Pure.
+ * @param {{
+ *   rows: Record<string, Record<string, unknown>[]>,
+ *   inputs: Record<string, any>[],
+ *   changes?: { seq: number, table: string, row: Record<string, unknown> }[],
+ * }} recording `changes`: outside changes' values as rows, by column name.
+ * @returns {string[]} Where something isn't anonymized (paths only, never the values).
+ */
+export function notAnonymized({ rows, inputs, changes = [] }) {
+  /** @type {string[]} */
+  const problems = [];
+  /** @param {string} table @param {Record<string, unknown>} row @param {string} at */
+  const checkRow = (table, row, at) => {
+    const rules = ANONYMIZE_COLUMNS[table];
+    if (!rules) return;
+    for (const [column, value] of Object.entries(row)) {
+      const rule = rules[column];
+      if (value === undefined || value === null || rule === undefined || rule === 'keep') continue;
+      const ok =
+        rule === 'first'
+          ? value === '' || ALIAS_FIRST.test(String(value))
+          : rule === 'last'
+            ? value === '' || ALIAS_LAST.test(String(value))
+            : rule === 'name'
+              ? value === '' || ALIAS_WHOLE.test(String(value))
+              : rule === 'json'
+                ? value === '{}'
+                : isBlank(value);
+      if (!ok) problems.push(`${at}.${column}`);
+    }
+  };
+  for (const [table, list] of Object.entries(rows)) {
+    list.forEach((row, i) => {
+      checkRow(table, row, `startDb.${table}[${i}]`);
+    });
+  }
+  for (const c of changes) checkRow(c.table, c.row, `inputs[seq ${c.seq}].${c.table}`);
+
+  /** @param {unknown} v @param {string} at */
+  const walk = (v, at) => {
+    if (Array.isArray(v)) {
+      v.forEach((x, i) => {
+        walk(x, `${at}[${i}]`);
+      });
+      return;
+    }
+    if (!v || typeof v !== 'object') return;
+    for (const [key, value] of Object.entries(v)) {
+      const here = `${at}.${key}`;
+      if (DROPPED_BODY_KEYS.has(key) || FILE_BODY_KEYS.has(key)) {
+        if (!isBlank(value)) problems.push(here);
+      } else if (key === 'firstName' && typeof value === 'string' && value !== '') {
+        if (!ALIAS_FIRST.test(value)) problems.push(here);
+      } else if (key === 'lastName' && typeof value === 'string' && value !== '') {
+        if (!ALIAS_LAST.test(value)) problems.push(here);
+      } else {
+        walk(value, here);
+      }
+    }
+  };
+  for (const input of inputs) {
+    const at = `inputs[seq ${input.seq}]`;
+    if (input.kind === 'request') {
+      if (input.bodyBase64 !== undefined) problems.push(`${at}.bodyBase64`);
+      walk(input.body, `${at}.body`);
+      walk(input.query, `${at}.query`);
+    } else if (input.kind === 'mark' && input.text !== MARK_PLACEHOLDER) {
+      problems.push(`${at}.text`);
+    }
+  }
+  return problems;
+}

@@ -99,6 +99,39 @@ const TRIM_STEPS = [
 ];
 
 /**
+ * Every row of a recording's `start.db`, read only (P17.7: checking that an imported recording
+ * really is anonymized), with each table's columns in order.
+ * @param {string} file
+ * @returns {{ rows: Record<string, Record<string, unknown>[]>, columns: Record<string, string[]> }}
+ */
+export function snapshotRows(file) {
+  const copy = openDatabase(file, { readOnly: true });
+  try {
+    const tables = copy
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+         ORDER BY name`,
+      )
+      .all()
+      .map((r) => String(r.name));
+    /** @type {Record<string, string[]>} */
+    const columns = {};
+    /** @type {Record<string, Record<string, unknown>[]>} */
+    const rows = {};
+    for (const t of tables) {
+      columns[t] = copy.raw
+        .prepare(`PRAGMA table_info(${t})`)
+        .all()
+        .map((c) => String(c.name));
+      rows[t] = copy.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all();
+    }
+    return { rows, columns };
+  } finally {
+    copy.close();
+  }
+}
+
+/**
  * Anonymizes a recording's `start.db` in place (P17.5): every row of every table goes through
  * `rewrite` (people first, so a member's made-up name is the one their entries get), then the
  * file is `VACUUM`ed so the old values don't stay behind in free pages. Revision counters that
