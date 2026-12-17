@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { download as apiDownload } from '../api/client.js';
 import * as api from '../api/recordings.js';
 import { useToastsStore } from '../stores/toasts.js';
@@ -39,16 +39,24 @@ const sendError = ref('');
 const downloading = ref('');
 
 let loads = 0;
-async function load() {
+/** @param {boolean} [refresh] A refresh keeps what it shows when the server doesn't answer. */
+async function load(refresh = false) {
   const mine = ++loads;
   const eventId = props.eventId;
   try {
     const answer = await api.listRecordings(eventId);
     if (mine === loads) data.value = answer;
   } catch {
-    if (mine === loads) data.value = null;
+    if (mine === loads && !refresh) data.value = null;
   }
 }
+// A page left open shows a recording that starts, grows or is packed without a reload.
+const REFRESH_MS = 15_000;
+const timer = setInterval(() => {
+  if (document.visibilityState !== 'hidden') load(true);
+}, REFRESH_MS);
+onBeforeUnmount(() => clearInterval(timer));
+
 watch(
   () => props.eventId,
   () => {

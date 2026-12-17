@@ -29,7 +29,8 @@ permissions:
 
 concurrency:
   group: platforms-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a branch replaces its run; runs on main all finish, so every merge is built.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:

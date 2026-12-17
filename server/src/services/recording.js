@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { appendFile, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, zip, zipSync } from 'fflate';
 import { changeLogOf } from '../db/changeLog.js';
 import { schemaVersion } from '../db/migrate.js';
 import { clubsRepo } from '../db/repos/clubs.js';
@@ -47,10 +47,12 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;
  * @typedef {{
  *   kind: 'request' | 'timer' | 'changes', recs: Recording[], firstSeq: number | null,
  *   wrote: boolean, checks: Map<Recording, string | null>,
+ *   inserted?: Record<string, number[]>,
  * }} Context
  * `changes`: a write that isn't recorded as itself (an MSR import, a cloud restore); what it
  * writes becomes `change` inputs, row by row, of the recordings it touched. `checks`: each
- * recording's checkpoint right after this input's last commit.
+ * recording's checkpoint right after this input's last commit. `inserted`: ids of rows a request
+ * added to `INSERTED_TABLES`, so a replay can map ids that its answer doesn't return (an import).
  */
 
 /**
@@ -66,11 +68,41 @@ export function eventDigestOf({ db, timing, eventId }) {
   });
 }
 
+/** Tables whose new rows later inputs name by id; a request records the ids it added to them. */
+export const INSERTED_TABLES = new Set([
+  'events',
+  'seasons',
+  'participants',
+  'members',
+  'member_cars',
+  'runs',
+  'event_run_groups',
+  'worker_checkins',
+  'multi_day_events',
+]);
+
 /** @param {number} ms */
 export function localDate(ms) {
   const d = new Date(ms);
   const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Zips without holding up the server: fflate compresses on a worker thread made from its own
+ * code (no module to load, so it runs in the single executable too). Where no worker can start,
+ * it zips here instead.
+ * @param {Record<string, Uint8Array>} files
+ * @returns {Promise<Uint8Array>}
+ */
+function zipAside(files) {
+  return new Promise((resolve) => {
+    try {
+      zip(files, { level: 6 }, (err, out) => resolve(err ? zipSync(files, { level: 6 }) : out));
+    } catch {
+      resolve(zipSync(files, { level: 6 }));
+    }
+  });
 }
 
 /**
@@ -106,6 +138,8 @@ export function createRecordingService({
   /** Inputs on their way (started, not finished), for the flush's ordering. */
   /** @type {Set<Context>} */
   const inflight = new Set();
+  /** Recordings being stopped while their inputs on the way finish. @type {Set<Recording>} */
+  const draining = new Set();
   /** `eventId@date` whose recording couldn't start: not tried again that day. */
   /** @type {Set<string>} */
   const refused = new Set();
@@ -142,10 +176,33 @@ export function createRecordingService({
   /** Whether `event` records today (decisions 1 and 5: on unless switched off, event day only). */
   /** @param {import('../db/repos/events.js').Event} event */
   function wanted(event) {
-    if (event.recording === 'off' || event.resultsSettled) return false;
+    if (event.resultsSettled || switchedOff(event)) return false;
     if (event.date !== localDate(clock())) return false;
-    const club = clubs.getById(event.clubId);
-    return Boolean(club) && club?.settings.recordEventDays !== false;
+    return Boolean(clubs.getById(event.clubId));
+  }
+
+  /** Whether the event's or its club's switch says not to record. */
+  /** @param {import('../db/repos/events.js').Event} event */
+  function switchedOff(event) {
+    return (
+      event.recording === 'off' || clubs.getById(event.clubId)?.settings.recordEventDays === false
+    );
+  }
+
+  /** Days whose finished parts were already removed after a switch went off. */
+  const cleared = new Set();
+
+  /**
+   * Removes the finished parts of an event's day (one packed before a restart): a switch turned
+   * off throws away all that was recorded of the event that day, not just the part going on.
+   * @param {number} eventId
+   * @param {string} date
+   */
+  function removeDayParts(eventId, date) {
+    cleared.add(`${eventId}@${date}`);
+    for (const f of list()) {
+      if (f.eventId === eventId && f.date === date) rmSync(path.join(dir, f.name), { force: true });
+    }
   }
 
   /** @param {string} base */
@@ -172,10 +229,18 @@ export function createRecordingService({
     // Checked on every input, so a switch turned off a moment ago is already obeyed.
     if (!event || !wanted(event)) {
       if (current) checkStillWanted(current);
+      else if (event && switchedOff(event)) {
+        const today = localDate(clock());
+        if (event.date === today && !cleared.has(`${eventId}@${today}`)) {
+          removeDayParts(eventId, today);
+        }
+      }
       return null;
     }
     const date = localDate(clock());
     if (current && current.date === date) return current;
+    // Recording again: a switch turned off later must remove the new parts too.
+    cleared.delete(`${eventId}@${date}`);
     if (current) void stopRecording(current, 'midnight');
     if (refused.has(`${eventId}@${date}`)) return null;
     try {
@@ -301,7 +366,8 @@ export function createRecordingService({
    * @param {number} seq
    */
   function onAppend(seq) {
-    if (active.size === 0) return;
+    // A recording being stopped still takes what its inputs on the way commit.
+    if (active.size === 0 && draining.size === 0) return;
     // This notice comes on a microtask: if something else has committed since (two timer chunks
     // in one tick, two background writes in a row), the event now shows that too, so this input
     // gets no checkpoint (the replay doesn't compare it) rather than a wrong one.
@@ -311,18 +377,42 @@ export function createRecordingService({
     if (ctx && own.length) {
       ctx.firstSeq ??= seq;
       ctx.wrote = true;
+      if (ctx.kind === 'request') noteInserted(ctx, seq);
       for (const rec of own) {
         const check = stale ? null : checkOf(rec);
         ctx.checks.set(rec, check);
         rec.lastCheck = check;
       }
     }
-    const others = [...active.values()].filter((r) => !own.includes(r));
+    const others = [...active.values(), ...draining].filter((r) => !own.includes(r));
     if (others.length === 0) return;
     try {
       addChange(seq, others, stale);
     } catch (err) {
       log?.warn('Could not record a change', { err });
+    }
+  }
+
+  /**
+   * Notes the ids of the rows a request added, from its change log entry.
+   * @param {Context} ctx
+   * @param {number} seq
+   */
+  function noteInserted(ctx, seq) {
+    try {
+      const entry = replicaLog.after(seq - 1, 1)[0];
+      if (!entry || entry.seq !== seq) return;
+      for (const change of readChangeset(entry.changeset)) {
+        const id = change.new?.[0];
+        if (change.op !== 'insert' || !INSERTED_TABLES.has(change.table)) continue;
+        if (!change.pk[0] || typeof id !== 'number' || !Number.isSafeInteger(id)) continue;
+        ctx.inserted ??= {};
+        const ids = ctx.inserted[change.table] ?? [];
+        ids.push(id);
+        ctx.inserted[change.table] = ids;
+      }
+    } catch (err) {
+      log?.warn('Could not read what a recorded request added', { err });
     }
   }
 
@@ -406,15 +496,22 @@ export function createRecordingService({
     if (reason === 'switched off') {
       // Someone said not to record this event: what was recorded of it today goes too.
       discard(rec);
+      removeDayParts(rec.eventId, rec.date);
       return;
     }
     active.delete(rec.eventId);
     // Inputs still on their way (a request whose response hasn't closed) belong in it: their
-    // writes are in end.json. Not waited for past a few seconds.
-    for (let i = 0; i < 50 && [...inflight].some((c) => c.recs.includes(rec)); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    // writes are in end.json. Not waited for past a few seconds. Meanwhile it still takes what
+    // they commit (with checkpoints) and what anything else changes in the event.
+    draining.add(rec);
+    try {
+      for (let i = 0; i < 50 && [...inflight].some((c) => c.recs.includes(rec)); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      await flushRecording(rec, true);
+    } finally {
+      draining.delete(rec);
     }
-    await flushRecording(rec, true);
     rec.stopping = true;
     await rec.writing;
     try {
@@ -447,7 +544,7 @@ export function createRecordingService({
     files['inputs.jsonl'] ??= new Uint8Array();
     // Written under another name first: list() must never see a half-written file.
     const file = path.join(dir, name + RECORDING_EXT);
-    await writeFile(`${file}.tmp`, zipSync(files, { level: 6 }));
+    await writeFile(`${file}.tmp`, await zipAside(files));
     await rename(`${file}.tmp`, file);
     await rm(partDir, { recursive: true, force: true });
   }
@@ -583,6 +680,7 @@ export function createRecordingService({
       const line = { at, kind: 'request', actor, method, route, params, status, created };
       // Some writes read the query (`?force=1`, `?mode=`), so the replay sends it again.
       if (query && Object.keys(query).length > 0) line.query = query;
+      if (ctx.inserted) line.inserted = ctx.inserted;
       if (Buffer.isBuffer(body)) {
         if (body.length > MAX_BODY_BYTES) line.bodyTooBig = body.length;
         else line.bodyBase64 = body.toString('base64');
@@ -683,6 +781,16 @@ export function createRecordingService({
     },
 
     /**
+     * Where a finished recording is on disk, by name, or null when there is none of that name
+     * (a download sends the file from there rather than holding it in memory).
+     * @param {string} name
+     * @returns {string | null}
+     */
+    fileOf(name) {
+      return list().some((f) => f.name === name) ? path.join(dir, name) : null;
+    },
+
+    /**
      * A copy of today's recording of an event while it goes on, as a `.axtrec`: the inputs
      * written so far, and the event as it is now as the end (an input still on its way may
      * already show in it). The recording carries on.
@@ -719,7 +827,7 @@ export function createRecordingService({
       }
       const digest = digestOf(rec.eventId);
       if (digest) files['end.json'] = strToU8(canonicalJson(digest));
-      return { name: rec.name + RECORDING_EXT, bytes: zipSync(files, { level: 6 }) };
+      return { name: rec.name + RECORDING_EXT, bytes: await zipAside(files) };
     },
 
     /**

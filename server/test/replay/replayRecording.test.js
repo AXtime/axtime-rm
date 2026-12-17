@@ -23,6 +23,7 @@ import {
   aClub,
   aMember,
   anEvent,
+  aParticipant,
   aSeason,
   aUser,
   someClasses,
@@ -260,6 +261,66 @@ test('a recorded day replays the same, a change is found at its input, a lost ro
   const byTime = await replayRecording(bytes, { untilAt: fifth.at - 1 });
   assert.equal(byTime.replayed, inputs.filter((i) => i.at < fifth.at).length);
   assert.equal(byTime.result, 'same');
+});
+
+test("rows an import adds are mapped to the replay's ids, so a later check-in finds them", async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'axtime-replay-test-'));
+  const running = await startServer({
+    env: {
+      AXTIME_DATA_DIR: dataDir,
+      AXTIME_PORT: '0',
+      AXTIME_HOST: '127.0.0.1',
+      AXTIME_RATE_LIMIT: '0',
+    },
+    stdout: null,
+  });
+  keepIdleConnections(running.server);
+  t.after(async () => {
+    await running.stop();
+    removeWhenFree(dataDir);
+  });
+  const { db } = running;
+  const club = aClub(db, { shortName: 'home' });
+  const season = aSeason(db, club.id);
+  someClasses(db, season.id);
+  // Another day's drivers take the first participant ids; the recording leaves that day out, so
+  // the replay's import hands out different ids than the recorded one did.
+  const other = anEvent(db, { clubId: club.id, seasonId: season.id }, { date: '2026-01-01' });
+  for (let i = 0; i < 5; i++) aParticipant(db, other.id);
+  const event = anEvent(
+    db,
+    { clubId: club.id, seasonId: season.id },
+    { date: localDate(Date.now()), name: 'Today' },
+  );
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(db, { clubId: null, username: 'owner', role: 'owner', passwordHash });
+  const owner = apiClient(`http://127.0.0.1:${running.port}`);
+  assert.equal(
+    (await owner.post('/auth/login', { username: 'owner', password: PASSWORD })).status,
+    200,
+  );
+  assert.equal((await owner.post(`/events/${event.id}/live`, {})).status, 200);
+  const csv = 'First Name,Last Name,Car Number,Class\nDee,Ray,11,SS\nEve,Shaw,12,STR\n';
+  const imported = await owner.post(`/events/${event.id}/participants/import?mode=apply`, { csv });
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  const entries = await owner.get(`/events/${event.id}/participants`);
+  const eve = entries.body.items.find((/** @type {any} */ p) => p.carNumber === '12');
+  assert.ok(eve.id > 5);
+  assert.equal((await owner.post(`/participants/${eve.id}/check-in`, { value: true })).status, 200);
+  await running.recorder.stop();
+  const [file] = running.recorder.list();
+  const bytes = new Uint8Array(readFileSync(path.join(dataDir, 'recordings', file.name)));
+  const { inputs } = edited(bytes, () => {});
+  const importInput = inputs.find((i) => i.route === '/events/:id/participants/import');
+  assert.equal(importInput.inserted.participants.length, 2);
+
+  const replay = await replayRecording(bytes);
+  assert.equal(replay.result, 'same', formatReport(replay));
+  // Without the mapping the check-in would land on nobody (404) or on the wrong driver.
+  const unmapped = edited(bytes, (list) => {
+    for (const input of list) delete input.inserted;
+  });
+  assert.notEqual((await replayRecording(unmapped.bytes)).result, 'same');
 });
 
 test('--serve leaves the replayed day running for a look', async (t) => {

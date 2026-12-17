@@ -7,7 +7,8 @@
 // single executable; see usb/writerProcess.js), one at a time.
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isSea } from 'node:sea';
@@ -49,58 +50,54 @@ export function anonymizeInHelper(bytes) {
   return run;
 }
 
-/** @param {Uint8Array} bytes @returns {Promise<Uint8Array>} */
-function runHelper(bytes) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'axtime-anonymize-'));
+/**
+ * Files go through the disk with promises, so a big recording's copy doesn't hold up the server.
+ * @param {Uint8Array} bytes
+ * @returns {Promise<Uint8Array>}
+ */
+async function runHelper(bytes) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'axtime-anonymize-'));
   const input = path.join(dir, 'in.axtrec');
   const output = path.join(dir, 'out.axtrec');
-  writeFileSync(input, bytes);
-  return new Promise((resolve, reject) => {
-    const args = isSea()
-      ? [ANONYMIZE_COMMAND, input, output]
-      : [CLI, ANONYMIZE_COMMAND, input, output];
-    const child = spawn(process.execPath, args, {
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
+  try {
+    await writeFile(input, bytes);
+    const { code, said } = await new Promise((resolve, reject) => {
+      const args = isSea()
+        ? [ANONYMIZE_COMMAND, input, output]
+        : [CLI, ANONYMIZE_COMMAND, input, output];
+      const child = spawn(process.execPath, args, {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+      });
+      let out = '';
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+      });
+      child.on('error', (err) => {
+        reject(new AnonymizeError(`The anonymized copy couldn’t be made: ${err.message}`, false));
+      });
+      child.on('close', (exitCode) => resolve({ code: exitCode, said: out }));
     });
-    let said = '';
-    child.stdout.on('data', (chunk) => {
-      said += chunk;
-    });
-    child.on('error', (err) => {
-      rmSync(dir, { recursive: true, force: true });
-      reject(new AnonymizeError(`The anonymized copy couldn’t be made: ${err.message}`, false));
-    });
-    child.on('close', (code) => {
-      try {
-        if (code === 0) {
-          resolve(new Uint8Array(readFileSync(output)));
-          return;
-        }
-        let message = '';
-        try {
-          message = String(JSON.parse(said.trim().split('\n').at(-1) ?? '{}').message ?? '');
-        } catch {
-          // Nothing readable: the generic message below.
-        }
-        reject(
-          new AnonymizeError(
-            message || `The anonymized copy couldn’t be made (the helper stopped with ${code}).`,
-            code === EXIT_LEAK,
-          ),
-        );
-      } catch (err) {
-        reject(
-          new AnonymizeError(
-            `The anonymized copy couldn’t be made: ${/** @type {Error} */ (err).message}`,
-            false,
-          ),
-        );
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
-  });
+    if (code === 0) return new Uint8Array(await readFile(output));
+    let message = '';
+    try {
+      message = String(JSON.parse(said.trim().split('\n').at(-1) ?? '{}').message ?? '');
+    } catch {
+      // Nothing readable: the generic message below.
+    }
+    throw new AnonymizeError(
+      message || `The anonymized copy couldn’t be made (the helper stopped with ${code}).`,
+      code === EXIT_LEAK,
+    );
+  } catch (err) {
+    if (err instanceof AnonymizeError) throw err;
+    throw new AnonymizeError(
+      `The anonymized copy couldn’t be made: ${/** @type {Error} */ (err).message}`,
+      false,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /**
