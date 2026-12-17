@@ -49,7 +49,7 @@ One `.axtrec` file (a zip) per event per calendar day, in `recordings/` in the d
 | Part | Contents | Made |
 |---|---|---|
 | `manifest.json` | `format` (1), RM version, schema version (last migration number), event id and date, start and stop times, input counts, `anonymized` flag | At start, rewritten at stop |
-| `start.db` | A trimmed copy of the database: the event, its club, season, season classes and PAX, points tables, run groups, the event's entries and the members they name, its runs, `timer_events` and settings. Other events and clubs, users, password and PIN hashes, sessions, the change log, sync outboxes and photos are removed. | When recording starts: `VACUUM INTO` a temp file, then trim |
+| `start.db` | A trimmed copy of the database: the event, its club, season, season classes and PAX, points tables, run groups, the event's entries, the club's members, its runs, `timer_events` and settings. Other events and clubs, users, password and PIN hashes, sessions, the change log, sync outboxes and photos are removed. | When recording starts: `VACUUM INTO` a temp file, then trim |
 | `inputs.jsonl` | One input per line, in order (below) | Appended as inputs arrive |
 | `end.json` | The results digest (below) | When recording stops |
 
@@ -151,6 +151,13 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 - `db/repos/recordings.js`: trimmed copy (`VACUUM INTO` a temp file, then delete everything outside the event as listed in "The recording file"), keeping `sqlite_sequence`.
 - `domain/recording/digest.js` (pure): canonical digest from participants, runs, results, queue, cars on course and stats; `checkpoint(digest)`.
 - **Tests:** table tests for the digest (order-independent, ids not used, names not used); the trimmed copy opens, migrates and holds only the event; a test that every table is either kept, trimmed or listed as dropped, so a new table can't slip into recordings unnoticed.
+- **As built (2026-12-17):** `snapshotEvent(db, eventId, file)` and `RECORDING_TABLES` (`keep` / `trim` / `empty` for every table) in `db/repos/recordings.js`; `eventDigest`, `checkpoint`, `diffDigests` in `domain/recording/digest.js`. Differences from the plan above:
+  - The copy also keeps the **other days of a multi-day event** (their entries, runs and members), since day 2's combined results are worked out from day 1.
+  - It keeps **all the club's members**, not only those entered when recording starts, so a walk-up registered from the member list during the day replays (P17.5 renames them all).
+  - Settings keep only `hardware` (shared and per computer) and `demo`; sync epochs, live URLs and the USB folder are about the computer, not the event.
+  - After trimming, the copy is `VACUUM`ed, so removed rows (password hashes, other clubs' people) don't stay behind in free pages; a test searches the file's bytes for planted secrets.
+  - Photo links (`vehicle_photo_id`, `member_cars.photo_id`) are cleared, since photos are not in a recording.
+  - The digest gives run groups by name, adds the combined columns only on days that have them, and turns two entries with the same number and class into `9 SS` and `9 SS #2` in the order they were added. `onCourse` is a count: the first that many cars in the queue.
 
 ### P17.3 — Recorder
 - `services/recording.js`: start and stop rules, `.axtrec` writer, buffered flush, rotation and keep limits, full-disk stop with a warning.
