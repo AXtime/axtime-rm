@@ -235,3 +235,24 @@ test("an imported person's old id goes, and long member numbers are looked for",
   assert.equal(findLeaks({ note: { x: '104273' } }, personal).length, 1);
   assert.equal(findLeaks({ carNumber: '12', rawMs: 104273 }, personal).length, 0);
 });
+
+test('people who came in an import file are in the leak check, by its mapping or the suggestions', () => {
+  const personal = personalValues({
+    members: [],
+    participants: [],
+    workers: [],
+    bodies: [
+      [{ csv: 'First Name,Last Name,Car Number,Class\nDee,Ray,11,SS\n' }, { mode: 'apply' }],
+      [{ csv: 'First,Last,E-mail,Mobile\nEve,Shaw,eve@example.com,555 010 4477\n' }, null],
+      [{ csv: 'a,b\nFay,Lowe\n', mapping: ['firstName', 'lastName'] }, null],
+    ],
+  });
+  assert.ok(personal.names.has('dee'));
+  assert.ok(personal.contained.has('dee ray'));
+  assert.ok(personal.contained.has('eve@example.com'));
+  assert.ok(personal.contained.has('5550104477'));
+  assert.ok(personal.contained.has('fay lowe'));
+  // A name typed into a note later is found.
+  assert.equal(findLeaks({ note: 'Dee Ray’s helmet' }, personal).length, 1);
+  assert.equal(findLeaks({ carNumber: '11', className: 'SS' }, personal).length, 0);
+});

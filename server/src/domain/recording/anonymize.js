@@ -6,6 +6,10 @@
 // What a public results sheet shows stays: car number, class, car, run group, times. Pure: the
 // caller reads the rows and writes them back (db/repos/recordings.js).
 
+import { parseCsv } from '../importers/csv.js';
+import { autoMap } from '../importers/memberCsv.js';
+import { autoMapRegistration } from '../importers/registrationCsv.js';
+
 /**
  * What happens to each column of every table a recording keeps rows of:
  * - `keep`: as it is;
@@ -297,6 +301,40 @@ export function createAnonymizer() {
 const NAME_KEYS = new Set(['first_name', 'last_name', 'firstName', 'lastName']);
 
 /**
+ * The people in an import's CSV file, one object per row with the fields its columns were mapped
+ * to (the request's own mapping, else the member and registration imports' suggestions), in the
+ * names request bodies use: `firstName`, `email`, `phone`, `street` and so on.
+ * @param {string} csv
+ * @param {unknown} mapping
+ * @returns {Record<string, unknown>[]}
+ */
+function csvPeople(csv, mapping) {
+  const [headers = [], ...rows] = parseCsv(csv).rows;
+  const given = Array.isArray(mapping) ? mapping : [];
+  const members = autoMap(headers);
+  const entries = autoMapRegistration(headers);
+  const fields = headers.map((_, i) =>
+    typeof given[i] === 'string' ? given[i] : (members[i] ?? entries[i] ?? null),
+  );
+  return rows.map((cells) => {
+    /** @type {Record<string, unknown>} */
+    const person = {};
+    fields.forEach((field, i) => {
+      if (field && cells[i] !== undefined) person[field] = cells[i];
+    });
+    // Every phone column, as phone digits.
+    for (const [field, value] of Object.entries(person)) {
+      if (/^phone/i.test(field))
+        person.phones = [
+          .../** @type {unknown[]} */ (person.phones ?? []),
+          { label: field, number: value },
+        ];
+    }
+    return person;
+  });
+}
+
+/**
  * What the leak check looks for: every name, email, phone, member number and outside id in the
  * recording before it was anonymized.
  * @param {{ members: Record<string, unknown>[], participants: Record<string, unknown>[], workers: Record<string, unknown>[], bodies?: unknown[] }} rows
@@ -364,6 +402,9 @@ export function personalValues({ members, participants, workers, bodies = [] }) 
         const digits = o.number.replace(/\D/g, '');
         if (digits.length >= 7) contained.add(digits);
       }
+      // An import's file: the people in it are only there (their rows are the import's own
+      // writes, not changes), and a name typed later into a note must still be found.
+      if (typeof o.csv === 'string') for (const person of csvPeople(o.csv, o.mapping)) walk(person);
       for (const x of Object.values(o)) walk(x);
     }
   };
