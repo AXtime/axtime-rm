@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { download as apiDownload } from '../api/client.js';
 import * as api from '../api/recordings.js';
 import { useToastsStore } from '../stores/toasts.js';
 import AppDialog from './AppDialog.vue';
@@ -118,12 +119,8 @@ async function download(url, fileName) {
   downloading.value = url;
   error.value = '';
   try {
-    const res = await fetch(url, { credentials: 'same-origin' });
-    if (!res.ok) {
-      const body = await res.json().catch(() => null);
-      throw new Error(body?.error?.message ?? `The download failed (error ${res.status}).`);
-    }
-    const blob = await res.blob();
+    // The client's download names the app in the request, as every request does.
+    const { blob } = await apiDownload(url.replace(/^\/api\/v1/, ''), fileName);
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = fileName;
