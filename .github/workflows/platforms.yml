@@ -10,7 +10,7 @@ name: Platforms
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "conversion/**", "changelog.d/**", "**/*.md"]
+    paths-ignore: ["conversion/**", "changelog.d/**", "**/*.md"]
   workflow_dispatch:
 
 permissions:
