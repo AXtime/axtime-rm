@@ -4,7 +4,11 @@ name: CI
 on:
   push:
     branches: [main]
+  # Only PRs into main. A PR stacked on another PR's branch gets its checks once that one merges
+  # and it targets main: merge main into it then (a push), and everything runs once, not on every
+  # PR of the stack each time main is merged up through it.
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

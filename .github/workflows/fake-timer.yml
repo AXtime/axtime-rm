@@ -14,6 +14,7 @@ on:
       - scripts/build-fake-timer.js
       - .github/workflows/fake-timer.yml
   pull_request:
+    branches: [main] # stacked PRs are checked once they target main (ci.yml)
     paths: *paths
 
 permissions:
