@@ -28,8 +28,12 @@ test('activity: who did what, from which app, and the problems', async ({ page }
   await page.getByTestId('activity-errors').check();
   await expect(log.getByRole('row').filter({ hasText: '401' }).first()).toBeVisible();
   await expect(log.getByRole('row').filter({ hasText: /^.*\b200\b/ })).toHaveCount(0);
-  await expect(page.getByTestId('activity-csv')).toHaveAttribute(
-    'href',
-    /activity\.csv\?.*errorsOnly=1/,
-  );
+  // The download goes through fetch, naming the app, with the page's filters.
+  const [csv, download] = await Promise.all([
+    page.waitForRequest(/\/api\/v1\/activity\.csv\?.*errorsOnly=1/),
+    page.waitForEvent('download'),
+    page.getByTestId('activity-csv').click(),
+  ]);
+  expect(csv.headers()['x-axtime-client']).toMatch(/^web\//);
+  expect(download.suggestedFilename()).toBe('axtime-activity.csv');
 });
