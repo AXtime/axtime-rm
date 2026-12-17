@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
  *   classPointsE3: number, paxPointsE3: number, combinedMs?: number | null,
  *   combinedPaxMs?: number | null, rankCombinedOverall?: number | null,
  *   rankCombinedPax?: number | null, rankCombinedClass?: number | null,
+ *   combinedDays?: number | null, combinedFlags?: number | null,
  * }} DigestEntryInput
  * @typedef {{
  *   participantId: number, runNumber: number, driverRunNumber: number, session: number,
@@ -51,6 +52,9 @@ const COMBINED_KEYS = /** @type {const} */ ([
   'rankCombinedOverall',
   'rankCombinedPax',
   'rankCombinedClass',
+  // Not derived from the times above: how many days counted, and the class-change flag.
+  'combinedDays',
+  'combinedFlags',
 ]);
 
 /**
