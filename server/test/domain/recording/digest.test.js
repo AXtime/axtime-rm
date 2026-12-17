@@ -180,6 +180,17 @@ test('combined results appear only when a day has them', () => {
   assert.equal(combined.entries['7 SS'].rankCombinedOverall, 1);
 });
 
+test('a change in combined days or the class-change flag changes the checkpoint', () => {
+  const d = day();
+  d.entries[0] = { ...d.entries[0], combinedMs: 91000, combinedDays: 2, combinedFlags: 0 };
+  const base = checkpoint(eventDigest(d));
+  for (const change of [{ combinedDays: 1 }, { combinedFlags: 1 }]) {
+    const e = day();
+    e.entries[0] = { ...d.entries[0], ...change };
+    assert.notEqual(checkpoint(eventDigest(e)), base, JSON.stringify(change));
+  }
+});
+
 test('on course is never more than the queue', () => {
   assert.equal(eventDigest({ ...day(), onCourse: 9 }).onCourse, 2);
 });
