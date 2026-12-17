@@ -80,11 +80,12 @@ test('a person gets the same made-up name in rows and bodies; contact details go
   );
   assert.deepEqual(
     anon.body({ firstName: 'Cy', lastName: 'Park', carNumber: '3', notes: 'x', email: 'c@x.test' }),
-    { firstName: 'Driver', lastName: '001', carNumber: '3' },
+    // Emptied, not removed: an edit of only an email still has something to change.
+    { firstName: 'Driver', lastName: '001', carNumber: '3', notes: '', email: '' },
   );
   assert.deepEqual(
     anon.body({ items: [{ firstName: 'Ada', lastName: 'Lane', contact: { phones: [] } }] }),
-    { items: [{ firstName: 'Member', lastName: '001' }] },
+    { items: [{ firstName: 'Member', lastName: '001', contact: { phones: [] } }] },
   );
   // A worker known by whole name: the member if it is one, else a Worker.
   assert.deepEqual(anon.row('worker_checkins', { name: 'Ada Lane' }), { name: 'Member 001' });
@@ -93,6 +94,17 @@ test('a person gets the same made-up name in rows and bodies; contact details go
   assert.deepEqual(anon.row('members', { id: 1, last_name: 'Lane-Hart' }), {
     id: 1,
     last_name: '001',
+  });
+  // An edit of one name in a request keeps the made-up name of the row it changes; a new
+  // row's whole name links it.
+  assert.deepEqual(anon.body({ lastName: 'Lane-Hart' }, ['members:1']), { lastName: '001' });
+  assert.deepEqual(anon.body({ firstName: 'Eve', lastName: 'Stone' }, ['participants:9']), {
+    firstName: 'Driver',
+    lastName: '002',
+  });
+  assert.deepEqual(anon.row('participants', { id: 9, last_name: 'Stone-Ray' }), {
+    id: 9,
+    last_name: '002',
   });
   // An UPDATE's missing columns stay missing.
   assert.deepEqual(anon.row('participants', { id: 3, car_number: '9' }), {
@@ -167,4 +179,15 @@ test('a changeset is written again with other values and still reads the same', 
     ],
   );
   db.close();
+});
+
+test('a table with rows and no anonymizing rules is refused', async () => {
+  const { uncoveredColumns } = await import('../../../src/services/recordingExport.js');
+  assert.deepEqual(
+    uncoveredColumns(
+      { event_notes: ['id', 'text'], schema_migrations: ['version'], members: ['id', 'shoe'] },
+      { event_notes: [{ id: 1 }], schema_migrations: [{ version: 1 }], members: [] },
+    ),
+    ['event_notes.*', 'members.shoe'],
+  );
 });

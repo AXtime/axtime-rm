@@ -14,7 +14,9 @@ import { anonymizeSnapshot } from '../db/repos/recordings.js';
 import {
   ANONYMIZE_COLUMNS,
   createAnonymizer,
+  FILE_BODY_KEYS,
   findLeaks,
+  NO_PEOPLE_TABLES,
   personalValues,
 } from '../domain/recording/anonymize.js';
 import { readChangeset, withValues, writeChangeset } from '../domain/recording/changeset.js';
@@ -34,18 +36,46 @@ export class LeakError extends Error {
 }
 
 /**
- * Columns in the database that no anonymizing rule covers (the test keeps this empty).
+ * Columns with rows in the database that no anonymizing rule covers (the test keeps this
+ * empty): a table added later is refused until someone writes its rules.
  * @param {Record<string, string[]>} columns
+ * @param {Record<string, unknown[]>} rows
  */
-export function uncoveredColumns(columns) {
+export function uncoveredColumns(columns, rows) {
   /** @type {string[]} */
   const out = [];
   for (const [table, names] of Object.entries(columns)) {
     const rules = ANONYMIZE_COLUMNS[table];
-    if (!rules) continue;
+    if (!rules) {
+      if (!NO_PEOPLE_TABLES.has(table) && (rows[table]?.length ?? 0) > 0) out.push(`${table}.*`);
+      continue;
+    }
     for (const n of names) if (!(n in rules)) out.push(`${table}.${n}`);
   }
   return out;
+}
+
+/** Created ids that name a row with people in it, by the created answer's key. */
+const PEOPLE_ROWS = /** @type {Record<string, string>} */ ({
+  participant: 'participants',
+  member: 'members',
+});
+
+/**
+ * The rows with names that a request changes or made, so a later edit of one name keeps the
+ * person's made-up name: `PATCH /participants/:id`, or the ids a create answered with.
+ * @param {Record<string, any>} input
+ * @returns {string[]}
+ */
+function rowKeysOf(input) {
+  /** @type {string[]} */
+  const keys = [];
+  const m = /^\/(participants|members)\/:id$/.exec(String(input.route));
+  if (m && input.params?.id !== undefined) keys.push(`${m[1]}:${input.params.id}`);
+  for (const [key, table] of Object.entries(PEOPLE_ROWS)) {
+    if (input.created?.[key] !== undefined) keys.push(`${table}:${input.created[key]}`);
+  }
+  return keys;
 }
 
 /**
@@ -68,7 +98,7 @@ export function anonymizeRecording(bytes) {
     const { before, after, columns } = anonymizeSnapshot(file, (table, row) =>
       anon.row(table, row),
     );
-    const uncovered = uncoveredColumns(columns);
+    const uncovered = uncoveredColumns(columns, before);
     if (uncovered.length > 0) {
       throw new Error(`No anonymizing rule for ${uncovered.join(', ')}.`);
     }
@@ -113,11 +143,16 @@ export function anonymizeRecording(bytes) {
     const inputs = lines.map((input) => {
       if (input.kind === 'request') {
         const out = { ...input };
-        if (out.body !== undefined) out.body = anon.body(out.body);
-        // A raw upload (a CSV import) can't be anonymized field by field: it goes, and the
+        const file =
+          out.body &&
+          typeof out.body === 'object' &&
+          Object.keys(out.body).some((k) => FILE_BODY_KEYS.has(k));
+        if (out.body !== undefined && !file) out.body = anon.body(out.body, rowKeysOf(out));
+        // A raw upload or a CSV's text can't be anonymized field by field: it goes, and the
         // replay says it can't replay that input.
-        if (out.bodyBase64 !== undefined) {
+        if (out.bodyBase64 !== undefined || file) {
           delete out.bodyBase64;
+          delete out.body;
           out.bodyRemoved = 'anonymized';
         }
         searched.push({ seq: out.seq, body: out.body, query: out.query });
@@ -146,7 +181,8 @@ export function anonymizeRecording(bytes) {
         });
         return { ...input, changeset: Buffer.from(writeChangeset(changes)).toString('base64') };
       }
-      if (input.kind === 'mark') searched.push({ seq: input.seq, text: input.text });
+      // A note typed on the day may name anyone: only that there was one is kept.
+      if (input.kind === 'mark') return { ...input, text: '(note left out when anonymized)' };
       return input;
     });
 

@@ -400,6 +400,24 @@ test('the anonymized recording has no personal data, passes the leak check and r
   assert.equal(anonymizeRecording(anonymized), anonymized);
 });
 
+test("a CSV import's body and a typed note are left out of the anonymized copy", async (t) => {
+  const bytes = await recordADay(t);
+  const changed = edited(bytes, (list) => {
+    list[1].body = { csv: 'first,last\nZed,Ultra\n', mode: 'add' };
+    list.push({ ...list.at(-1), seq: list.length + 1, kind: 'mark', text: 'Zed Ultra spun' });
+  });
+  const zip = unzipSync(anonymizeRecording(changed.bytes));
+  const text = new TextDecoder().decode(zip['inputs.jsonl']);
+  assert.ok(!text.includes('Zed'), text);
+  const lines = text
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.equal(lines[1].bodyRemoved, 'anonymized');
+  assert.equal(lines[1].body, undefined);
+  assert.equal(lines.at(-1).text, '(note left out when anonymized)');
+});
+
 test('the leak check refuses an export with a name left in a field it keeps', async (t) => {
   const bytes = await recordADay(t);
   const planted = edited(bytes, (list) => {

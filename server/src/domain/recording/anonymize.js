@@ -83,9 +83,10 @@ function keep(names) {
 }
 
 /**
- * Request body keys (at any depth) that are left out of an anonymized recording: contact
+ * Request body keys (at any depth) that are emptied in an anonymized recording: contact
  * details, member numbers, outside ids, notes and payment state. None of them changes a time,
- * rank or point, and every one is optional where it is accepted, so the request replays the same.
+ * rank or point. They are emptied (`''`, `false`, `[]`) rather than removed, so an edit of only
+ * an email still has something to change and replays the same.
  */
 export const DROPPED_BODY_KEYS = Object.freeze(
   new Set([
@@ -107,8 +108,33 @@ export const DROPPED_BODY_KEYS = Object.freeze(
   ]),
 );
 
+/**
+ * Body keys holding a whole file's text (a CSV import): it can't be anonymized field by field,
+ * so the input's body is left out and the replay says it can't replay that input.
+ */
+export const FILE_BODY_KEYS = Object.freeze(new Set(['csv']));
+
+/** Tables with no people in them, which need no rule. */
+export const NO_PEOPLE_TABLES = Object.freeze(new Set(['schema_migrations', 'data_rev_seq']));
+
 /** @param {number} n */
 const pad = (n) => String(n).padStart(3, '0');
+
+/**
+ * An emptied value of the same shape: `''`, `false`, `0`, `[]`, or an object of emptied values.
+ * @param {unknown} v
+ * @returns {unknown}
+ */
+function blank(v) {
+  if (typeof v === 'string') return '';
+  if (typeof v === 'boolean') return false;
+  if (typeof v === 'number') return 0;
+  if (Array.isArray(v)) return [];
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, blank(x)]));
+  }
+  return v;
+}
 
 /** @param {unknown} v */
 const plain = (v) => (typeof v === 'string' ? v.trim().toLowerCase().replace(/\s+/g, ' ') : '');
@@ -211,12 +237,14 @@ export function createAnonymizer() {
     },
 
     /**
-     * A request body: names renamed (a `firstName` and `lastName` side by side), contact
-     * details and the like left out, at any depth.
+     * A request body: names renamed, contact details and the like emptied, at any depth.
      * @param {unknown} body
+     * @param {string[]} [rowKeys] The rows the request changes or made (`participants:5`), so
+     *   an edit of one name keeps the person's made-up name and a new row is linked to it.
      * @returns {unknown}
      */
-    body(body) {
+    body(body, rowKeys = []) {
+      let top = true;
       /** @param {unknown} v @returns {unknown} */
       const walk = (v) => {
         if (Array.isArray(v)) return v.map(walk);
@@ -225,15 +253,22 @@ export function createAnonymizer() {
         /** @type {Record<string, unknown>} */
         const out = {};
         const named = 'firstName' in obj || 'lastName' in obj;
-        const alias = named
-          ? person(
-              obj.firstName,
-              obj.lastName,
-              obj.memberId || obj.createMember ? 'Member' : 'Driver',
-            )
-          : null;
+        const whole = obj.firstName !== undefined && obj.lastName !== undefined;
+        const keys = top ? rowKeys : [];
+        top = false;
+        const known =
+          named && !whole ? keys.map((k) => byRow.get(k)).find((a) => a !== undefined) : undefined;
+        const kind =
+          obj.memberId || obj.createMember || keys.some((k) => k.startsWith('members:'))
+            ? 'Member'
+            : 'Driver';
+        const alias = named ? (known ?? person(obj.firstName, obj.lastName, kind)) : null;
+        if (alias && whole) for (const k of keys) byRow.set(k, alias);
         for (const [key, value] of Object.entries(obj)) {
-          if (DROPPED_BODY_KEYS.has(key)) continue;
+          if (DROPPED_BODY_KEYS.has(key)) {
+            out[key] = blank(value);
+            continue;
+          }
           if (alias && key === 'firstName') out[key] = alias.first;
           else if (alias && key === 'lastName') out[key] = alias.last;
           else out[key] = walk(value);
