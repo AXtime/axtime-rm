@@ -17,9 +17,9 @@ import { schemaVersion } from '../db/migrate.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventStatsRepo } from '../db/repos/eventStats.js';
 import { eventsRepo } from '../db/repos/events.js';
-import { RECORDING_TABLES, recordingsRepo, snapshotEvent } from '../db/repos/recordings.js';
+import { recordingsRepo, snapshotEvent } from '../db/repos/recordings.js';
 import { replicaLogRepo } from '../db/repos/replicaLog.js';
-import { filterChangeset } from '../domain/recording/changeset.js';
+import { readChangeset, writeChangeset } from '../domain/recording/changeset.js';
 import { canonicalJson, checkpoint, eventDigest } from '../domain/recording/digest.js';
 
 export const RECORDINGS_DIR = 'recordings';
@@ -46,10 +46,11 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;
  * nothing) the newest entry when it finished, then a tie-break; then the order they finished.
  * @typedef {{
  *   kind: 'request' | 'timer' | 'changes', recs: Recording[], firstSeq: number | null,
- *   wrote: boolean,
+ *   wrote: boolean, checks: Map<Recording, string>,
  * }} Context
  * `changes`: a write that isn't recorded as itself (an MSR import, a cloud restore); what it
- * writes becomes `change` inputs of `recs` only.
+ * writes becomes `change` inputs, row by row, of the recordings it touched. `checks`: each
+ * recording's checkpoint right after this input's last commit.
  */
 
 /** @param {number} ms */
@@ -58,9 +59,6 @@ export function localDate(ms) {
   const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
-
-const KEPT_TABLES = (/** @type {string} */ table) =>
-  (RECORDING_TABLES[table] ?? 'empty') !== 'empty';
 
 /**
  * @param {object} deps
@@ -238,44 +236,73 @@ export function createRecordingService({
   const lastSeq = () => changeLogOf(db)?.last()?.seq ?? 0;
 
   /**
-   * A change log entry no recorded input wrote: kept as a `change` input, without the tables a
-   * recording never holds.
+   * The rows of a change log entry that belong to each of `recs`, as `change` inputs: rows of
+   * the recorded event or club only, so no setting, session, PIN or other club's row ever
+   * reaches a recording.
    * @param {number} seq
    * @param {Recording[]} recs
    */
   function addChange(seq, recs) {
-    if (recs.length === 0) return;
     const entry = replicaLog.after(seq - 1, 1)[0];
     if (!entry || entry.seq !== seq) return;
-    const changeset = filterChangeset(entry.changeset, KEPT_TABLES);
-    if (changeset.length === 0) return;
+    const changes = readChangeset(entry.changeset).map((change) => {
+      const names = repo.columnsOf(change.table);
+      /** @type {Record<string, unknown>} */
+      const row = {};
+      names.forEach((name, i) => {
+        const v = change.new?.[i] !== undefined ? change.new[i] : change.old?.[i];
+        if (v !== undefined) row[name] = v;
+      });
+      // A deleted row is gone from the database, so its own values place it.
+      const scope = names.length ? repo.rowScope(change.table, row) : null;
+      return { change, scope };
+    });
     for (const rec of recs) {
+      const mine = changes
+        .filter(({ scope }) =>
+          scope === null
+            ? false
+            : scope.eventId !== null
+              ? scope.eventId === rec.eventId
+              : scope.clubId === rec.clubId,
+        )
+        .map(({ change }) => change);
+      if (mine.length === 0) continue;
       const check = checkOf(rec);
       rec.lastCheck = check;
       push(rec, [seq, 0], {
         at: entry.at,
         kind: 'change',
-        changeset: Buffer.from(changeset).toString('base64'),
+        changeset: Buffer.from(writeChangeset(mine)).toString('base64'),
         counters: entry.counters,
         check,
       });
     }
   }
 
-  /** @param {number} seq */
+  /**
+   * After every commit: what an input being recorded wrote counts towards it (with the
+   * checkpoint right after it, before anything else commits); everything else it touched in a
+   * recorded event becomes a `change` input there.
+   * @param {number} seq
+   */
   function onAppend(seq) {
     if (active.size === 0) return;
     const ctx = als.getStore();
-    if (ctx && ctx.kind !== 'changes') {
+    const own = ctx && ctx.kind !== 'changes' ? ctx.recs.filter((r) => !r.stopping) : [];
+    if (ctx && own.length) {
       ctx.firstSeq ??= seq;
       ctx.wrote = true;
-      return;
+      for (const rec of own) {
+        const check = checkOf(rec);
+        ctx.checks.set(rec, check);
+        rec.lastCheck = check;
+      }
     }
+    const others = [...active.values()].filter((r) => !own.includes(r));
+    if (others.length === 0) return;
     try {
-      addChange(
-        seq,
-        ctx ? ctx.recs.filter((r) => active.get(r.eventId) === r) : [...active.values()],
-      );
+      addChange(seq, others);
     } catch (err) {
       log?.warn('Could not record a change', { err });
     }
@@ -292,11 +319,10 @@ export function createRecordingService({
       ctx.firstSeq !== null ? [ctx.firstSeq, 0] : [lastSeq(), 1]
     );
     for (const rec of ctx.recs) {
-      if (active.get(rec.eventId) !== rec) continue;
-      const check = ctx.wrote ? checkOf(rec) : rec.lastCheck;
-      rec.lastCheck = check;
-      push(rec, order, { ...line, check });
-      checkStillWanted(rec);
+      // A recording that is stopping still takes the inputs it was waiting for.
+      if (rec.stopping) continue;
+      push(rec, order, { ...line, check: ctx.checks.get(rec) ?? rec.lastCheck });
+      if (active.get(rec.eventId) === rec) checkStillWanted(rec);
     }
   }
 
@@ -362,6 +388,11 @@ export function createRecordingService({
       return;
     }
     active.delete(rec.eventId);
+    // Inputs still on their way (a request whose response hasn't closed) belong in it: their
+    // writes are in end.json. Not waited for past a few seconds.
+    for (let i = 0; i < 50 && [...inflight].some((c) => c.recs.includes(rec)); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
     await flushRecording(rec, true);
     rec.stopping = true;
     await rec.writing;
@@ -494,29 +525,22 @@ export function createRecordingService({
         recs = activeOfClub(scope.clubId);
       }
       /** @type {Context} */
-      const ctx = { kind: 'request', recs, firstSeq: null, wrote: false };
+      const ctx = { kind: 'request', recs, firstSeq: null, wrote: false, checks: new Map() };
       if (recs.length) inflight.add(ctx);
       return als.run(ctx, () => fn(ctx));
     },
 
     /**
-     * Runs an API write that isn't recorded as itself. What it writes becomes `change` inputs of
-     * the recordings of the event or club it names, and of none when it names neither (a sign-in,
-     * a backup), so one club's or event's writes never land in another's recording.
+     * Runs an API write that isn't recorded as itself (a sign-in, an MSR import). The rows it
+     * writes in a recorded event or club become `change` inputs there.
      * @template T
-     * @param {{ eventId?: number | null, clubId?: number | null }} scope
      * @param {() => T} fn
      */
-    runOther(scope, fn) {
-      /** @type {Recording[]} */
-      let recs = [];
-      if (scope.eventId) {
-        const rec = active.get(scope.eventId);
-        recs = rec ? [rec] : [];
-      } else if (scope.clubId) {
-        recs = activeOfClub(scope.clubId);
-      }
-      return als.run({ kind: 'changes', recs, firstSeq: null, wrote: false }, fn);
+    runOther(fn) {
+      return als.run(
+        { kind: 'changes', recs: [], firstSeq: null, wrote: false, checks: new Map() },
+        fn,
+      );
     },
 
     /**
@@ -554,7 +578,7 @@ export function createRecordingService({
       }
       const at = clock();
       /** @type {Context} */
-      const ctx = { kind: 'timer', recs: [rec], firstSeq: null, wrote: false };
+      const ctx = { kind: 'timer', recs: [rec], firstSeq: null, wrote: false, checks: new Map() };
       inflight.add(ctx);
       try {
         als.run(ctx, handle);
@@ -625,6 +649,22 @@ export function createRecordingService({
       tickTimer = setInterval(tick, 60 * 1000);
       flushTimer.unref?.();
       tickTimer.unref?.();
+    },
+
+    /**
+     * Before a restore swaps the database: every recording stops (its start no longer matches),
+     * and the change log it listened to goes away.
+     */
+    async pause() {
+      unlisten?.();
+      unlisten = null;
+      await Promise.all([...active.values()].map((rec) => stopRecording(rec, 'restore')));
+    },
+
+    /** After a restore: listens to the (new) change log again. */
+    resume() {
+      unlisten?.();
+      unlisten = changeLogOf(db)?.onAppend(onAppend) ?? null;
     },
 
     /** Stops every recording (RM is stopping); a restart the same day starts part 2. */

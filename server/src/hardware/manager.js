@@ -318,13 +318,21 @@ export function createHardwareManager({
         receive(device, chunk);
         return;
       }
+      // A recording problem must never lose a time: whatever happens in the tap, the bytes are
+      // processed exactly once.
+      let handled = false;
+      const handle = () => {
+        if (handled) return;
+        handled = true;
+        receive(device, chunk);
+      };
       try {
-        tap({ device, baud: current.baud, eventId: getLiveEvent()?.id ?? null }, chunk, () =>
-          receive(device, chunk),
-        );
+        tap({ device, baud: current.baud, eventId: getLiveEvent()?.id ?? null }, chunk, handle);
       } catch (err) {
+        if (handled) throw err;
         note('warn', `Could not record timer bytes: ${/** @type {Error} */ (err).message}`);
       }
+      handle();
     });
     p.on('error', (/** @type {Error} */ err) => {
       if (mine === generation) note('error', String(err?.message ?? err));

@@ -4,9 +4,16 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
-import { NOT_RECORDED_ROUTES, RECORDED_ROUTES } from '../../src/api/recordInputs.js';
+import {
+  createdIds,
+  NOT_RECORDED_ROUTES,
+  RECORDED_ROUTES,
+  recordedRoute,
+} from '../../src/api/recordInputs.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
+import { settingsRepo } from '../../src/db/repos/settings.js';
+import { changesetTables } from '../../src/domain/recording/changeset.js';
 import { checkpoint } from '../../src/domain/recording/digest.js';
 import { createHub } from '../../src/realtime/hub.js';
 import { createRecordingService, localDate } from '../../src/services/recording.js';
@@ -109,6 +116,18 @@ test('every write route is either recorded or listed as not recorded', async (t)
   assert.deepEqual(stale, [], 'listed routes that no longer exist');
 });
 
+test('routes match as Express matches them, and created ids are read from responses', () => {
+  assert.equal(recordedRoute('PUT', '/runs/42/cones'), '/runs/:id/cones');
+  assert.equal(recordedRoute('PUT', '/Runs/42/Cones/'), '/runs/:id/cones');
+  assert.equal(recordedRoute('POST', '/runs/42/cones'), null);
+  assert.equal(recordedRoute('POST', '/auth/login'), null);
+  assert.deepEqual(createdIds({ participant: { id: 5 }, id: 2, items: [{ id: 1 }], ok: true }), {
+    participant: 5,
+    id: 2,
+  });
+  assert.deepEqual(createdIds(null), {});
+});
+
 test('a scripted event day is recorded in commit order, with no secrets', async (t) => {
   const { url, running, db, event, otherEvent, ada, walkup, loginAs } = await setup(t);
   const admin = await loginAs('admin');
@@ -173,6 +192,8 @@ test('a scripted event day is recorded in commit order, with no secrets', async 
     (await away.patch(`/events/${otherEvent.id}`, { locationName: 'Elsewhere' })).status,
     200,
   );
+  // A background job's writes to this computer's settings never reach a recording.
+  settingsRepo(db).set('sync.epoch', 'planted-epoch');
   // A write no request made (a background job, an MSR sync): a `change` input.
   assert.equal(
     running.timing.apply(event.id, 'queueAdd', { carNumber: '2', session: 1 }, { actor: null }).ok,
@@ -212,6 +233,12 @@ test('a scripted event day is recorded in commit order, with no secrets', async 
     'change',
     'PATCH /events/:id 200',
   ]);
+  const change = rec.inputs.find((i) => i.kind === 'change');
+  assert.deepEqual(
+    changesetTables(new Uint8Array(Buffer.from(change.changeset, 'base64'))).map((p) => p.table),
+    // The queued run, and the event's data counter its trigger moved.
+    ['runs', 'events'],
+  );
   const first = rec.inputs[0];
   assert.equal(first.actor.kind, 'user');
   assert.deepEqual(first.params, { id: String(event.id) });
@@ -226,7 +253,15 @@ test('a scripted event day is recorded in commit order, with no secrets', async 
   assert.deepEqual(Object.keys(rec.end.entries).sort(), ['1 SS', '2 STR']);
 
   // Nothing secret, and nothing of the other club.
-  for (const secret of [PASSWORD, NEW_PASSWORD, pin, admin.cookie, 'Elsewhere', 'axt_sid']) {
+  for (const secret of [
+    PASSWORD,
+    NEW_PASSWORD,
+    pin,
+    admin.cookie,
+    'Elsewhere',
+    'axt_sid',
+    'planted-epoch',
+  ]) {
     assert.equal(rec.text.includes(String(secret)), false, `found ${secret}`);
   }
   assert.equal(running.recorder.isRecording(event.id), false);
@@ -234,20 +269,21 @@ test('a scripted event day is recorded in commit order, with no secrets', async 
   assert.equal(running.recorder.isRecording(otherEvent.id), true);
   await running.recorder.stop();
   const otherRec = await readRecording(running, otherEvent.id);
-  // A write no request made goes to every recording running at that moment (it isn't known
-  // which event it touched); on an event day that is one.
+  // The background write was the home club's: its rows never reach the other club's recording.
   assert.deepEqual(
     otherRec.inputs.map((i) => i.route ?? i.kind),
-    ['/events/:id', 'change'],
+    ['/events/:id'],
   );
-  void db;
 });
 
 test('nothing is recorded when the club or event switch is off, or on another day', async (t) => {
-  const { running, db, club, event, loginAs } = await setup(t);
+  const { url, running, db, club, event, loginAs } = await setup(t);
   const admin = await loginAs('admin');
   const keeper = await loginAs('keeper');
 
+  // Nobody signed in can't start a recording.
+  assert.equal((await apiClient(url).post(`/events/${event.id}/finish`, { rawMs: 1 })).status, 401);
+  assert.equal(running.recorder.isRecording(event.id), false);
   assert.equal((await admin.patch(`/events/${event.id}`, { recording: 'bogus' })).status, 400);
   assert.equal((await keeper.patch(`/events/${event.id}`, { recording: 'off' })).status, 403);
   assert.equal((await admin.patch(`/events/${event.id}`, { recording: 'off' })).status, 200);
@@ -336,6 +372,37 @@ test('timer bytes are a timer input of the live event, with what they caused', a
   // Its start is part of it, not a separate change.
   assert.equal(rec.inputs.filter((i) => i.kind === 'change').length, 0);
   assert.equal(rec.end.onCourse, 0);
+});
+
+test('a restore ends the recording, and recording picks up again after it', async (t) => {
+  const { running, event, loginAs } = await setup(t);
+  const keeper = await loginAs('keeper');
+  await keeper.post(`/events/${event.id}/finish`, { rawMs: 45000 });
+  await running.recorder.pause();
+  const rec = await readRecording(running, event.id);
+  assert.equal(rec.manifest.stoppedBy, 'restore');
+  running.recorder.resume();
+  await keeper.post(`/events/${event.id}/finish`, { rawMs: 46000 });
+  assert.equal(running.recorder.isRecording(event.id), true);
+  await running.recorder.stop();
+  const parts = running.recorder
+    .list()
+    .map((/** @type {any} */ f) => f.name)
+    .sort();
+  assert.equal(parts.length, 2);
+  const second = /** @type {string} */ (parts.find((n) => n.endsWith('-2.axtrec')));
+  assert.ok(second);
+  // The second part's finish commits and counts towards its own input.
+  const zip = unzipSync(readFileSync(path.join(running.config.dataDir, 'recordings', second)));
+  const inputs = new TextDecoder()
+    .decode(zip['inputs.jsonl'])
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.deepEqual(
+    inputs.map((i) => i.kind),
+    ['request'],
+  );
 });
 
 test('old recordings beyond the keep limit go, and unfinished ones are packed on start', async (t) => {

@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { changesetTables, filterChangeset } from '../../../src/domain/recording/changeset.js';
+import {
+  changesetTables,
+  filterChangeset,
+  readChangeset,
+} from '../../../src/domain/recording/changeset.js';
 
 const SCHEMA = `CREATE TABLE runs (id INTEGER PRIMARY KEY, raw REAL, note TEXT, data BLOB, n INTEGER);
   CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id INTEGER);`;
@@ -35,7 +39,7 @@ test('a changeset lists its tables and changes', () => {
 
 test('the filtered changeset applies and leaves the other table untouched', () => {
   const { changeset } = sample();
-  const kept = filterChangeset(changeset, (table) => table !== 'sessions');
+  const kept = filterChangeset(changeset, (c) => c.table !== 'sessions');
   assert.equal(Buffer.from(kept).includes('secret-session-id'), false);
 
   const copy = new DatabaseSync(':memory:');
@@ -69,4 +73,29 @@ test('a cut or foreign changeset is refused, not misread', () => {
   const { changeset } = sample();
   assert.throws(() => changesetTables(changeset.subarray(0, changeset.length - 3)), RangeError);
   assert.throws(() => changesetTables(new Uint8Array([0x50, 1, 1, 0x61, 0])), RangeError);
+});
+
+test('each change carries its values: the whole row, or the key and what changed', () => {
+  const { changeset } = sample();
+  const changes = readChangeset(changeset);
+  const insert = changes.find((c) => c.table === 'runs' && c.op === 'insert');
+  assert.deepEqual(insert?.new?.slice(0, 2), [3, 45.25]);
+  assert.deepEqual(
+    Array.from(/** @type {Uint8Array} */ (insert?.new?.[3] ?? new Uint8Array())),
+    [1, 2, 255],
+  );
+  assert.equal(insert?.new?.[4], -7);
+  const update = changes.find((c) => c.op === 'update');
+  assert.deepEqual(update?.old, [1, undefined, 'old', undefined, 5]);
+  assert.deepEqual(update?.new, [undefined, undefined, 'new', undefined, 9007199254740991]);
+  assert.deepEqual(update?.pk, [true, false, false, false, false]);
+  const del = changes.find((c) => c.op === 'delete');
+  assert.deepEqual(del?.old, [2, null, 'gone', null, 300]);
+  // One change kept from a table: still a valid changeset.
+  const only = filterChangeset(changeset, (c) => c.op === 'delete');
+  const copy = new DatabaseSync(':memory:');
+  copy.exec(SCHEMA);
+  copy.exec("INSERT INTO runs VALUES (2, NULL, 'gone', NULL, 300)");
+  assert.equal(copy.applyChangeset(only), true);
+  assert.equal(copy.prepare('SELECT count(*) AS n FROM runs').get()?.n, 0);
 });

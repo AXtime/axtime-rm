@@ -151,7 +151,7 @@ export const NOT_RECORDED_ROUTES = Object.freeze([
 
 const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /** The first part of a path names the row a write is about. */
-const SCOPE = /^\/(events|participants|runs|worker-checkins|members|seasons|clubs)\/(\d+)(?:\/|$)/;
+const SCOPE = /^\/(events|participants|runs|worker-checkins|members|seasons|clubs)\/(\d+)(?:\/|$)/i;
 
 /**
  * @param {readonly string[]} routes
@@ -164,7 +164,8 @@ const compile = (routes) =>
       .split('/')
       .map((part) => (part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
       .join('/');
-    return { method, pattern, test: new RegExp(`^${source}$`) };
+    // Express matches paths case-insensitively and with or without a trailing slash.
+    return { method, pattern, test: new RegExp(`^${source}/?$`, 'i') };
   });
 
 const RECORDED = compile(RECORDED_ROUTES);
@@ -218,23 +219,26 @@ function actorOf(auth) {
 export function recordInputs({ recorder, scopeOf, clock }) {
   return (req, res, next) => {
     if (!WRITES.has(req.method)) return next();
-    let scope = null;
-    try {
-      const match = SCOPE.exec(req.path);
-      // A worker's sign-in names its event even on a path that doesn't.
-      scope = match ? scopeOf(match[1], Number(match[2])) : null;
-    } catch {
-      scope = null;
-    }
-    const route = recordedRoute(req.method, req.path);
-    if (!route) {
-      const eventId = scope?.eventId ?? null;
-      if (req.method === 'DELETE' && /^\/events\/\d+$/.test(req.path) && eventId) {
+    const path = req.path.length > 1 ? req.path.replace(/\/$/, '') : req.path;
+    const route = recordedRoute(req.method, path);
+    const auth = authOf(req);
+    if (!route || !auth) {
+      // Not recorded as itself (or from nobody signed in, which is refused anyway and must not
+      // start a recording). What it writes still reaches a recording row by row.
+      if (req.method === 'DELETE' && /^\/events\/\d+$/i.test(path)) {
+        const eventId = Number(path.split('/')[2]);
         res.once('finish', () => {
           if (res.statusCode < 300) recorder.forgetEvent(eventId);
         });
       }
-      return recorder.runOther(scope ?? {}, next);
+      return recorder.runOther(next);
+    }
+    let scope = null;
+    try {
+      const match = SCOPE.exec(path);
+      scope = match ? scopeOf(match[1].toLowerCase(), Number(match[2])) : null;
+    } catch {
+      scope = null;
     }
     const at = clock();
     /** @type {Record<string, number>} */
@@ -254,10 +258,10 @@ export function recordInputs({ recorder, scopeOf, clock }) {
             try {
               recorder.finishRequest(ctx, {
                 at,
-                actor: actorOf(authOf(req)),
+                actor: actorOf(auth),
                 method: req.method,
                 route,
-                params: paramsFromPath(route, req.path),
+                params: paramsFromPath(route, path),
                 body: req.body,
                 status: res.statusCode,
                 created,

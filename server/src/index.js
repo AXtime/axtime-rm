@@ -285,6 +285,8 @@ export async function startServer({
       await liveLink.pause();
       // The USB writer reads the database file; it starts again on what is there after.
       await usb.pause();
+      // A recording's start no longer matches a swapped database, so it ends here (P17.3).
+      await recorder.pause();
       return hardware.stop();
     },
     afterSwap: async (swapped) => {
@@ -306,6 +308,7 @@ export async function startServer({
       standingsSender.resume();
       liveLink.resume();
       usb.resume();
+      recorder.resume();
       // Reads the (restored) hardware settings again.
       await hardware.start();
     },
