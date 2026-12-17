@@ -12,6 +12,7 @@
 //   axtime import-rm <backup> [--club <short name>] [--dry-run] [--cone-penalty scored|setting]  (P9.4)
 //   axtime install-service | uninstall-service   start with the computer (P8.3, ADR 004)
 //   axtime timer-test [--out <folder>] [--no-browser]   record a timer, no setup needed (P5.9)
+//   axtime upgrade [--list] [--to <version>] [--yes] [--stable]   replace the installed service
 //   axtime --version | --help
 //
 // Options for every command: --data-dir <folder> (or AXTIME_DATA_DIR), and --service, which the
@@ -50,6 +51,13 @@ Commands:
   install-service          Start AXti.me whenever the computer starts (and after a crash).
                            Linux: run with sudo. Windows: run as administrator.
   uninstall-service        Stop that again. Your data stays where it is.
+  upgrade                  Replace the installed service with another release: lists recent
+                           releases (test versions too), asks which one, downloads and checks
+                           it, makes a backup and installs it, and puts the old one back if
+                           the new one doesn't start. Linux: run with sudo. Not on Windows.
+                           --list only lists them; --to <version> picks one without asking;
+                           --yes doesn't ask before stopping AXti.me; --stable hides test
+                           versions.
   timer-test               Watch and record what a timer sends, without setting anything up.
                            Opens the timer test page on this computer only; recordings go
                            to ./axtime-captures (or --out <folder>). Ctrl+C ends it.
@@ -94,6 +102,10 @@ export async function runCli(argv, io) {
         'dry-run': { type: 'boolean', default: false },
         'cone-penalty': { type: 'string' },
         'no-browser': { type: 'boolean', default: false },
+        list: { type: 'boolean', default: false },
+        to: { type: 'string' },
+        yes: { type: 'boolean', short: 'y', default: false },
+        stable: { type: 'boolean', default: false },
         version: { type: 'boolean', short: 'v', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -263,6 +275,45 @@ export async function runCli(argv, io) {
           : 'AXti.me no longer starts by itself. Your data folder was left as it was.',
       );
       return 0;
+    }
+    case 'upgrade': {
+      if (rest.length > 0) return usage(io, 'upgrade takes no arguments (use --to <version>)');
+      const [service, upgrade, releases, { DEFAULT_UPDATES_URL, loadConfig }, { GITHUB_REPO }] =
+        await Promise.all([
+          import('./cli/service.js'),
+          import('./cli/upgrade.js'),
+          import('./domain/updates/releases.js'),
+          import('./config.js'),
+          import('./project.js'),
+        ]);
+      const machine = service.probeMachine({ env: io.env, home: os.homedir() });
+      // Only an explicit --data-dir: the service's own folder comes from its unit, never from
+      // whatever AXTIME_DATA_DIR the shell has.
+      const given = values['data-dir'];
+      return upgrade.runUpgrade(
+        {
+          list: values.list,
+          to: values.to,
+          yes: values.yes,
+          stable: values.stable,
+          dataDir: given ? path.resolve(io.cwd, given) : null,
+        },
+        io,
+        {
+          ...upgrade.realDeps(machine),
+          machine,
+          packaged: BUILD !== null,
+          target: releases.releaseTarget(process.platform, process.arch),
+          runningVersion: VERSION,
+          apiUrl: io.env.AXTIME_UPDATES_URL || DEFAULT_UPDATES_URL,
+          repo: GITHUB_REPO,
+          config: (dir) => {
+            // The service's settings: its config file, not this shell's AXTIME_* variables.
+            const c = loadConfig({ env: { AXTIME_DATA_DIR: dir }, write: false });
+            return { host: c.host, port: c.port, updatesUrl: c.updatesUrl };
+          },
+        },
+      );
     }
     default:
       return usage(io, `Unknown command "${command}".`);

@@ -4,6 +4,7 @@ This guide takes AXti.me RM 3 from one release to the next, on Windows, a Mac, a
 
 - [Before you start](#before-you-start)
 - [The easy way: from Server settings](#the-easy-way-from-server-settings)
+- [The quickest way on a Pi, Linux or Mac service: axtime upgrade](#the-quickest-way-on-a-pi-linux-or-mac-service-axtime-upgrade)
 - [What happens when the new version starts](#what-happens-when-the-new-version-starts)
 - [Raspberry Pi and Linux](#raspberry-pi-and-linux)
 - [Windows](#windows)
@@ -41,6 +42,42 @@ AXti.me can find and download the new version for you. Signed in as the install 
 4. Follow the **Next steps on this computer** the page then shows: they are the steps below for your computer and the way AXti.me runs on it, with the downloaded file's place filled in. You still type them at the computer (or over SSH): AXti.me never installs itself.
 
 The steps below do the same by hand.
+
+## The quickest way on a Pi, Linux or Mac service: axtime upgrade
+If AXti.me is installed as a service on a Raspberry Pi, a Linux PC or a Mac, one command does the whole upgrade. In a terminal (on a Pi, the SSH window):
+```bash
+sudo axtime upgrade
+```
+On a Mac, leave out `sudo`. It:
+
+1. lists the recent releases for this computer, test versions included, and marks the one installed now:
+   ```
+   AXti.me RM 3.0.0-alpha.6 is installed. Recent releases for linux-arm64:
+
+     1) 3.0.0-alpha.7  2026-12-20  (test version)
+     2) 3.0.0-alpha.6  2026-12-17  (test version, installed now)
+     3) 3.0.0-alpha.5  2026-12-16  (test version, older)
+
+   Which one? Type its number (Enter for 1):
+   ```
+2. asks once more before stopping AXti.me (read that version's release notes first; the link is shown);
+3. downloads that version and checks it against the release's `SHA256SUMS`, unpacks it, and checks that it runs on this computer and can open your data. Nothing is stopped until all of that passed;
+4. stops AXti.me and makes a backup with the installed version (its name is printed; it is listed on the **Backups** page);
+5. keeps the installed program beside it as `axtime.previous` (`/usr/local/bin/axtime.previous` on a Pi);
+6. installs the new version with its own `install-service` and waits until it answers.
+
+Once AXti.me is stopped, it keeps going even if you press Ctrl+C or the SSH connection drops, so it never leaves AXti.me half replaced. If the new version doesn't start within two minutes, it stops it, restores the backup from step 4 with the old program and starts the old program again, so you are back where you were.
+
+| To | Run |
+|---|---|
+| Only see the list | `axtime upgrade --list` (no `sudo` needed) |
+| Pick without being asked (for example over a slow SSH link) | `sudo axtime upgrade --to 3.0.0-alpha.7` |
+| Leave test versions out of the list | `sudo axtime upgrade --stable` |
+| Skip the "install now?" question | add `--yes` |
+
+**Going back to an older version** works the same way (pick it from the list), as long as the database hasn't changed in between. If the newer version upgraded the database, the older one can't open it: `axtime upgrade` says so and stops before changing anything, and [going back](#going-back-to-the-old-version) means restoring a backup from before the upgrade.
+
+`axtime upgrade` needs the internet, and it came with 3.0.0-alpha.7: to get to that version from an older one, use one of the other ways once. It doesn't run on Windows, where a program can't replace itself while it runs; use Server settings or the [Windows steps](#windows) there. A copy you start by hand (not a service) is upgraded with the steps below too.
 
 ## What happens when the new version starts
 The first time the new version starts on your data, it:
@@ -201,7 +238,7 @@ Downloaded it with a browser instead? Run `xattr -d com.apple.quarantine axtime`
 When you're happy, you can delete the old version's download and folder.
 
 ## Going back to the old version
-If the new version misbehaves, go back to the old program and restore the "Before an upgrade" backup. **The restore brings back the data as it was just before the upgrade, so anything entered since is lost**: go back soon after upgrading, or not at all. Users and passwords come back as they were too, and a club connected to live.axti.me after the upgrade needs connecting again.
+If the new version misbehaves, go back to the old program and restore the "Before an upgrade" backup. (After `axtime upgrade`, the old program is kept as `axtime.previous` beside the installed one, and the backup it made is named in its output: use those in the commands below, for example `sudo /usr/local/bin/axtime.previous install-service` in place of the first line on a Pi.) **The restore brings back the data as it was just before the upgrade, so anything entered since is lost**: go back soon after upgrading, or not at all. Users and passwords come back as they were too, and a club connected to live.axti.me after the upgrade needs connecting again.
 
 The old version can't open the upgraded database (it says the database "is at schema version N, but this version of AXti.me RM only knows up to M"), which is why the restore is needed. Restoring needs AXti.me stopped.
 

@@ -192,3 +192,44 @@ export function parseChecksums(body) {
   }
   return sums;
 }
+
+/**
+ * One line of `axtime upgrade`'s list.
+ * @typedef {object} UpgradeChoice
+ * @property {Release} release
+ * @property {'newer' | 'installed' | 'older'} relation Compared with the installed version.
+ */
+
+/**
+ * The releases `axtime upgrade` offers, newest first: those with a file for this computer and a
+ * checksum list, pre-releases only when asked for (the installed one is always listed, so the
+ * list shows where it stands), at most `limit` of them.
+ * @param {Release[]} releases
+ * @param {string} installed The installed version.
+ * @param {{ includePrereleases: boolean, target: string, limit: number }} options
+ * @returns {UpgradeChoice[]}
+ */
+export function upgradeChoices(releases, installed, { includePrereleases, target, limit }) {
+  const current = parseVersion(installed);
+  return releases
+    .filter(
+      (r) =>
+        r.assets.some((a) => a.name === releaseArchiveName(r.version, target)) &&
+        r.assets.some((a) => a.name === 'SHA256SUMS'),
+    )
+    .map((r) => ({ r, v: /** @type {Version} */ (parseVersion(r.version)) }))
+    .map(({ r, v }) => {
+      const order = current ? compareVersions(v, current) : 1;
+      return {
+        release: r,
+        v,
+        relation: /** @type {UpgradeChoice['relation']} */ (
+          order > 0 ? 'newer' : order === 0 ? 'installed' : 'older'
+        ),
+      };
+    })
+    .filter((c) => includePrereleases || !c.release.prerelease || c.relation === 'installed')
+    .sort((a, b) => compareVersions(b.v, a.v))
+    .slice(0, limit)
+    .map(({ release, relation }) => ({ release, relation }));
+}
