@@ -220,6 +220,33 @@ export function recordingsRepo(db) {
     },
 
     /**
+     * Which event or club a write names, from the first part of its path (`/runs/12/cones` names
+     * run 12, so its event). Null when the row doesn't exist.
+     * @param {'events' | 'participants' | 'runs' | 'worker-checkins' | 'members' | 'seasons' | 'clubs'} kind
+     * @param {number} id
+     * @returns {{ eventId: number | null, clubId: number } | null}
+     */
+    scopeOf(kind, id) {
+      const sql = {
+        events: 'SELECT id AS event_id, club_id FROM events WHERE id = ?',
+        participants: `SELECT e.id AS event_id, e.club_id FROM participants p
+          JOIN events e ON e.id = p.event_id WHERE p.id = ?`,
+        runs: 'SELECT e.id AS event_id, e.club_id FROM runs r JOIN events e ON e.id = r.event_id WHERE r.id = ?',
+        'worker-checkins': `SELECT e.id AS event_id, e.club_id FROM worker_checkins w
+          JOIN events e ON e.id = w.event_id WHERE w.id = ?`,
+        members: 'SELECT NULL AS event_id, club_id FROM members WHERE id = ?',
+        seasons: 'SELECT NULL AS event_id, club_id FROM seasons WHERE id = ?',
+        clubs: 'SELECT NULL AS event_id, id AS club_id FROM clubs WHERE id = ?',
+      }[kind];
+      const row = db.prepare(sql).get(id);
+      if (!row) return null;
+      return {
+        eventId: row.event_id == null ? null : Number(row.event_id),
+        clubId: Number(row.club_id),
+      };
+    },
+
+    /**
      * Every table in the database, for the test that each one has a rule.
      * @returns {string[]}
      */

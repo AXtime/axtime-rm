@@ -94,6 +94,9 @@ const UNREADABLE = new Set(['malformed', 'unknown', 'disconnected']);
  * @param {(fn: () => void, ms: number) => any} [deps.setTimer]
  * @param {(handle: any) => void} [deps.clearTimer]
  * @param {(status: HardwareStatus) => void} [deps.onStatus]
+ * @param {(info: { device: Device, baud: number, eventId: number | null }, chunk: Uint8Array, handle: () => void) => void} [deps.tap]
+ *   Sees each chunk from the timer port and runs `handle` to process it (event-day recordings,
+ *   phase-17 P17.3). Not used for replays.
  */
 export function createHardwareManager({
   timing,
@@ -107,6 +110,7 @@ export function createHardwareManager({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   onStatus = () => {},
+  tap,
 }) {
   /** @type {HardwareSettings} */
   let current = readSettings();
@@ -309,7 +313,18 @@ export function createHardwareManager({
   function attach(p, device, onClose) {
     const mine = generation;
     p.on('data', (/** @type {Uint8Array} */ chunk) => {
-      if (mine === generation) receive(device, chunk);
+      if (mine !== generation) return;
+      if (!tap || replaying) {
+        receive(device, chunk);
+        return;
+      }
+      try {
+        tap({ device, baud: current.baud, eventId: getLiveEvent()?.id ?? null }, chunk, () =>
+          receive(device, chunk),
+        );
+      } catch (err) {
+        note('warn', `Could not record timer bytes: ${/** @type {Error} */ (err).message}`);
+      }
     });
     p.on('error', (/** @type {Error} */ err) => {
       if (mine === generation) note('error', String(err?.message ?? err));

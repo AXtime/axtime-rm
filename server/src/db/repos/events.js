@@ -31,13 +31,15 @@ import { DEFAULT_RUN_GROUPS, runGroupsRepo } from './runGroups.js';
  * @property {number | null} multiDayId The multi-day event this is a day of (phase-14).
  * @property {number} dayNumber Which day of it (1, 2, …); 0 when not a day of one.
  * @property {boolean} resultsSettled Results are kept as published: nothing scores them again.
+ * @property {'club' | 'off'} recording Whether event-day recording (phase-17) follows the club
+ *   or is off for this event.
  * @property {number} createdAt
  * @property {number} updatedAt
  */
 
 /**
  * Settings that can be given on create and changed later.
- * @typedef {Partial<Pick<Event, 'name' | 'date' | 'eventNumber' | 'countsForPoints' | 'locationName' | 'sessions' | 'conePenaltyMs' | 'maxRunsPerDriver' | 'numberOfSplits' | 'coneCounterMode' | 'uniqueNumberPerClass' | 'queueCheck' | 'courseDesigner' | 'resultsSettled'>>} EventSettings
+ * @typedef {Partial<Pick<Event, 'name' | 'date' | 'eventNumber' | 'countsForPoints' | 'locationName' | 'sessions' | 'conePenaltyMs' | 'maxRunsPerDriver' | 'numberOfSplits' | 'coneCounterMode' | 'uniqueNumberPerClass' | 'queueCheck' | 'courseDesigner' | 'resultsSettled' | 'recording'>>} EventSettings
  */
 
 /** camelCase → column for the settings above. */
@@ -56,12 +58,13 @@ const SETTINGS = /** @type {const} */ ([
   ['queueCheck', 'queue_check'],
   ['courseDesigner', 'course_designer'],
   ['resultsSettled', 'results_settled'],
+  ['recording', 'recording'],
 ]);
 
 const SELECT = `SELECT id, club_id, season_id, name, date, event_number, counts_for_points,
   location_name, sessions, current_session, current_run_group_id, cone_penalty_ms,
   max_runs_per_driver, number_of_splits, cone_counter_mode, unique_number_per_class, queue_check, is_live,
-  course_map_path, course_designer, multi_day_id, day_number, results_settled, created_at, updated_at FROM events`;
+  course_map_path, course_designer, multi_day_id, day_number, results_settled, recording, created_at, updated_at FROM events`;
 
 /** @param {unknown} value */
 const toDb = (value) =>
@@ -264,6 +267,7 @@ function toEvent(row) {
     multiDayId: row.multi_day_id == null ? null : Number(row.multi_day_id),
     dayNumber: Number(row.day_number ?? 0),
     resultsSettled: Boolean(row.results_settled),
+    recording: row.recording === 'off' ? 'off' : 'club',
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };

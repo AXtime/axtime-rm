@@ -43,6 +43,7 @@ import { createDemoTimer } from './services/demoTimer.js';
 import { createLiveLink } from './services/liveLink.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
+import { createRecordingService } from './services/recording.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
@@ -59,6 +60,7 @@ import { BUILD, VERSION } from './version.js';
  * @property {import('./db/sqlite.js').Db} db
  * @property {ReturnType<typeof createTimingService>} timing The one timing service (P4B.2).
  * @property {ReturnType<typeof createHardwareManager>} hardware Timing hardware (P5.4).
+ * @property {import('express').Express} app The Express app (tests list its routes).
  * @property {http.Server} server
  * @property {import('socket.io').Server} io
  * @property {number} port The port actually bound (useful when the config asks for 0).
@@ -67,6 +69,7 @@ import { BUILD, VERSION } from './version.js';
  * @property {ReturnType<typeof createSyncSender>} syncSender Live sync (phase 10).
  * @property {ReturnType<typeof createLiveLink>} liveLink Linking clubs to live.axti.me (P10.7a).
  * @property {import('./services/photos.js').PhotoFiles} photoFiles Photo files (phase-13).
+ * @property {ReturnType<typeof createRecordingService>} recorder Event-day recordings (P17.3).
  * @property {ReturnType<typeof createActivityLog> | null} activity The activity log (P17.1); null
  *   when activity.db could not be opened.
  * @property {() => Promise<void>} stop Graceful shutdown.
@@ -319,11 +322,24 @@ export async function startServer({
   const machineSettings = machineSettingsRepo(openDb, install.id);
   // Timer settings saved before phase 12 become this computer's own (P12.1).
   machineSettings.adoptShared();
+  // Event-day recordings (phase-17 P17.3), on by default; keep limits per computer.
+  const recorder = createRecordingService({
+    db: openDb,
+    dataDir: config.dataDir,
+    version: VERSION,
+    timing,
+    log,
+    limits: /** @type {Partial<{ keep: number, maxBytes: number }>} */ (
+      machineSettings.get('recordings', {}) ?? {}
+    ),
+  });
+  await recorder.start();
   const hardware = createHardwareManager({
     timing,
     getLiveEvent: () => events.getLive(),
     settings: machineSettings,
     log,
+    tap: (info, chunk, handle) => recorder.timerBytes(info, chunk, handle),
     createRecorder: ({ device, splits, baud }) =>
       createRecorder({ dir: capturesDir, device, splits, baud }),
   });
@@ -401,6 +417,7 @@ export async function startServer({
     },
     photoFiles,
     activity: activity ?? undefined,
+    recorder,
   });
   const server = http.createServer(app);
   const io = attachRealtime(server, {
@@ -433,6 +450,7 @@ export async function startServer({
     clearInterval(purge);
     clearTimeout(firstDaily);
     clearInterval(hourly);
+    await recorder.stop();
     activity?.stop();
     activityDb?.close();
     openDb.close();
@@ -491,6 +509,8 @@ export async function startServer({
       force.unref();
       await closed;
       clearTimeout(force);
+      // After the last request, so every input is in; a restart the same day starts part 2.
+      await recorder.stop();
       activity?.stop();
       activityDb?.close();
       openDb.close();
@@ -506,6 +526,7 @@ export async function startServer({
     db: openDb,
     timing,
     hardware,
+    app,
     server,
     io,
     port: address.port,
@@ -515,6 +536,7 @@ export async function startServer({
     liveLink,
     photoFiles,
     activity,
+    recorder,
     stop,
   };
 }

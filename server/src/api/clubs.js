@@ -103,7 +103,7 @@ export function clubsRouter({ db }) {
       const current = clubs.getById(id);
       if (!current) throw new HttpError('not_found', 'Club not found');
       if (changes.shortName !== undefined) assertShortNameFree(changes.shortName, id);
-      const { workerStations, carColors, photos, queueCheck, ...fields } = changes;
+      const { workerStations, carColors, photos, queueCheck, recordEventDays, ...fields } = changes;
       const updated = clubs.update(id, {
         ...fields,
         settings: {
@@ -113,6 +113,7 @@ export function clubsRouter({ db }) {
           photos:
             photos === undefined ? undefined : changePhotoSettings(current.settings.photos, photos),
           queueCheck,
+          recordEventDays,
         },
       });
       audit.record({ actor: actorOf(req), clubId: id, action: 'club.update', detail: changes });

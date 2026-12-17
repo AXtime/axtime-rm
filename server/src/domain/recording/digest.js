@@ -90,14 +90,15 @@ export function eventDigest({ entries, runs, stats, onCourse }) {
   for (const r of ordered) {
     if (r.status !== 'F') continue;
     const list = runsOf.get(r.participantId) ?? [];
+    // Keys in sorted order (see checkpoint).
     list.push({
+      cones: r.cones,
       n: r.driverRunNumber,
-      session: r.session,
+      pax: r.paxMs,
       penalty: r.penalty,
       raw: r.rawMs,
-      cones: r.cones,
+      session: r.session,
       total: r.totalMs,
-      pax: r.paxMs,
     });
     runsOf.set(r.participantId, list);
   }
@@ -106,27 +107,29 @@ export function eventDigest({ entries, runs, stats, onCourse }) {
   const byKey = {};
   for (const e of entries) {
     /** @type {DigestEntry} */
-    const entry = {
-      class: e.className,
-      paxClass: e.paxClass,
-      index: e.paxIndexE4,
-      runGroup: e.runGroup,
-      checkedIn: e.checkedIn,
-      teched: e.teched,
-      best: e.bestMs,
+    /** @type {Record<string, unknown>} */
+    const fields = {
       bestPax: e.bestPaxMs,
+      best: e.bestMs,
+      checkedIn: e.checkedIn,
+      class: e.className,
+      classPoints: e.classPointsE3,
+      index: e.paxIndexE4,
+      paxClass: e.paxClass,
+      paxPoints: e.paxPointsE3,
+      rankClass: e.rankClass,
       rankOverall: e.rankOverall,
       rankPax: e.rankPax,
-      rankClass: e.rankClass,
-      classPoints: e.classPointsE3,
-      paxPoints: e.paxPointsE3,
+      runGroup: e.runGroup,
       runs: runsOf.get(e.id) ?? [],
+      teched: e.teched,
     };
     // Only days of a multi-day event have combined results; leave them out elsewhere.
     for (const k of COMBINED_KEYS) {
       const v = e[k];
-      if (v != null && v !== 0) entry[k] = v;
+      if (v != null && v !== 0) fields[k] = v;
     }
+    const entry = /** @type {DigestEntry} */ (sortedObject(fields));
     byKey[/** @type {string} */ (keys.get(e.id))] = entry;
   }
 
@@ -134,20 +137,37 @@ export function eventDigest({ entries, runs, stats, onCourse }) {
     .filter((r) => r.status === 'Q')
     .map((r) => /** @type {string} */ (keyOf(r.participantId)));
 
+  // Keys in sorted order at every level (see checkpoint).
   return {
+    entries: /** @type {Record<string, DigestEntry>} */ (sortedObject(byKey)),
     format: DIGEST_FORMAT,
-    entries: byKey,
-    queue,
     onCourse: Math.min(onCourse, queue.length),
+    queue,
     stats: stats
-      ? Object.fromEntries(
-          Object.entries(stats).map(([name, s]) => {
-            const { participantId, ...rest } = s;
-            return [name, { car: keyOf(participantId), ...rest }];
-          }),
+      ? /** @type {Digest['stats']} */ (
+          sortedObject(
+            Object.fromEntries(
+              Object.entries(stats).map(([name, s]) => {
+                const { participantId, ...rest } = s;
+                return [name, sortedObject({ car: keyOf(participantId), ...rest })];
+              }),
+            ),
+          )
         )
       : null,
   };
+}
+
+/**
+ * A shallow copy with its keys in sorted order.
+ * @param {Record<string, unknown>} obj
+ * @returns {Record<string, unknown>}
+ */
+function sortedObject(obj) {
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const k of Object.keys(obj).sort()) out[k] = obj[k];
+  return out;
 }
 
 /**
@@ -178,7 +198,10 @@ function sortKeys(value) {
  * @returns {string}
  */
 export function checkpoint(digest) {
-  return createHash('sha256').update(canonicalJson(digest)).digest('hex').slice(0, 16);
+  // eventDigest builds every object with its keys in sorted order (and JSON.parse of end.json
+  // keeps that order), so the native JSON.stringify gives the canonical text without copying:
+  // this runs after every recorded input that wrote something.
+  return createHash('sha256').update(JSON.stringify(digest)).digest('hex').slice(0, 16);
 }
 
 /**

@@ -300,6 +300,32 @@ test('raw bytes are recorded when recording is on', async () => {
   );
 });
 
+test('the recording tap sees each chunk with the live event and runs the processing', async () => {
+  const port = fakePort();
+  const timers = fakeTimers();
+  const timing = fakeTiming();
+  /** @type {any[]} */
+  const seen = [];
+  const manager = createHardwareManager({
+    timing: /** @type {any} */ (timing),
+    getLiveEvent: () => ({ id: 7, numberOfSplits: 0 }),
+    settings: { get: () => ({ enabled: true, port: 'COM3', interface: 'jacircuits-chrono' }) },
+    openPort: async () => port,
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+    tap: (info, chunk, handle) => {
+      seen.push({ ...info, bytes: [...chunk] });
+      handle();
+    },
+  });
+  await manager.start();
+  port.emit('data', ja('A100000'));
+  assert.deepEqual(seen, [
+    { device: 'jacircuits-chrono', baud: 9600, eventId: 7, bytes: [...ja('A100000')] },
+  ]);
+  assert.deepEqual(timing.calls, [['start', 7, '100000', 'hardware']]);
+});
+
 test('a replay of a derived capture finishes the queued runs in a real event', async (t) => {
   let now = 1_750_000_000_000;
   const clock = () => now;
