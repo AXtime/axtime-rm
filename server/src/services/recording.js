@@ -454,9 +454,14 @@ export function createRecordingService({
       const partDir = path.join(dir, entry);
       try {
         const manifestFile = path.join(partDir, 'manifest.json');
-        const manifest = existsSync(manifestFile)
-          ? JSON.parse(await readFile(manifestFile, 'utf8'))
-          : { format: RECORDING_FORMAT };
+        // Read it and handle a missing file, rather than check first (CodeQL: race).
+        const manifest = await readFile(manifestFile, 'utf8').then(
+          (text) => JSON.parse(text),
+          (err) => {
+            if (err?.code === 'ENOENT') return { format: RECORDING_FORMAT };
+            throw err;
+          },
+        );
         await writeFile(
           manifestFile,
           JSON.stringify({ ...manifest, stoppedBy: 'interrupted' }, null, 2),
