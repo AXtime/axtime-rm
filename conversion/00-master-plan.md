@@ -294,7 +294,24 @@ The same two reordering finishes (9 and 45, the bench sends the same times on a 
 | Phone Wi-Fi drop-outs | 90 drop-outs, 141 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
 | Dropped / missed / failed | 0 / 0 / 0 | pass |
 
-Compared with the 8 December run after the fix, the standings tail is shorter (p99 236 ms against 323, max 245 against 552) and the median save is about a third (9 ms against 25), with the rest about the same. The phones that dropped off the Wi-Fi all came back through a snapshot without a resync or an error. Still to run: 50 phones, `--synchronous normal` and `--via timer` (informational).
+Compared with the 8 December run after the fix, the standings tail is shorter (p99 236 ms against 323, max 245 against 552) and the median save is about a third (9 ms against 25), with the rest about the same. The phones that dropped off the Wi-Fi all came back through a snapshot without a resync or an error.
+
+**3.0.0-alpha.6, 50 phones, the realistic case** (Chris, 17 December 2026, same Pi 4, server and laptop as the 150-phone recheck; a finish every 3 s for 180 s): **every target passes.**
+
+| Measure | Result | Target |
+|---|---|---|
+| Finish → phone standings | p50 67 ms, p95 180 ms, p99 274 ms, max 276 ms, 0% over 1 s | 100 / 250 / 500 ms, 0.1%: pass |
+| Finish → phone run list | p50 61 ms, p95 163 ms, max 276 ms | (not a target) |
+| Cone call → phone run list | p50 55 ms, p95 120 ms, max 123 ms | (not a target) |
+| `POST /finish` / `POST /start` / `POST /queue` | p50 64 / 21 / 43 ms, p95 181 / 111 / 100 ms | (not a target) |
+| Stream join (with snapshot) | p50 93 ms, p95 161 ms, max 184 ms | (not a target) |
+| Timing save / of which disk wait | p50 9 / 8 ms, p99 75 / 46 ms, max 84 / 83 ms | (not a target) |
+| HTTP p95, all routes | 90 ms | 200 ms: pass (one `GET /events/:id/runs` took 613 ms; its p99 was 105 ms) |
+| Server CPU / RSS / event loop | 11% average (51% peak) of one core, 167 MB, p99 88 ms (max 142 ms) | pass |
+| Phone Wi-Fi drop-outs | 30 drop-outs, 52 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
+| Dropped / missed / failed | 0 / 0 / 0 | pass |
+
+With a third of the phones, the server's CPU halves (11% against 21%), but the phones get their updates in about the same time. Most of the delay is the finish's own trip (each slow finish's `POST /finish` took as long as its phones' standings), not sending to more phones. Still to run: `--synchronous normal` and `--via timer` (informational).
 
 What changed: the timing service keeps the event in memory instead of reading it on every operation, and rescores only the drivers a change touched before placing everyone again ([phase 4B, P4B.2](phase-04b-run-queue-timing.md) "Speed").
 
