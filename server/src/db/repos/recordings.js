@@ -219,6 +219,7 @@ export function snapshotEvent(db, eventId, file) {
  *   classPointsE3: number, paxPointsE3: number, combinedMs: number | null,
  *   combinedPaxMs: number | null, rankCombinedOverall: number | null,
  *   rankCombinedPax: number | null, rankCombinedClass: number | null,
+ *   combinedDays: number | null, combinedFlags: number | null,
  * }} DigestEntryRow
  * @typedef {{
  *   participantId: number, runNumber: number, driverRunNumber: number, session: number,
@@ -247,7 +248,8 @@ export function recordingsRepo(db) {
           `SELECT p.id, p.car_number, p.class_name, p.pax_class, p.pax_index_e4, g.name AS run_group,
              p.checked_in, p.teched, p.best_ms, p.best_pax_ms, p.rank_overall, p.rank_pax,
              p.rank_class, p.class_points_e3, p.pax_points_e3, p.combined_ms, p.combined_pax_ms,
-             p.rank_combined_overall, p.rank_combined_pax, p.rank_combined_class
+             p.rank_combined_overall, p.rank_combined_pax, p.rank_combined_class,
+             p.combined_days, p.combined_flags
            FROM participants p LEFT JOIN event_run_groups g ON g.id = p.run_group_id
            WHERE p.event_id = ? ORDER BY p.id`,
         )
@@ -273,6 +275,8 @@ export function recordingsRepo(db) {
           rankCombinedOverall: numOrNull(r.rank_combined_overall),
           rankCombinedPax: numOrNull(r.rank_combined_pax),
           rankCombinedClass: numOrNull(r.rank_combined_class),
+          combinedDays: numOrNull(r.combined_days),
+          combinedFlags: numOrNull(r.combined_flags),
         }));
       const runs = db
         .prepare(
