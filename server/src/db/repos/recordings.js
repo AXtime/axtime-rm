@@ -158,6 +158,8 @@ const numOrNull = (v) => (v == null ? null : Number(v));
 
 /** @param {import('../sqlite.js').Db} db */
 export function recordingsRepo(db) {
+  /** @type {Map<string, string[]>} */
+  const columns = new Map();
   return {
     /**
      * What the results digest (domain/recording/digest.js) is made of, for one event. The run
@@ -221,6 +223,126 @@ export function recordingsRepo(db) {
           paxMs: Number(r.pax_ms),
         }));
       return { entries, runs };
+    },
+
+    /**
+     * Which event or club a write names, from the first part of its path (`/runs/12/cones` names
+     * run 12, so its event). Null when the row doesn't exist.
+     * @param {'events' | 'participants' | 'runs' | 'worker-checkins' | 'members' | 'seasons' | 'clubs'} kind
+     * @param {number} id
+     * @returns {{ eventId: number | null, clubId: number } | null}
+     */
+    scopeOf(kind, id) {
+      const sql = {
+        events: 'SELECT id AS event_id, club_id FROM events WHERE id = ?',
+        participants: `SELECT e.id AS event_id, e.club_id FROM participants p
+          JOIN events e ON e.id = p.event_id WHERE p.id = ?`,
+        runs: 'SELECT e.id AS event_id, e.club_id FROM runs r JOIN events e ON e.id = r.event_id WHERE r.id = ?',
+        'worker-checkins': `SELECT e.id AS event_id, e.club_id FROM worker_checkins w
+          JOIN events e ON e.id = w.event_id WHERE w.id = ?`,
+        members: 'SELECT NULL AS event_id, club_id FROM members WHERE id = ?',
+        seasons: 'SELECT NULL AS event_id, club_id FROM seasons WHERE id = ?',
+        clubs: 'SELECT NULL AS event_id, id AS club_id FROM clubs WHERE id = ?',
+      }[kind];
+      const row = db.prepare(sql).get(id);
+      if (!row) return null;
+      return {
+        eventId: row.event_id == null ? null : Number(row.event_id),
+        clubId: Number(row.club_id),
+      };
+    },
+
+    /**
+     * A table's column names in order, as a changeset lists their values.
+     * @param {string} table
+     * @returns {string[]}
+     */
+    columnsOf(table) {
+      let names = columns.get(table);
+      if (!names) {
+        if (!(table in RECORDING_TABLES)) return [];
+        names = db
+          .prepare(`PRAGMA table_info("${table.replaceAll('"', '""')}")`)
+          .all()
+          .map((r) => String(r.name));
+        columns.set(table, names);
+      }
+      return names;
+    },
+
+    /**
+     * Which event or club one changed row belongs to, so a change no recorded input made reaches
+     * only that event's recording. `row` holds what the change carries (all of an inserted or
+     * deleted row; the key and changed columns of an update), and the rest is looked up in the
+     * live database, where an updated row still is. Null for rows no recording holds (settings,
+     * sessions, users…) and rows that can't be placed.
+     * @param {string} table
+     * @param {Record<string, unknown>} row
+     * @returns {{ eventId: number | null, clubId: number | null } | null}
+     */
+    rowScope(table, row) {
+      const num = (/** @type {unknown} */ v) => (v === undefined || v === null ? null : Number(v));
+      /** @param {string} sql @param {unknown} id @returns {{ eventId: number | null, clubId: number | null } | null} */
+      const lookup = (sql, id) => {
+        if (id === undefined || id === null) return null;
+        const r = db.prepare(sql).get(/** @type {any} */ (id));
+        return r ? { eventId: num(r.event_id), clubId: num(r.club_id) } : null;
+      };
+      const ofEvent = (/** @type {unknown} */ eventId) =>
+        lookup('SELECT id AS event_id, club_id FROM events WHERE id = ?', eventId) ??
+        (eventId == null ? null : { eventId: num(eventId), clubId: null });
+      switch (table) {
+        case 'events':
+          return {
+            eventId: num(row.id),
+            clubId: num(row.club_id) ?? ofEvent(row.id)?.clubId ?? null,
+          };
+        case 'participants':
+        case 'runs':
+        case 'timer_events':
+        case 'worker_checkins':
+        case 'event_run_groups': {
+          if (row.event_id !== undefined) return ofEvent(row.event_id);
+          const found = lookup(`SELECT event_id FROM ${table} WHERE id = ?`, row.id);
+          return found ? ofEvent(found.eventId) : null;
+        }
+        case 'event_class_run_groups':
+        case 'event_stats':
+          return ofEvent(row.event_id);
+        case 'run_cone_hits': {
+          const found = lookup('SELECT event_id FROM runs WHERE id = ?', row.run_id);
+          return found ? ofEvent(found.eventId) : null;
+        }
+        case 'clubs':
+          return { eventId: null, clubId: num(row.id) };
+        case 'members':
+        case 'seasons':
+        case 'multi_day_events':
+          return row.club_id !== undefined
+            ? { eventId: null, clubId: num(row.club_id) }
+            : lookup(`SELECT NULL AS event_id, club_id FROM ${table} WHERE id = ?`, row.id);
+        case 'member_cars': {
+          const memberId =
+            row.member_id ??
+            lookup(
+              'SELECT member_id AS event_id, NULL AS club_id FROM member_cars WHERE id = ?',
+              row.id,
+            )?.eventId;
+          return lookup('SELECT NULL AS event_id, club_id FROM members WHERE id = ?', memberId);
+        }
+        case 'season_classes':
+        case 'season_points_table':
+          return lookup(
+            'SELECT NULL AS event_id, club_id FROM seasons WHERE id = ?',
+            row.season_id ??
+              lookup(
+                `SELECT season_id AS event_id, NULL AS club_id FROM ${table} WHERE id = ?`,
+                row.id,
+              )?.eventId,
+          );
+        default:
+          return null;
+      }
     },
 
     /**

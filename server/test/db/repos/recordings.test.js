@@ -150,7 +150,7 @@ test('the trimmed copy holds only the event, its other days, club, season and me
   assert.equal(count(copy, 'SELECT count(*) AS n FROM participants'), 4);
   // All the club's members, so a walk-up registered from the member list replays.
   assert.equal(count(copy, 'SELECT count(*) AS n FROM members'), 3);
-  assert.equal(count(copy, 'SELECT count(*) AS n FROM runs WHERE event_id = ' + day2.id), 3);
+  assert.equal(count(copy, `SELECT count(*) AS n FROM runs WHERE event_id = ${day2.id}`), 3);
   assert.ok(count(copy, 'SELECT count(*) AS n FROM run_cone_hits') > 0);
   assert.ok(count(copy, 'SELECT count(*) AS n FROM event_run_groups') > 0);
   for (const [table, rule] of Object.entries(RECORDING_TABLES)) {

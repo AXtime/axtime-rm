@@ -27,6 +27,7 @@ import { multiDayRouter } from './api/multiDay.js';
 import { participantsRouter } from './api/participants.js';
 import { photosRouter } from './api/photos.js';
 import { publicDemoGuard } from './api/publicDemo.js';
+import { recordInputs } from './api/recordInputs.js';
 import { rmImportRouter } from './api/rmImport.js';
 import { seasonsRouter } from './api/seasons.js';
 import { serverRouter } from './api/server.js';
@@ -44,6 +45,7 @@ import { apiRateLimit, limitsOf, loginRateLimit } from './auth/rateLimit.js';
 import { createLoginThrottle } from './auth/throttle.js';
 import { DEFAULT_LIVE_URL, DEFAULT_MSR_URL } from './config.js';
 import { eventsRepo } from './db/repos/events.js';
+import { recordingsRepo } from './db/repos/recordings.js';
 import { listPorts as listSerialPorts } from './hardware/ports.js';
 import { msrClient } from './integrations/msr/client.js';
 import { createMsrIntegration } from './integrations/msr/index.js';
@@ -153,6 +155,8 @@ const CONTENT_SECURITY_POLICY = [
  * @param {boolean} [deps.trustProxy] Behind a reverse proxy on this computer (`config.trustProxy`):
  *   `req.ip` is the visitor's address from X-Forwarded-For.
  * @param {ReturnType<typeof import('./services/activity.js').createActivityLog>} [deps.activity]
+ * @param {ReturnType<typeof import('./services/recording.js').createRecordingService>} [deps.recorder]
+ *   Event-day recordings (phase-17 P17.3).
  *   The activity log (phase-17 P17.1); without it nothing is logged and the Activity page isn't
  *   mounted.
  * @param {(api: import('express').Router) => void} [deps.mountApi] Hook for later chunks and tests
@@ -220,6 +224,7 @@ export function createApp({
   publicDemo = false,
   trustProxy = false,
   activity,
+  recorder,
 }) {
   const startedAt = clock();
   const app = express();
@@ -283,6 +288,11 @@ export function createApp({
   }
   api.use(express.json({ limit: '1mb' }));
   api.use(requireJsonWrites);
+  // Event-day recordings (phase-17 P17.3): every write, once the session and body are known.
+  if (db && recorder) {
+    const recordings = recordingsRepo(db);
+    api.use(recordInputs({ recorder, scopeOf: (kind, id) => recordings.scopeOf(kind, id), clock }));
+  }
   if (publicDemo) api.use(publicDemoGuard());
   if (db) {
     // One budget for both kinds of login, so switching between them doesn't double it.

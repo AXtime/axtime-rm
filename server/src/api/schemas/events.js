@@ -65,6 +65,7 @@ const Settings = {
   uniqueNumberPerClass: v.boolean('Must be true or false'),
   queueCheck: QueueCheckSchema,
   courseDesigner: text(100),
+  recording: v.picklist(['club', 'off'], 'Choose club or off'),
 };
 
 export const CreateEventSchema = v.object({
@@ -102,6 +103,7 @@ export const UpdateEventSchema = v.pipe(
     queueCheck: v.optional(Settings.queueCheck),
     courseDesigner: v.optional(Settings.courseDesigner),
     resultsSettled: v.optional(v.boolean('Must be true or false')),
+    recording: v.optional(Settings.recording),
   }),
   v.check((body) => Object.values(body).some((value) => value !== undefined), 'Nothing to change'),
 );

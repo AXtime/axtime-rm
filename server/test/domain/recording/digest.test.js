@@ -207,3 +207,18 @@ test('diffDigests names each difference by car and field', () => {
     ['entries.12 STR.runs', 'entries.33 SS'],
   );
 });
+
+test('canonical JSON sorts keys at every level and reads back as the same value', () => {
+  const value = { b: [{ z: 1, a: null }, 'x'], a: { d: true, c: -2.5 } };
+  assert.equal(canonicalJson(value), '{"a":{"c":-2.5,"d":true},"b":[{"a":null,"z":1},"x"]}');
+  const d = eventDigest(day());
+  assert.equal(canonicalJson(JSON.parse(canonicalJson(d))), canonicalJson(d));
+});
+
+test('a digest is already in canonical order, so its checkpoint hashes the canonical text', () => {
+  const d = day();
+  d.entries[0] = { ...d.entries[0], combinedMs: 91000 };
+  const digest = eventDigest(d);
+  assert.equal(JSON.stringify(digest), canonicalJson(digest));
+  assert.equal(checkpoint(JSON.parse(canonicalJson(digest))), checkpoint(digest));
+});

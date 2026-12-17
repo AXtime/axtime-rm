@@ -92,6 +92,7 @@ export const UpdateClubSchema = v.pipe(
     carColors: v.optional(CarColorsSchema),
     photos: v.optional(PhotoSettingsSchema),
     queueCheck: v.optional(QueueCheckSchema),
+    recordEventDays: v.optional(Flag),
   }),
   v.check((body) => Object.values(body).some((value) => value !== undefined), 'Nothing to change'),
 );
