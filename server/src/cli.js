@@ -278,18 +278,18 @@ export async function runCli(argv, io) {
     }
     case 'upgrade': {
       if (rest.length > 0) return usage(io, 'upgrade takes no arguments (use --to <version>)');
-      const [service, upgrade, releases, { loadConfig }, { GITHUB_REPO }] = await Promise.all([
-        import('./cli/service.js'),
-        import('./cli/upgrade.js'),
-        import('./domain/updates/releases.js'),
-        import('./config.js'),
-        import('./project.js'),
-      ]);
+      const [service, upgrade, releases, { DEFAULT_UPDATES_URL, loadConfig }, { GITHUB_REPO }] =
+        await Promise.all([
+          import('./cli/service.js'),
+          import('./cli/upgrade.js'),
+          import('./domain/updates/releases.js'),
+          import('./config.js'),
+          import('./project.js'),
+        ]);
       const machine = service.probeMachine({ env: io.env, home: os.homedir() });
       // Only an explicit --data-dir: the service's own folder comes from its unit, never from
       // whatever AXTIME_DATA_DIR the shell has.
       const given = values['data-dir'];
-      const settings = loadConfig({ env, cwd: io.cwd, write: false });
       return upgrade.runUpgrade(
         {
           list: values.list,
@@ -305,12 +305,12 @@ export async function runCli(argv, io) {
           packaged: BUILD !== null,
           target: releases.releaseTarget(process.platform, process.arch),
           runningVersion: VERSION,
-          apiUrl: settings.updatesUrl,
+          apiUrl: io.env.AXTIME_UPDATES_URL || DEFAULT_UPDATES_URL,
           repo: GITHUB_REPO,
           config: (dir) => {
             // The service's settings: its config file, not this shell's AXTIME_* variables.
             const c = loadConfig({ env: { AXTIME_DATA_DIR: dir }, write: false });
-            return { host: c.host, port: c.port };
+            return { host: c.host, port: c.port, updatesUrl: c.updatesUrl };
           },
         },
       );

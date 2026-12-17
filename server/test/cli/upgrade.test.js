@@ -66,6 +66,9 @@ afterEach(() => {
  * @param {string} [over.doctor] What the new version's doctor prints.
  * @param {(version: string) => boolean} [over.healthy] Whether that version answers once installed.
  * @param {number} [over.backupStatus]
+ * @param {number} [over.restoreStatus]
+ * @param {number} [over.doctorStatus]
+ * @param {boolean} [over.stopFails] The service keeps answering after the stop.
  * @param {(string | null)[]} [over.answers] What the person types, in order.
  * @param {Partial<import('../../src/cli/service.js').Machine>} [over.machine]
  * @param {boolean} [over.packaged]
@@ -120,7 +123,13 @@ function aPi(over = {}) {
     if (args[0] === '--version')
       return { status: 0, stdout: `${versionOf(cmd)} (abc1234)\n`, stderr: '' };
     if (args[0] === 'doctor')
-      return { status: 0, stdout: over.doctor ?? 'OK    Database  schema 30\n', stderr: '' };
+      return {
+        status: over.doctorStatus ?? 0,
+        stdout: over.doctor ?? 'OK    Database  schema 30\n',
+        stderr: '',
+      };
+    if (args[0] === 'restore' && over.restoreStatus)
+      return { status: over.restoreStatus, stdout: '', stderr: 'restore refused' };
     if (args[0] === 'backup') {
       return over.backupStatus
         ? { status: over.backupStatus, stdout: '', stderr: 'disk full' }
@@ -131,7 +140,7 @@ function aPi(over = {}) {
           };
     }
     if (args[0] === 'install-service') running = versionOf(cmd);
-    if (cmd === 'systemctl' && args[0] === 'stop') running = '';
+    if (cmd === 'systemctl' && args[0] === 'stop' && !over.stopFails) running = '';
     if (cmd === 'systemctl' && args[0] === 'start') running = '3.0.0-alpha.6';
     return { status: 0, stdout: '', stderr: '' };
   };
@@ -171,7 +180,7 @@ function aPi(over = {}) {
     runningVersion: '3.0.0-alpha.6',
     apiUrl: API,
     repo: 'AXtime/axtime-rm',
-    config: () => ({ host: '0.0.0.0', port: 5181 }),
+    config: () => ({ host: '0.0.0.0', port: 5181, updatesUrl: API }),
     exec,
     fetch: fakeFetch,
     ask: async () => (answers.length ? (answers.shift() ?? null) : null),
@@ -399,4 +408,44 @@ test('pickChoice takes a number, a version or Enter', () => {
   assert.equal(pickChoice('3', choices), null);
   assert.equal(pickChoice('9.9.9', choices), null);
   assert.match(formatChoices(choices), / 1\) 3\.1\.0 {2}/);
+});
+
+test('an empty, failed doctor report stops before anything stops', async () => {
+  const pi = aPi({ doctor: '', doctorStatus: 1 });
+  assert.equal(await runUpgrade({ ...base, to: '3.0.0-alpha.7', yes: true }, pi.io, pi.deps), 1);
+  assert.match(pi.err.join('\n'), /couldn't check the data/);
+  assert.equal(pi.calls.includes('systemctl stop axtime'), false);
+});
+
+test('a service that still answers after the stop is started again and left alone', async () => {
+  const pi = aPi({ stopFails: true });
+  assert.equal(await runUpgrade({ ...base, to: '3.0.0-alpha.7', yes: true }, pi.io, pi.deps), 1);
+  assert.deepEqual(pi.calls.slice(-3), [
+    'systemctl stop axtime',
+    'systemctl start axtime',
+    '(let go)',
+  ]);
+  assert.match(pi.err.join('\n'), /Could not stop AXti\.me/);
+});
+
+test('a rollback whose restore fails leaves AXti.me stopped instead of starting the old program', async () => {
+  const pi = aPi({ healthy: (v) => v !== '3.0.0-alpha.7', restoreStatus: 1 });
+  assert.equal(await runUpgrade({ ...base, to: '3.0.0-alpha.7', yes: true }, pi.io, pi.deps), 1);
+  assert.equal(pi.calls.includes('previous install-service --data-dir /var/lib/axtime'), false);
+  assert.match(pi.err.join('\n'), /the restore failed, so AXti\.me was left stopped/);
+});
+
+test("releases come from the service's own updatesUrl", async () => {
+  const pi = aPi();
+  /** @type {string[]} */
+  const asked = [];
+  const inner = pi.deps.fetch;
+  pi.deps.fetch = async (input, init) => {
+    asked.push(String(input));
+    return inner(String(input).replace('https://mirror.test', API), init);
+  };
+  pi.deps.apiUrl = 'https://unused.test';
+  pi.deps.config = () => ({ host: '0.0.0.0', port: 5181, updatesUrl: 'https://mirror.test' });
+  assert.equal(await runUpgrade({ ...base, list: true }, pi.io, pi.deps), 0);
+  assert.equal(asked[0], 'https://mirror.test/repos/AXtime/axtime-rm/releases?per_page=100');
 });

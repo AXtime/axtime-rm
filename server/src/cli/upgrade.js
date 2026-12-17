@@ -72,9 +72,9 @@ import { LINUX_UNIT, LINUX_USER, MAC_LABEL, programLocation, refusal } from './s
  * @property {boolean} packaged This copy is a built executable.
  * @property {string | null} target This computer's release target.
  * @property {string} runningVersion This program's version, when the installed one can't say.
- * @property {string} apiUrl GitHub's API.
+ * @property {string} apiUrl GitHub's API, when the service's settings can't be read.
  * @property {string} repo `owner/name`.
- * @property {(dataDir: string) => { host: string, port: number }} config
+ * @property {(dataDir: string) => { host: string, port: number, updatesUrl: string }} config
  * @property {Exec} exec
  * @property {typeof fetch} fetch
  * @property {(question: string) => Promise<string | null>} ask null when there is no terminal.
@@ -235,6 +235,41 @@ export async function runUpgrade(options, io, deps) {
     }
   }
 
+  // The service's own folder: install-service rewrites the unit with the folder it is given, so
+  // another one would quietly move the service onto other data.
+  const serviceDir = installedDataDir(machine, deps.readFile);
+  if (
+    !options.list &&
+    serviceDir &&
+    options.dataDir &&
+    path.resolve(options.dataDir) !== path.resolve(serviceDir)
+  ) {
+    io.err(
+      `The service uses the data in ${serviceDir}, not ${options.dataDir}. Leave --data-dir out to upgrade it.`,
+    );
+    return 1;
+  }
+  const dataDir = serviceDir ?? options.dataDir;
+  // The service's settings: its port (to wait for the new version) and where it looks for
+  // releases. Read before anything stops. `--list` without sudo may not be able to read them.
+  /** @type {{ host: string, port: number, updatesUrl: string } | null} */
+  let config = null;
+  if (dataDir) {
+    try {
+      config = deps.config(dataDir);
+    } catch (err) {
+      if (!options.list) {
+        io.err(`Could not read the settings in ${dataDir}: ${messageOf(err)}`);
+        return 1;
+      }
+    }
+  }
+  if (!options.list && (!dataDir || !config)) {
+    io.err('Could not tell which data folder the service uses. Add --data-dir <folder>.');
+    return 1;
+  }
+  const apiUrl = config?.updatesUrl ?? deps.apiUrl;
+
   const installedPath = deps.installedPath ?? programLocation(machine);
   const installedVersion = (await readVersion(deps, installedPath)) ?? deps.runningVersion;
 
@@ -243,7 +278,7 @@ export async function runUpgrade(options, io, deps) {
   let releases;
   try {
     const res = await deps.fetch(
-      `${deps.apiUrl.replace(/\/$/, '')}/repos/${deps.repo}/releases?per_page=100`,
+      `${apiUrl.replace(/\/$/, '')}/repos/${deps.repo}/releases?per_page=100`,
       { headers: githubHeaders(deps.runningVersion), signal: AbortSignal.timeout(15_000) },
     );
     if (!res.ok) {
@@ -326,30 +361,6 @@ export async function runUpgrade(options, io, deps) {
     release.assets.find((a) => a.name === 'SHA256SUMS')
   );
 
-  // The service's own folder: install-service rewrites the unit with the folder it is given, so
-  // another one would quietly move the service onto other data.
-  const serviceDir = installedDataDir(machine, deps.readFile);
-  if (serviceDir && options.dataDir && path.resolve(options.dataDir) !== path.resolve(serviceDir)) {
-    io.err(
-      `The service uses the data in ${serviceDir}, not ${options.dataDir}. Leave --data-dir out to upgrade it.`,
-    );
-    return 1;
-  }
-  const dataDir = serviceDir ?? options.dataDir;
-  if (!dataDir) {
-    io.err('Could not tell which data folder the service uses. Add --data-dir <folder>.');
-    return 1;
-  }
-  // Read before anything stops: the wait for the new version needs the port.
-  /** @type {{ host: string, port: number }} */
-  let config;
-  try {
-    config = deps.config(dataDir);
-  } catch (err) {
-    io.err(`Could not read the settings in ${dataDir}: ${messageOf(err)}`);
-    return 1;
-  }
-
   try {
     if (deps.freeBytes(deps.tmpDir) < asset.size * 3 + SPARE_BYTES) {
       io.err(
@@ -371,8 +382,8 @@ export async function runUpgrade(options, io, deps) {
       asset,
       sums,
       work,
-      dataDir,
-      config,
+      dataDir: /** @type {string} */ (dataDir),
+      config: /** @type {{ host: string, port: number }} */ (config),
       installedPath,
       installedVersion,
       target,
@@ -472,7 +483,11 @@ async function install({
   }
   // Any other failure to read the settings or the database (or no report at all) stops here too;
   // other FAIL lines (a timer port, say) are not about this.
-  if (doctor.status === null || /^FAIL\s+(Configuration|Database)\b/m.test(doctor.stdout)) {
+  if (
+    doctor.status === null ||
+    /^FAIL\s+(Configuration|Database)\b/m.test(doctor.stdout) ||
+    (doctor.status !== 0 && !/^FAIL\s/m.test(doctor.stdout))
+  ) {
     io.err(
       `${release.version} couldn't check the data in ${dataDir}, so nothing was changed. Its report:\n${(doctor.stdout || doctor.stderr).trim()}`,
     );
@@ -491,9 +506,15 @@ async function install({
 
   async function swap() {
     const stopped = await exec(stop[0], stop.slice(1));
-    if (stopped.status !== 0 && machine.platform === 'linux') {
+    // launchctl also fails when the agent wasn't loaded, so what counts is that nothing answers.
+    if (
+      (stopped.status !== 0 && machine.platform === 'linux') ||
+      (await answersAny(deps, config))
+    ) {
       await exec(start[0], start.slice(1));
-      io.err(`Could not stop AXti.me: ${stopped.stderr.trim()}\nNothing was changed.`);
+      io.err(
+        `Could not stop AXti.me${stopped.stderr.trim() ? `: ${stopped.stderr.trim()}` : ''}\nNothing was changed.`,
+      );
       return 1;
     }
     io.out('OK  Stopped AXti.me');
@@ -540,19 +561,20 @@ async function install({
 
     io.err(`\n${release.version} didn't start. Putting ${installedVersion} back…`);
     await exec(stop[0], stop.slice(1));
+    // The restore itself refuses while AXti.me answers on the port; the old program is started
+    // again only on the restored data, never on what the failed version may have changed.
     const restored = await exec(previous, ['restore', backupFile, ...dirArgs], { asService: true });
-    const back = await exec(previous, ['install-service', '--data-dir', dataDir], { show: true });
-    if (
-      restored.status === 0 &&
-      back.status === 0 &&
-      (await answers(deps, config, installedVersion))
-    ) {
+    const back =
+      restored.status === 0
+        ? await exec(previous, ['install-service', '--data-dir', dataDir], { show: true })
+        : null;
+    if (back?.status === 0 && (await answers(deps, config, installedVersion))) {
       io.err(
         `${installedVersion} is running again, with the data from just before. The log of the failed start is in ${path.join(dataDir, 'logs')}.`,
       );
     } else {
       io.err(
-        `Putting ${installedVersion} back didn't work either${restored.status === 0 ? '' : ` (restore: ${(restored.stderr || restored.stdout).trim()})`}.\nThe backup is ${backupFile} and the old program ${previous}: follow ${GUIDE}#going-back-to-the-old-version, or ask for help with the output of: axtime doctor${machine.platform === 'linux' ? ' --service' : ''}`,
+        `Putting ${installedVersion} back didn't work either${restored.status === 0 ? '' : ` (the restore failed, so AXti.me was left stopped: ${(restored.stderr || restored.stdout).trim()})`}.\nThe backup is ${backupFile} and the old program ${previous}: follow ${GUIDE}#going-back-to-the-old-version, or ask for help with the output of: axtime doctor${machine.platform === 'linux' ? ' --service' : ''}`,
       );
     }
     return 1;
@@ -658,6 +680,26 @@ async function downloadChecked(deps, asset, expected, file, progress) {
   if (hash.digest('hex') !== expected) throw new Error("it doesn't match its checksum");
 }
 
+/** @param {{ host: string, port: number }} config */
+function healthUrl(config) {
+  const host = ['0.0.0.0', '::', ''].includes(config.host) ? '127.0.0.1' : config.host;
+  return `http://${host.includes(':') ? `[${host}]` : host}:${config.port}/api/v1/health`;
+}
+
+/**
+ * Whether anything still answers as AXti.me on its port right now.
+ * @param {UpgradeDeps} deps
+ * @param {{ host: string, port: number }} config
+ */
+async function answersAny(deps, config) {
+  try {
+    const res = await deps.fetch(healthUrl(config), { signal: AbortSignal.timeout(3000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Waits until AXti.me answers on this computer with the given version.
  * @param {UpgradeDeps} deps
@@ -665,8 +707,7 @@ async function downloadChecked(deps, asset, expected, file, progress) {
  * @param {string} version
  */
 async function answers(deps, config, version) {
-  const host = ['0.0.0.0', '::', ''].includes(config.host) ? '127.0.0.1' : config.host;
-  const url = `http://${host.includes(':') ? `[${host}]` : host}:${config.port}/api/v1/health`;
+  const url = healthUrl(config);
   const until = deps.clock() + (deps.healthTimeoutMs ?? 120_000);
   while (deps.clock() < until) {
     try {
