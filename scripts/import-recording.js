@@ -11,7 +11,7 @@
 // Only an anonymized recording may become a fixture (AGENTS.md §2.10). Still open it and look:
 // the check knows names RM stores, not a name someone typed into a free-text field it keeps.
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -57,17 +57,14 @@ export function parseCommand(argv) {
  * @throws {Error} With what is wrong; nothing is written.
  */
 export async function importRecording({ input, name, refresh, out }) {
-  const size = statSync(input).size;
-  if (size > MAX_FIXTURE_BYTES) {
+  // Read once and judge those bytes (no stat first: the file could change in between).
+  const bytes = new Uint8Array(readFileSync(input));
+  if (bytes.length > MAX_FIXTURE_BYTES) {
     throw new Error(
-      `${input} is ${size} bytes; a fixture is at most ${MAX_FIXTURE_BYTES}. Use a shorter day.`,
+      `${input} is ${bytes.length} bytes; a fixture is at most ${MAX_FIXTURE_BYTES}. Use a shorter day.`,
     );
   }
-  const bytes = new Uint8Array(readFileSync(input));
   const file = path.join(out, `${name}.axtrec`);
-  if (existsSync(file) && !refresh) {
-    throw new Error(`${file} exists: pass --refresh to replace it.`);
-  }
   const problems = checkAnonymized(bytes);
   if (problems.length > 0) {
     throw new Error(`Not imported:\n- ${problems.slice(0, 20).join('\n- ')}`);
@@ -78,7 +75,15 @@ export async function importRecording({ input, name, refresh, out }) {
     throw new Error(`It doesn't replay the same on this RM:\n${formatReport(report)}`);
   }
   mkdirSync(out, { recursive: true });
-  writeFileSync(file, bytes);
+  try {
+    // Without --refresh, the write itself refuses a fixture already there.
+    writeFileSync(file, bytes, { flag: refresh ? 'w' : 'wx' });
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === 'EEXIST') {
+      throw new Error(`${file} exists: pass --refresh to replace it.`);
+    }
+    throw err;
+  }
   return { file, inputs: inputs.length, bytes: bytes.length };
 }
 
