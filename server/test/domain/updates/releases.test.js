@@ -9,6 +9,7 @@ import {
   releaseArchiveName,
   releasesFromGitHub,
   releaseTarget,
+  upgradeChoices,
 } from '../../../src/domain/updates/releases.js';
 
 /** @param {string} a @param {string} b */
@@ -122,4 +123,55 @@ test('SHA256SUMS lines as sha256sum writes them', () => {
   assert.equal(sums.get('axtime-3.0.1-win-x64.zip'), hex);
   assert.equal(sums.get('b.tar.gz'), 'cd'.repeat(32));
   assert.equal(sums.size, 2);
+});
+
+test('upgradeChoices lists releases with a file for this computer, newest first, marked against the installed one', () => {
+  /** @param {string} version @param {boolean} prerelease @param {string[]} [targets] */
+  const rel = (version, prerelease, targets = ['linux-arm64']) => ({
+    version,
+    name: version,
+    notes: '',
+    prerelease,
+    publishedAt: null,
+    url: '',
+    assets: [
+      ...targets.map((t) => ({
+        name: releaseArchiveName(version, t),
+        size: 1,
+        url: 'https://x/a',
+      })),
+      { name: 'SHA256SUMS', size: 1, url: 'https://x/s' },
+    ],
+  });
+  const releases = [
+    rel('3.0.0-alpha.2', true),
+    rel('3.0.0', false),
+    rel('3.0.0-alpha.3', true, ['linux-x64']),
+    rel('3.1.0-alpha.1', true),
+    rel('2.9.0', false),
+  ];
+  const all = upgradeChoices(releases, '3.0.0', {
+    includePrereleases: true,
+    target: 'linux-arm64',
+    limit: 10,
+  });
+  assert.deepEqual(
+    all.map((c) => [c.release.version, c.relation]),
+    [
+      ['3.1.0-alpha.1', 'newer'],
+      ['3.0.0', 'installed'],
+      ['3.0.0-alpha.2', 'older'],
+      ['2.9.0', 'older'],
+    ],
+  );
+  const stable = upgradeChoices(releases, '3.0.0-alpha.2', {
+    includePrereleases: false,
+    target: 'linux-arm64',
+    limit: 2,
+  });
+  // The installed test version stays listed; the limit counts after filtering.
+  assert.deepEqual(
+    stable.map((c) => c.release.version),
+    ['3.0.0', '3.0.0-alpha.2'],
+  );
 });

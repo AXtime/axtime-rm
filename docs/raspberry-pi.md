@@ -196,6 +196,7 @@ sudo -u axtime axtime <command> --service
 | Print a health report | `sudo -u axtime axtime doctor --service` |
 | Reset a forgotten password | `sudo -u axtime axtime reset-password <username> --service` (prints a temporary password) |
 | Make a backup now | `sudo -u axtime axtime backup --service` |
+| Update to another release | `sudo axtime upgrade` ([Updating](#updating-to-a-new-release)) |
 | See every command | `axtime --help` |
 
 Run them with `sudo -u axtime`, not plain `sudo`: files that root makes in the data folder would belong to root, and the service could no longer change them.
@@ -227,16 +228,17 @@ sudo umount /mnt               # wait for it to finish before pulling the stick
 To restore one, use the **Backups** page (**Restore from a file…**).
 
 ## Updating to a new release
-Not on race day: update early in the week after an event, so there is time to check it. The [upgrading guide](upgrading.md) has the details (what carries over, trying a new version first, going back); in short:
+Not on race day: update early in the week after an event, so there is time to check it. The [upgrading guide](upgrading.md) has the details (what carries over, trying a new version first, going back).
 
 1. Copy a backup off the Pi ([Backups](#backups)).
-2. Repeat quick start steps 2 to 6 with the new version number in step 3. Each version unpacks into its own folder, so the old one stays.
-3. From the new version's folder, install it over the old one:
+2. Run, over SSH:
    ```bash
-   sudo ./axtime install-service
+   sudo axtime upgrade
    ```
-   This stops the running AXti.me, replaces `/usr/local/bin/axtime` and starts the new one. Your data stays in `/var/lib/axtime`; if the new version upgrades the database, it makes a "before upgrade" backup first.
-4. Check: `axtime --version` prints the new version, and `sudo -u axtime axtime doctor --service` finds no problems.
+   It lists the recent releases (test versions too), and you type the number of the one you want. It downloads it, checks it against the release's checksums, makes a backup in `/var/lib/axtime/backups`, keeps the old program as `/usr/local/bin/axtime.previous`, installs the new one and restarts AXti.me. If the new one doesn't start, it puts the old one and your data back by itself. See [axtime upgrade](upgrading.md#the-quickest-way-on-a-pi-linux-or-mac-service-axtime-upgrade) for its options (`--list`, `--to <version>`).
+3. Check: `axtime --version` prints the new version, and `sudo -u axtime axtime doctor --service` finds no problems.
+
+`axtime upgrade` came with 3.0.0-alpha.7. On an older version, update by hand once: repeat quick start steps 2 to 6 with the new version number in step 3, then from the new version's folder run `sudo ./axtime install-service` (it stops the running AXti.me, replaces `/usr/local/bin/axtime` and starts the new one; your data stays in `/var/lib/axtime`).
 
 To go back to the old version, see [Going back to the old version](upgrading.md#going-back-to-the-old-version). When you no longer need old downloads: `rm -r ~/axtime/axtime-<old version>-linux-arm64 ~/axtime/axtime-<old version>-linux-arm64.tar.gz`.
 
