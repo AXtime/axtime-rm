@@ -333,6 +333,64 @@ test('switching recording off mid-day throws it away, as does deleting the event
   assert.deepEqual(running.recorder.list(), []);
 });
 
+test('an import records the ids of the rows it added, for a replay to map', async (t) => {
+  const { running, db, event, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+  const csv = ['First Name,Last Name,Car Number,Class', 'Pat,Driver,8,SS', 'Sam,Driver,9,STR'].join(
+    '\n',
+  );
+  const imported = await admin.post(`/events/${event.id}/participants/import?mode=apply`, { csv });
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  await running.recorder.stop();
+  const { inputs } = await readRecording(running, event.id);
+  const input = inputs.find((i) => i.route === '/events/:id/participants/import');
+  const ids = db
+    .prepare('SELECT id FROM participants WHERE event_id = ? ORDER BY id')
+    .all(event.id)
+    .map((r) => Number(r.id));
+  assert.deepEqual(input.inserted.participants, ids);
+  assert.equal(input.inserted.participants.length, 2);
+});
+
+test('a request still on its way when the recording stops counts, checkpoint and all', async (t) => {
+  const { running, event, ada, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+  const entry = await admin.post(`/events/${event.id}/participants`, {
+    memberId: ada.id,
+    carNumber: '1',
+    className: 'SS',
+  });
+  assert.equal(entry.status, 201);
+  await running.recorder.runRequest({ eventId: event.id }, async (ctx) => {
+    // Another write moves the event to another day, which stops the recording; this request
+    // is still on its way, so the recording waits for it.
+    assert.equal((await admin.patch(`/events/${event.id}`, { date: '2001-01-01' })).status, 200);
+    assert.equal(running.recorder.isRecording(event.id), false);
+    const queued = running.timing.apply(
+      event.id,
+      'queueAdd',
+      { carNumber: '1', session: 1 },
+      { actor: null },
+    );
+    assert.equal(queued.ok, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    running.recorder.finishRequest(ctx, {
+      at: Date.now(),
+      actor: null,
+      method: 'POST',
+      route: '/events/:id/queue',
+      params: { id: String(event.id) },
+      body: { carNumber: '1' },
+      status: 201,
+      created: {},
+    });
+  });
+  const { inputs, end } = await readRecording(running, event.id);
+  const last = inputs.at(-1);
+  assert.equal(last.route, '/events/:id/queue');
+  assert.equal(last.check, checkpoint(end));
+});
+
 test('a disk problem stops the recording, never the timing', async (t) => {
   const { running, dataDir, event, loginAs } = await setup(t);
   const keeper = await loginAs('keeper');

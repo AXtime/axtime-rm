@@ -6,6 +6,10 @@
 // What a public results sheet shows stays: car number, class, car, run group, times. Pure: the
 // caller reads the rows and writes them back (db/repos/recordings.js).
 
+import { parseCsv } from '../importers/csv.js';
+import { autoMap } from '../importers/memberCsv.js';
+import { autoMapRegistration } from '../importers/registrationCsv.js';
+
 /**
  * What happens to each column of every table a recording keeps rows of:
  * - `keep`: as it is;
@@ -40,8 +44,10 @@ export const ANONYMIZE_COLUMNS = Object.freeze({
   event_stats: keep('event_id stats_json updated_at'),
   participants: {
     ...keep(
-      'id event_id member_id car_number car_year car_make car_model car_color class_name pax_class pax_index_e4 is_ladies is_fun run_group_id checked_in teched is_rookie is_placeholder worker_role best_ms best_pax_ms total_runs counted_runs total_cones total_dnfs total_reruns rank_overall rank_class rank_pax diff_overall_ms diff_prev_overall_ms diff_class_ms diff_prev_class_ms diff_pax_ms diff_prev_pax_ms class_points_e3 pax_points_e3 legacy_id created_at updated_at previous_day_participant_id combined_ms combined_pax_ms combined_days rank_combined_overall diff_combined_overall_ms diff_prev_combined_overall_ms rank_combined_pax diff_combined_pax_ms diff_prev_combined_pax_ms rank_combined_class diff_combined_class_ms diff_prev_combined_class_ms combined_flags vehicle_photo_id photo_opt_out',
+      'id event_id member_id car_number car_year car_make car_model car_color class_name pax_class pax_index_e4 is_ladies is_fun run_group_id checked_in teched is_rookie is_placeholder worker_role best_ms best_pax_ms total_runs counted_runs total_cones total_dnfs total_reruns rank_overall rank_class rank_pax diff_overall_ms diff_prev_overall_ms diff_class_ms diff_prev_class_ms diff_pax_ms diff_prev_pax_ms class_points_e3 pax_points_e3 created_at updated_at previous_day_participant_id combined_ms combined_pax_ms combined_days rank_combined_overall diff_combined_overall_ms diff_prev_combined_overall_ms rank_combined_pax diff_combined_pax_ms diff_prev_combined_pax_ms rank_combined_class diff_combined_class_ms diff_prev_combined_class_ms combined_flags vehicle_photo_id photo_opt_out',
     ),
+    // An RM 2.x import's id: a stable outside id for the person, so it goes.
+    legacy_id: 'drop',
     first_name: 'first',
     last_name: 'last',
     paid: 'drop',
@@ -51,8 +57,9 @@ export const ANONYMIZE_COLUMNS = Object.freeze({
   },
   members: {
     ...keep(
-      'id club_id is_member membership_expires_on dedicated_number dedicated_class last_class total_events total_runs legacy_id created_at updated_at',
+      'id club_id is_member membership_expires_on dedicated_number dedicated_class last_class total_events total_runs created_at updated_at',
     ),
+    legacy_id: 'drop',
     first_name: 'first',
     last_name: 'last',
     club_member_no: 'drop',
@@ -221,7 +228,11 @@ export function createAnonymizer() {
         const rowKey = row.id === undefined || row.id === null ? null : `${table}:${row.id}`;
         const whole = row.first_name !== undefined && row.last_name !== undefined;
         // A change to one name (an UPDATE of last_name) keeps the person's made-up name.
-        const known = !whole && rowKey ? byRow.get(rowKey) : undefined;
+        // An entry's names are copied from its member and can be out of date after a rename:
+        // the member's made-up name wins.
+        const ofMember =
+          table === 'participants' && row.member_id ? byRow.get(`members:${row.member_id}`) : null;
+        const known = (!whole && rowKey ? byRow.get(rowKey) : undefined) ?? ofMember ?? undefined;
         const alias = known ?? person(row.first_name, row.last_name, kind);
         if (rowKey && !known) byRow.set(rowKey, alias);
         if ('first_name' in row && row.first_name !== undefined) out.first_name = alias.first;
@@ -256,8 +267,11 @@ export function createAnonymizer() {
         const whole = obj.firstName !== undefined && obj.lastName !== undefined;
         const keys = top ? rowKeys : [];
         top = false;
-        const known =
-          named && !whole ? keys.map((k) => byRow.get(k)).find((a) => a !== undefined) : undefined;
+        const ofMember = obj.memberId ? byRow.get(`members:${obj.memberId}`) : undefined;
+        const known = named
+          ? ((!whole ? keys.map((k) => byRow.get(k)).find((a) => a !== undefined) : undefined) ??
+            ofMember)
+          : undefined;
         const kind =
           obj.memberId || obj.createMember || keys.some((k) => k.startsWith('members:'))
             ? 'Member'
@@ -287,6 +301,40 @@ export function createAnonymizer() {
 const NAME_KEYS = new Set(['first_name', 'last_name', 'firstName', 'lastName']);
 
 /**
+ * The people in an import's CSV file, one object per row with the fields its columns were mapped
+ * to (the request's own mapping, else the member and registration imports' suggestions), in the
+ * names request bodies use: `firstName`, `email`, `phone`, `street` and so on.
+ * @param {string} csv
+ * @param {unknown} mapping
+ * @returns {Record<string, unknown>[]}
+ */
+function csvPeople(csv, mapping) {
+  const [headers = [], ...rows] = parseCsv(csv).rows;
+  const given = Array.isArray(mapping) ? mapping : [];
+  const members = autoMap(headers);
+  const entries = autoMapRegistration(headers);
+  const fields = headers.map((_, i) =>
+    typeof given[i] === 'string' ? given[i] : (members[i] ?? entries[i] ?? null),
+  );
+  return rows.map((cells) => {
+    /** @type {Record<string, unknown>} */
+    const person = {};
+    fields.forEach((field, i) => {
+      if (field && cells[i] !== undefined) person[field] = cells[i];
+    });
+    // Every phone column, as phone digits.
+    for (const [field, value] of Object.entries(person)) {
+      if (/^phone/i.test(field))
+        person.phones = [
+          .../** @type {unknown[]} */ (person.phones ?? []),
+          { label: field, number: value },
+        ];
+    }
+    return person;
+  });
+}
+
+/**
  * What the leak check looks for: every name, email, phone, member number and outside id in the
  * recording before it was anonymized.
  * @param {{ members: Record<string, unknown>[], participants: Record<string, unknown>[], workers: Record<string, unknown>[], bodies?: unknown[] }} rows
@@ -305,9 +353,12 @@ export function personalValues({ members, participants, workers, bodies = [] }) 
   const contained = new Set();
   /** @param {unknown} v @param {Set<string>} set @param {number} [min] */
   const add = (v, set, min = 2) => {
-    const s = plain(v);
-    // Numbers alone (a member number like 1042) would match times and counts everywhere.
-    if (s.length >= min && !/^\d+$/.test(s)) set.add(s);
+    const s = plain(typeof v === 'number' ? String(v) : v);
+    // Numbers alone would match times and counts everywhere. A whole-value match of a long one
+    // (a member number like 104273, an MSR id) is still a person's; a short one can't be told
+    // from a car number.
+    const numeric = /^\d+$/.test(s);
+    if (s.length >= min && (!numeric || (set === exact && s.length >= 5))) set.add(s);
   };
   for (const p of [...members, ...participants]) {
     add(p.first_name, names);
@@ -317,6 +368,7 @@ export function personalValues({ members, participants, workers, bodies = [] }) 
     add(p.club_member_no, exact);
     add(p.msr_id, exact);
     add(p.external_id, exact);
+    add(p.legacy_id, exact);
     if (typeof p.contact_json === 'string') {
       try {
         const contact = JSON.parse(p.contact_json);
@@ -350,6 +402,9 @@ export function personalValues({ members, participants, workers, bodies = [] }) 
         const digits = o.number.replace(/\D/g, '');
         if (digits.length >= 7) contained.add(digits);
       }
+      // An import's file: the people in it are only there (their rows are the import's own
+      // writes, not changes), and a name typed later into a note must still be found.
+      if (typeof o.csv === 'string') for (const person of csvPeople(o.csv, o.mapping)) walk(person);
       for (const x of Object.values(o)) walk(x);
     }
   };

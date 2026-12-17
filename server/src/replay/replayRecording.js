@@ -26,7 +26,7 @@ import { checkpoint, diffDigests } from '../domain/recording/digest.js';
 import { createHardwareManager } from '../hardware/manager.js';
 import { createHub } from '../realtime/hub.js';
 import { attachRealtime } from '../realtime/index.js';
-import { eventDigestOf, RECORDING_FORMAT } from '../services/recording.js';
+import { eventDigestOf, INSERTED_TABLES, RECORDING_FORMAT } from '../services/recording.js';
 import { createTimingService } from '../services/timing.js';
 
 /**
@@ -314,6 +314,12 @@ export async function replayRecording(
           headers['content-type'] = 'application/json';
           body = JSON.stringify(mapBodyIds(input.body, idMap));
         }
+        // Rows the request added that its answer doesn't name (an import): see what this run adds.
+        const recordedInserts =
+          input.inserted && typeof input.inserted === 'object' ? input.inserted : null;
+        const marks = recordedInserts
+          ? repo.idMarks(Object.keys(recordedInserts).filter((t) => INSERTED_TABLES.has(t)))
+          : null;
         const res = await fetch(base + url, { method: input.method, headers, body });
         const text = await res.text();
         if (res.status !== input.status) differs(input, 'status', input.status, res.status);
@@ -332,12 +338,25 @@ export async function replayRecording(
             idMap.get(kind)?.set(Number(recordedId), got[key]);
           }
         }
+        if (recordedInserts && marks) {
+          // Paired in the order they were added, table by table.
+          for (const [table, mine] of Object.entries(repo.idsAfter(marks))) {
+            const recorded = /** @type {unknown[]} */ (recordedInserts[table] ?? []);
+            const kind = kindOf(table);
+            recorded.forEach((recordedId, i) => {
+              if (mine[i] === undefined || mine[i] === Number(recordedId)) return;
+              if (!idMap.has(kind)) idMap.set(kind, new Map());
+              idMap.get(kind)?.set(Number(recordedId), mine[i]);
+            });
+          }
+        }
       } else if (input.kind === 'timer') {
         const p = await timerPort(String(input.device), Number(input.baud));
         p?.emit('data', new Uint8Array(Buffer.from(String(input.bytes), 'base64')));
       } else if (input.kind === 'change') {
         repo.applyChange(new Uint8Array(Buffer.from(String(input.changeset), 'base64')));
         // The timing service keeps events in memory; a change made under it means reading again.
+        // Cars on course aren't lost: chrono rebuilds them from the stored timer events.
         timing.forgetAll();
       }
       // `mark` inputs are notes for people: nothing to do.
@@ -448,7 +467,11 @@ function createdOf(body) {
 }
 
 /** Names that don't spell their kind the way the created answer does. */
-const KIND_ALIASES = /** @type {Record<string, string>} */ ({ workercheckin: 'checkin' });
+const KIND_ALIASES = /** @type {Record<string, string>} */ ({
+  workercheckin: 'checkin',
+  eventrungroup: 'rungroup',
+  multidayevent: 'multiday',
+});
 
 /**
  * One spelling for a kind of row, from a route part, a parameter, a body key or a created key:

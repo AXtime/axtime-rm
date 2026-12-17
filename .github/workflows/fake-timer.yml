@@ -21,7 +21,8 @@ permissions:
 
 concurrency:
   group: fake-timer-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a branch or PR replaces its run; runs on main all finish, so every merge is checked.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   ARDUINO_CLI_VERSION: 1.4.1
