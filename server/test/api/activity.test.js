@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { io as connect } from 'socket.io-client';
-import { actorOf, paramsFromPath, parseClient, plainIp } from '../../src/api/activity.js';
+import {
+  actorOf,
+  CSV_MAX_ROWS,
+  paramsFromPath,
+  parseClient,
+  plainIp,
+} from '../../src/api/activity.js';
 import { hashPassword } from '../../src/auth/password.js';
+import { startServer } from '../../src/index.js';
 import { aClub, anEvent, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
+import { keepIdleConnections } from '../helpers/http.js';
 import { startTestServer } from '../helpers/server.js';
+import { tempDir } from '../helpers/tmp.js';
 
 const PASSWORD = 'a long test password';
 const HOUR = 60 * 60 * 1000;
@@ -123,16 +134,22 @@ test('reads are counted, not logged; a staff read that fails is logged', async (
   assert.equal((await keeper.get(`/events/${event.id}/worker-pins`)).status, 403);
   activity.stop();
   const rows = activity.list({ limit: 100 });
-  assert.equal(rows.filter((r) => r.action.startsWith('GET')).length, 1, 'only the staff 403');
+  assert.equal(
+    rows.filter((r) => r.action.startsWith('GET') && r.actor !== 'visitor').length,
+    1,
+    'only the staff 403',
+  );
   const visitorReads = rows.filter((r) => r.action === 'reads' && r.actor === 'visitor');
   assert.deepEqual(
-    visitorReads.map((r) => [r.status, r.count]).sort(),
-    [
-      [200, 3],
-      [404, 1],
-    ],
-    'the visitor’s 404 is counted with its result, not logged',
+    visitorReads.map((r) => [r.status, r.count]),
+    [[200, 3]],
   );
+  // A visitor's failed read is a refusal: counted per address and minute, with its error.
+  const refused = rows.find((r) => r.actor === 'visitor' && r.status === 404);
+  assert.equal(refused?.action, 'GET /events/:id');
+  assert.equal(refused?.ip, '127.0.0.1');
+  assert.equal(refused?.errorCode, 'not_found');
+  assert.equal(refused?.count, 1);
 });
 
 test('live update connections: visitors counted, staff logged with their club', async (t) => {
@@ -228,4 +245,48 @@ test('the CSV leaves addresses out unless asked', async (t) => {
   const withIp = await csv('?errorsOnly=1&ip=1');
   assert.ok(withIp.includes('127.0.0.1'));
   assert.match(withIp.split('\r\n')[0], /,IP,/);
+});
+
+test('a CSV past its line limit keeps the newest and says so', async (t) => {
+  const { url, running } = await startTestServer(t, { env: { AXTIME_RATE_LIMIT: '0' } });
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(running.db, { clubId: null, username: 'owner', role: 'owner', passwordHash });
+  const owner = apiClient(url);
+  await owner.post('/auth/login', { username: 'owner', password: PASSWORD });
+  const activity = /** @type {NonNullable<typeof running.activity>} */ (running.activity);
+  for (let i = 0; i < CSV_MAX_ROWS + 5; i++) {
+    activity.record({ action: 'POST /x', actor: 'owner', status: 200, at: 1_000 + i });
+  }
+  const res = await fetch(`${url}/api/v1/activity.csv`, {
+    headers: { cookie: /** @type {string} */ (owner.cookie) },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('x-axtime-truncated'), String(CSV_MAX_ROWS));
+  const lines = (await res.text()).trim().split('\r\n');
+  assert.equal(lines.length, CSV_MAX_ROWS + 1, 'a header and the newest lines');
+});
+
+test('without its log file, the Activity page gets a reason, not a 404', async (t) => {
+  const dataDir = tempDir(t);
+  // A folder where the file should be: it can't be opened, and RM starts without the log.
+  mkdirSync(path.join(dataDir, 'activity.db'));
+  const running = await startServer({
+    env: { AXTIME_DATA_DIR: dataDir, AXTIME_PORT: '0', AXTIME_HOST: '127.0.0.1' },
+    stdout: null,
+  });
+  keepIdleConnections(running.server);
+  t.after(() => running.stop());
+  assert.equal(running.activity, null);
+  const url = `http://127.0.0.1:${running.port}`;
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(running.db, { clubId: null, username: 'owner', role: 'owner', passwordHash });
+  const owner = apiClient(url);
+  assert.equal(
+    (await owner.post('/auth/login', { username: 'owner', password: PASSWORD })).status,
+    200,
+  );
+  const res = await owner.get('/activity');
+  assert.equal(res.status, 409);
+  assert.match(res.body.error.message, /activity log isn’t available/);
+  assert.equal((await apiClient(url).get('/activity')).status, 401);
 });
