@@ -347,6 +347,40 @@ export function recordingsRepo(db) {
     },
 
     /**
+     * The newest id in each table (P17.4): taken before a replayed request, so `idsAfter` can
+     * say which rows it added. Only tables with an integer `id`, named by the caller from a fixed
+     * list (services/recording.js INSERTED_TABLES).
+     * @param {readonly string[]} tables
+     * @returns {Record<string, number>}
+     */
+    idMarks(tables) {
+      /** @type {Record<string, number>} */
+      const marks = {};
+      for (const t of tables) {
+        if (!/^[a-z_]+$/.test(t)) continue;
+        marks[t] = Number(db.prepare(`SELECT coalesce(max(id), 0) AS n FROM "${t}"`).get()?.n ?? 0);
+      }
+      return marks;
+    },
+
+    /**
+     * Ids of the rows added since `idMarks`, oldest first.
+     * @param {Record<string, number>} marks
+     * @returns {Record<string, number[]>}
+     */
+    idsAfter(marks) {
+      /** @type {Record<string, number[]>} */
+      const out = {};
+      for (const [t, mark] of Object.entries(marks)) {
+        out[t] = db
+          .prepare(`SELECT id FROM "${t}" WHERE id > ? ORDER BY id`)
+          .all(mark)
+          .map((r) => Number(r.id));
+      }
+      return out;
+    },
+
+    /**
      * A user a replay signs in as (P17.4): `start.db` holds no users, so each recorded actor is
      * made again with the same id, role and club, and no password.
      * @param {{ id: number, role: string, clubId: number | null }} actor
