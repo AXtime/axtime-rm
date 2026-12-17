@@ -72,6 +72,11 @@ export const RECORDED_ROUTES = Object.freeze([
  * recording never holds.
  */
 export const NOT_RECORDED_ROUTES = Object.freeze([
+  // Event-day recordings themselves (P17.6): a note is a `mark` input of its own; sending and
+  // the keep limits change nothing an event replay needs.
+  'POST /events/:eventId/recordings/marks',
+  'POST /events/:eventId/recordings/:name/send',
+  'PUT /server/recordings',
   'POST /auth/login',
   'POST /auth/logout',
   'POST /auth/password',

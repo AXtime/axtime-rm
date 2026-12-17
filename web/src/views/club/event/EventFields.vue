@@ -7,6 +7,12 @@ import FormField from '../../../components/FormField.vue';
 import SelectField from '../../../components/SelectField.vue';
 import { QUEUE_CHECK_OPTIONS } from '../../../queueCheck.js';
 
+/** Event-day recording (phase 17): the club's switch decides, or this event isn't recorded. */
+const recordingOptions = [
+  { value: 'club', label: 'As the club’s settings say (on unless the club turned it off)' },
+  { value: 'off', label: 'Off for this event' },
+];
+
 const props = defineProps({
   /** @type {import('vue').PropType<import('../../../eventForm.js').EventForm>} */
   form: { type: Object, required: true },
@@ -96,6 +102,13 @@ const coneModes = [
           :options="QUEUE_CHECK_OPTIONS"
           :error="err('queueCheck')"
           hint="The Car Queuer can't queue anyone else; the Time Keeper can still queue them"
+        />
+        <SelectField
+          v-model="form.recording"
+          label="Event-day recording"
+          :options="recordingOptions"
+          :error="err('recording')"
+          hint="A record of the day on this computer, to find out later what went wrong. Turning it off removes today’s."
         />
         <label class="check">
           <input v-model="form.uniqueNumberPerClass" type="checkbox" />

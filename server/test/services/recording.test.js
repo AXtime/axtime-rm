@@ -432,6 +432,43 @@ test('timer bytes are a timer input of the live event, with what they caused', a
   assert.equal(rec.end.onCourse, 0);
 });
 
+test("switching off also removes the day's earlier parts, with or without one going on", async (t) => {
+  const { running, club, event, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+  const keeper = await loginAs('keeper');
+  const dir = path.join(running.config.dataDir, 'recordings');
+  // Another day's recording of the event stays.
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, `event-${event.id}-2026-01-01.axtrec`), 'x');
+  // A part packed before a restore, and the part going on now.
+  await keeper.post(`/events/${event.id}/finish`, { rawMs: 45000 });
+  await running.recorder.pause();
+  running.recorder.resume();
+  await keeper.post(`/events/${event.id}/finish`, { rawMs: 46000 });
+  assert.equal(running.recorder.isRecording(event.id), true);
+  assert.equal(running.recorder.list().length, 2);
+  assert.equal((await admin.patch(`/events/${event.id}`, { recording: 'off' })).status, 200);
+  await keeper.post(`/events/${event.id}/finish`, { rawMs: 45000 });
+  assert.equal(running.recorder.isRecording(event.id), false);
+  assert.deepEqual(
+    running.recorder.list().map((/** @type {any} */ f) => f.date),
+    ['2026-01-01'],
+  );
+
+  // Packed by a restart, nothing going on when the club switch goes off: removed at the next input.
+  assert.equal((await admin.patch(`/events/${event.id}`, { recording: 'club' })).status, 200);
+  await keeper.post(`/events/${event.id}/finish`, { rawMs: 45000 });
+  await running.recorder.stop();
+  await running.recorder.start();
+  assert.equal(running.recorder.list().length, 2);
+  assert.equal((await admin.patch(`/clubs/${club.id}`, { recordEventDays: false })).status, 200);
+  await keeper.post(`/events/${event.id}/finish`, { rawMs: 45000 });
+  assert.deepEqual(
+    running.recorder.list().map((/** @type {any} */ f) => f.date),
+    ['2026-01-01'],
+  );
+});
+
 test('a restore ends the recording, and recording picks up again after it', async (t) => {
   const { running, event, loginAs } = await setup(t);
   const keeper = await loginAs('keeper');

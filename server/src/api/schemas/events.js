@@ -83,6 +83,7 @@ export const CreateEventSchema = v.object({
   uniqueNumberPerClass: v.optional(Settings.uniqueNumberPerClass),
   queueCheck: v.optional(Settings.queueCheck),
   courseDesigner: v.optional(Settings.courseDesigner),
+  recording: v.optional(Settings.recording),
   runGroups: v.optional(RunGroupsSchema),
 });
 

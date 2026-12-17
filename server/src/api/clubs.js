@@ -22,6 +22,8 @@ const withStations = (club) => ({
   carColors: carColorsOf(club),
   photos: photoSettingsOf(club),
   queueCheck: clubQueueCheck(club),
+  // Event-day recordings (phase 17), on unless the club turned them off.
+  recordEventDays: club.settings.recordEventDays !== false,
 });
 
 const SHORT_NAME_TAKEN = 'Another club already uses this short name';

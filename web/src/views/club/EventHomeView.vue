@@ -38,6 +38,7 @@ import * as eventsApi from '../../api/events.js';
 import AppDialog from '../../components/AppDialog.vue';
 import DemoTimerCard from '../../components/DemoTimerCard.vue';
 import EmptyState from '../../components/EmptyState.vue';
+import EventRecordingCard from '../../components/EventRecordingCard.vue';
 import FormField from '../../components/FormField.vue';
 import LiveSyncCard from '../../components/LiveSyncCard.vue';
 import PhoneQrCard from '../../components/PhoneQrCard.vue';
@@ -394,6 +395,7 @@ async function saveNextDay() {
             :settings-path="club && auth.can('club.manage', { clubId: club.id }) ? `/c/${club.shortName}/admin/settings#live` : ''"
           />
           <UsbBackupLine v-if="auth.loggedIn" />
+          <EventRecordingCard v-if="may('events.manage')" :event-id="event.id" :club-name="club?.name ?? ''" />
           <DemoTimerCard v-if="demoTimerShown" />
           <PhoneQrCard :path="base" title="Open this event on a phone" />
         </aside>

@@ -7,17 +7,25 @@
 //
 // Online only when someone presses Send (AGENTS.md §2.2), like Check for updates.
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { strToU8, zipSync } from 'fflate';
-import { CONSENT_TEXT, EVENT_CONSENT_TEXT } from '../domain/captureKit/terms.js';
+import {
+  CONSENT_TEXT,
+  EVENT_CONSENT_TEXT,
+  RECORDING_CONSENT_TEXT,
+} from '../domain/captureKit/terms.js';
 import { sliceCapture } from '../hardware/capture.js';
 import { sideFiles } from '../hardware/session.js';
 
-export { CONSENT_TEXT, EVENT_CONSENT_TEXT };
+export { CONSENT_TEXT, EVENT_CONSENT_TEXT, RECORDING_CONSENT_TEXT };
 
 /** live.axti.me's upload limit; a guided test is far smaller. */
 export const MAX_SEND_BYTES = 5 * 1024 * 1024;
+/** live.axti.me's limit for an event-day recording (sync-protocol "Timer captures"). */
+export const MAX_RECORDING_SEND_BYTES = 10 * 1024 * 1024;
+/** Up to 10 MB on a slow event-site link: live waits 4 minutes for the body, so RM does too. */
+export const RECORDING_SEND_TIMEOUT_MS = 4 * 60 * 1000;
 export const SEND_TIMEOUT_MS = 30_000;
 
 /**
@@ -244,16 +252,24 @@ export function createCaptureSender({
    * headers URL-encoded, 201 with a receipt) and keeps the receipt in `receiptName`. Throws an
    * Error whose message a person can act on.
    * @param {Uint8Array} zip
-   * @param {{ mode: 'guided' | 'live' | 'event-day', timer: string, club?: string, note?: string }} about
+   * @param {{ mode: 'guided' | 'live' | 'event-day' | 'recording', timer: string, club?: string, note?: string }} about
    * @param {string} receiptName
+   * @param {number} [maxBytes]
+   * @param {number} [timeoutMs]
    * @returns {Promise<{ id: string, sentAt: string }>}
    */
-  async function upload(zip, about, receiptName) {
+  async function upload(
+    zip,
+    about,
+    receiptName,
+    maxBytes = MAX_SEND_BYTES,
+    timeoutMs = SEND_TIMEOUT_MS,
+  ) {
     if (!enabled)
       throw new Error(
         'Sending to live.axti.me is turned off on this computer. Download the zip instead.',
       );
-    if (zip.length > MAX_SEND_BYTES) throw new Error(messageFor(413));
+    if (zip.length > maxBytes) throw new Error(messageFor(413));
     const headers = {
       'content-type': 'application/zip',
       // The club ticked the box: live keeps what it agreed to with the upload.
@@ -271,7 +287,7 @@ export function createCaptureSender({
         method: 'POST',
         headers,
         body: zip,
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new Error(
@@ -294,6 +310,8 @@ export function createCaptureSender({
       throw new Error('live.axti.me answered, but without a receipt. Download the zip to be sure.');
     }
     const receipt = { id, sentAt: new Date(clock()).toISOString() };
+    // An event-day recording can be sent before any timer test made the captures folder.
+    mkdirSync(dir, { recursive: true });
     writeFileSync(
       path.join(dir, receiptName),
       `${JSON.stringify({ ...receipt, url: base }, null, 2)}\n`,
@@ -375,5 +393,40 @@ export function createCaptureSender({
         eventSentFile(eventId),
       );
     },
+
+    /**
+     * The receipt for an event-day recording already sent, if any.
+     * @param {string} name The `.axtrec` file's name.
+     */
+    recordingReceipt(name) {
+      return readReceipt(dir, recordingSentFile(name));
+    },
+
+    /**
+     * Uploads an anonymized event-day recording (phase-17 P17.6): a zip holding the one
+     * `.axtrec`, mode `recording`, at most 10 MB.
+     * @param {string} name The `.axtrec` file's name.
+     * @param {Uint8Array} axtrec The anonymized recording.
+     * @param {{ club?: string, note?: string }} about
+     */
+    sendRecording(name, axtrec, about) {
+      // Already compressed: stored as it is.
+      const zip = zipSync({ [name]: [axtrec, { level: 0 }] });
+      return upload(
+        zip,
+        { mode: 'recording', timer: '', club: about.club, note: about.note },
+        recordingSentFile(name),
+        MAX_RECORDING_SEND_BYTES,
+        RECORDING_SEND_TIMEOUT_MS,
+      );
+    },
   };
+}
+
+/**
+ * The receipt of a sent event-day recording, in the captures folder beside the others.
+ * @param {string} name
+ */
+export function recordingSentFile(name) {
+  return `recording-${name.replace(/\.axtrec$/, '')}.sent.json`;
 }

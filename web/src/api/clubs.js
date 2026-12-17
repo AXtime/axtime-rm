@@ -15,6 +15,7 @@ export const listClubs = () => get('/clubs');
  * @property {string} shortName
  * @property {boolean} uniqueNumberPerClass
  * @property {import('../queueCheck.js').QueueCheck} [queueCheck] Who may be queued at new events.
+ * @property {boolean} [recordEventDays] Event-day recordings (phase 17), on by default.
  * @property {number} defaultConePenaltyMs
  * @property {string[]} [workerStations] The stations in use (settings page only).
  * @property {CarColor[]} [carColors] The car colors pickers offer (its own list or the standard one).
@@ -35,7 +36,7 @@ export const listClubs = () => get('/clubs');
  * @property {'until-live' | 'always'} keepOriginals
  */
 
-/** @typedef {{ name?: string, shortName?: string, defaultConePenaltyMs?: number, uniqueNumberPerClass?: boolean, queueCheck?: import('../queueCheck.js').QueueCheck, workerStations?: string[], carColors?: CarColor[], photos?: Partial<PhotoSettings> }} ClubChanges */
+/** @typedef {{ name?: string, shortName?: string, defaultConePenaltyMs?: number, uniqueNumberPerClass?: boolean, queueCheck?: import('../queueCheck.js').QueueCheck, workerStations?: string[], carColors?: CarColor[], photos?: Partial<PhotoSettings>, recordEventDays?: boolean }} ClubChanges */
 
 /** @param {number} id @returns {Promise<{ club: Club }>} */
 export const getClub = (id) => get(`/clubs/${id}`);

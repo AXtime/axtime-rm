@@ -22,6 +22,7 @@
  * @property {boolean} uniqueNumberPerClass
  * @property {import('./queueCheck.js').QueueCheck} queueCheck Who may be queued.
  * @property {string} courseDesigner
+ * @property {'club' | 'off'} recording Event-day recording: as the club says, or off (phase 17).
  * @property {boolean} [resultsSettled] Only on an event whose results are settled, to reopen them.
  */
 
@@ -60,6 +61,7 @@ export function toEventForm(event, defaults = {}) {
     uniqueNumberPerClass: event?.uniqueNumberPerClass ?? defaults.uniqueNumberPerClass ?? false,
     queueCheck: event?.queueCheck ?? defaults.queueCheck ?? 'off',
     courseDesigner: event?.courseDesigner ?? '',
+    recording: event?.recording ?? 'club',
     // Present but undefined when not settled, so saving a reopened event hides the choice.
     resultsSettled: event?.resultsSettled || undefined,
   };
@@ -119,6 +121,7 @@ export function fromEventForm(form) {
     uniqueNumberPerClass: form.uniqueNumberPerClass,
     queueCheck: form.queueCheck,
     courseDesigner: form.courseDesigner.trim(),
+    recording: form.recording,
     ...(form.resultsSettled === undefined ? {} : { resultsSettled: form.resultsSettled }),
   };
   return { body, errors };
