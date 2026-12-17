@@ -124,32 +124,54 @@ export function matchesFor(entries, queue, text) {
 }
 
 /**
- * The places a new car can go, in queue order: the start line, after each car but the last, and
- * last in line (which is also "after the last car").
+ * The places a new car can go, in queue order: the start line, after each car in line but the
+ * last, and last in line (which is also "after the last car"). Cars on course are at the front of
+ * the queue, and a new car never goes in among or ahead of them: the next finish would be given to
+ * it. So with cars on course the start line means right behind them (see `afterRunIdFor`).
  * @param {readonly QueueItem[]} queue
+ * @param {number} [onCourseCount] How many cars at the front of the queue are on course.
  * @returns {{ at: InsertAt, label: string }[]}
  */
-export function insertionOptions(queue) {
+export function insertionOptions(queue, onCourseCount = 0) {
+  const { line } = splitQueue(queue, onCourseCount);
   return [
     { at: 0, label: 'Start line' },
-    ...queue.slice(0, -1).map((q) => ({ at: q.id, label: `After #${q.driver.carNumber}` })),
+    ...line.slice(0, -1).map((q) => ({ at: q.id, label: `After #${q.driver.carNumber}` })),
     { at: null, label: 'Last in line' },
   ];
 }
 
 /**
+ * The API's `afterRunId` for an insertion point: the start line is "after the last car on course"
+ * while cars are on course, so the new car doesn't take a finish meant for one of them.
+ * `undefined` for last in line (leave it out).
+ * @param {readonly QueueItem[]} queue
+ * @param {InsertAt} at
+ * @param {number} [onCourseCount]
+ * @returns {number | undefined}
+ */
+export function afterRunIdFor(queue, at, onCourseCount = 0) {
+  if (at === null) return undefined;
+  const { onCourse } = splitQueue(queue, onCourseCount);
+  return at === 0 && onCourse.length > 0 ? onCourse[onCourse.length - 1].id : at;
+}
+
+/**
  * The insertion point still makes sense after the queue changed: a car that left the queue (or is
- * now last) falls back to last in line. A car this screen just added (`pending`) may not be in the
- * live queue yet, because the HTTP answer can beat the stream update; it stays the anchor.
+ * now last) falls back to last in line, and a car that has started makes it the start line. A car
+ * this screen just added (`pending`) may not be in the live queue yet, because the HTTP answer can
+ * beat the stream update; it stays the anchor.
  * @param {readonly QueueItem[]} queue
  * @param {InsertAt} at
  * @param {ReadonlySet<number>} [pending] Run ids added here that the queue stream hasn't shown yet.
+ * @param {number} [onCourseCount]
  * @returns {InsertAt}
  */
-export function keepInsertion(queue, at, pending) {
+export function keepInsertion(queue, at, pending, onCourseCount = 0) {
   if (at === null || at === 0) return at;
   if (pending?.has(at) && !queue.some((q) => q.id === at)) return at;
-  return insertionOptions(queue).some((o) => o.at === at) ? at : null;
+  if (splitQueue(queue, onCourseCount).onCourse.some((q) => q.id === at)) return 0;
+  return insertionOptions(queue, onCourseCount).some((o) => o.at === at) ? at : null;
 }
 
 /**
@@ -170,11 +192,14 @@ export function textAfterAdd(current, submitted) {
  * @param {readonly QueueItem[]} queue
  * @param {InsertAt} at
  * @param {-1 | 1} delta
+ * @param {number} [onCourseCount]
  * @returns {InsertAt}
  */
-export function moveInsertion(queue, at, delta) {
-  const options = insertionOptions(queue);
-  const index = options.findIndex((o) => o.at === keepInsertion(queue, at));
+export function moveInsertion(queue, at, delta, onCourseCount = 0) {
+  const options = insertionOptions(queue, onCourseCount);
+  const index = options.findIndex(
+    (o) => o.at === keepInsertion(queue, at, undefined, onCourseCount),
+  );
   const next = Math.min(options.length - 1, Math.max(0, index + delta));
   return options[next].at;
 }

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  afterRunIdFor,
   asOrder,
   availableEntries,
   insertionAfterAdd,
@@ -264,4 +265,22 @@ test('markerIndex places "New cars go here" among the line rows as shown', () =>
   assert.equal(markerIndex(queue, 2, 13, 'back'), 1, 'after 13: between 14 and 13');
   // A car added here that the stream hasn't shown yet.
   assert.equal(markerIndex(queue, 2, 99, 'front'), -1);
+});
+
+test('with cars on course, new cars never go in among or ahead of them', () => {
+  // 10 and 11 on course; 12, 13, 14 in line.
+  const queue = [10, 11, 12, 13, 14].map((id) => queued(id, entry(id, String(id))));
+  assert.deepEqual(
+    insertionOptions(queue, 2).map((o) => o.at),
+    [0, 12, 13, null],
+  );
+  assert.equal(afterRunIdFor(queue, 0, 2), 11, 'the start line is right behind the cars on course');
+  assert.equal(afterRunIdFor(queue, 0, 0), 0, 'nothing on course: the front of the queue');
+  assert.equal(afterRunIdFor(queue, 12, 2), 12);
+  assert.equal(afterRunIdFor(queue, null, 2), undefined);
+  assert.equal(keepInsertion(queue, 11, undefined, 2), 0, 'a car that started: the start line');
+  assert.equal(keepInsertion(queue, 12, undefined, 2), 12);
+  assert.equal(moveInsertion(queue, 12, -1, 2), 0);
+  assert.equal(moveInsertion(queue, 0, 1, 2), 12);
+  assert.equal(moveInsertion(queue, 11, 1, 2), 12, 'from a started car, as from the start line');
 });

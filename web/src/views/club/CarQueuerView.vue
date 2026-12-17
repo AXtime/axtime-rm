@@ -26,6 +26,7 @@ import * as eventsApi from '../../api/events.js';
 import * as participantsApi from '../../api/participants.js';
 import * as timingApi from '../../api/timing.js';
 import {
+  afterRunIdFor,
   asOrder,
   insertionAfterAdd,
   insertionOptions,
@@ -136,13 +137,16 @@ const scanFlash = ref(/** @type {'' | 'ok' | 'warn' | 'bad'} */ (''));
 /** @type {ReturnType<typeof setTimeout> | null} */
 let flashTimer = null;
 const currentInsert = computed(() =>
-  keepInsertion(queue.value, insertAt.value, pendingIds.value),
+  keepInsertion(queue.value, insertAt.value, pendingIds.value, onCourse.value.length),
 );
 const insertLabel = computed(() => {
   const at = currentInsert.value;
   const car = at === null ? undefined : pending.value.get(at);
   if (car !== undefined && !queue.value.some((q) => q.id === at)) return `After #${car}`;
-  return insertionOptions(queue.value).find((o) => o.at === at)?.label ?? 'Last in line';
+  return (
+    insertionOptions(queue.value, onCourse.value.length).find((o) => o.at === at)?.label ??
+    'Last in line'
+  );
 });
 
 // Reading or writing localStorage throws where a browser blocks site storage: the choice then
@@ -316,7 +320,7 @@ function setQueue(items) {
   if ([...pending.value.keys()].some((id) => shown.has(id))) {
     pending.value = new Map([...pending.value].filter(([id]) => !shown.has(id)));
   }
-  insertAt.value = keepInsertion(items, insertAt.value, pendingIds.value);
+  insertAt.value = keepInsertion(items, insertAt.value, pendingIds.value, onCourse.value.length);
   revealQueued();
   // A car queued as "unknown" elsewhere, or a driver registered since the page loaded.
   const known = new Set(entries.value.map((e) => e.id));
@@ -453,8 +457,12 @@ async function add(entry, { scanned = false, override = false, grouped = false }
     grouped = true;
   }
   busy.value = true;
-  const at = keepInsertion(queue.value, insertAt.value, pendingIds.value);
-  const where = { ...(at === null ? {} : { afterRunId: at }), ...(override ? { override } : {}) };
+  const at = keepInsertion(queue.value, insertAt.value, pendingIds.value, onCourse.value.length);
+  const afterRunId = afterRunIdFor(queue.value, at, onCourse.value.length);
+  const where = {
+    ...(afterRunId === undefined ? {} : { afterRunId }),
+    ...(override ? { override } : {}),
+  };
   /** @type {unknown} */
   let refused = null;
   /** @type {number | null} */
@@ -608,10 +616,22 @@ const backspace = () => {
  * Return (the pad's key or Enter): queue the car a scanned label names, or the one driver the
  * typed number names (as on the iOS app). With several drivers it could be, it waits for a tap.
  */
-function pressReturn() {
+async function pressReturn() {
   if (scanning.value) {
     scan();
     return;
+  }
+  // Like auto-add, it waits for a driver list that is being fetched again: a driver registered a
+  // moment ago may share the number, and then Return waits for a tap.
+  if (refreshing.value) {
+    await new Promise((done) => {
+      const stop = watch(refreshing, (now) => {
+        if (!now) {
+          stop();
+          done(undefined);
+        }
+      });
+    });
   }
   const match = returnMatch(found.value.matches, text.value);
   if (match) add(match);
@@ -677,7 +697,12 @@ async function scan() {
 
 /** @param {-1 | 1} delta Up (`-1`) or down (`+1`) the screen. */
 function moveInsert(delta) {
-  insertAt.value = moveInsertion(queue.value, currentInsert.value, queueDelta(delta, order.value));
+  insertAt.value = moveInsertion(
+    queue.value,
+    currentInsert.value,
+    queueDelta(delta, order.value),
+    onCourse.value.length,
+  );
 }
 const insertUpLabel = computed(() =>
   order.value === 'front'

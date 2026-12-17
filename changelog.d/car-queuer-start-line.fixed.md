@@ -1,0 +1,1 @@
+- **Car Queuer start line with cars on course:** a car queued at **Start line** while cars are on course now goes right behind them, as the next car. It went ahead of them, so the next finish could be given to a car still waiting at the start.

@@ -193,6 +193,15 @@ test('car queuer: a volunteer queues cars by number, name and keyboard, and fixe
   await expect(lineRows).toHaveCount(3);
   await expect(lineRows.first()).toContainText('Next');
   await expect(q.getByTestId('cq-on-course')).toContainText('1 on course');
+  // The start line is now right behind the car on course: a car queued there is next, not on
+  // course (it would take that car's finish).
+  await q.locator('body').click({ position: { x: 1, y: 1 } });
+  for (let i = 0; i < 4; i++) await q.keyboard.press('ArrowUp');
+  await expect(q.getByTestId('insert-at')).toContainText('Start line');
+  await q.keyboard.press('8');
+  await expect(lineRows.first()).toHaveAttribute('data-car', '8');
+  await expect(onCourseRows).toHaveCount(1);
+  await expect(onCourseRows.first()).toHaveAttribute('data-car', leaving ?? '');
 
   // From half a laptop up the console fits the window; only its panels scroll.
   if (!phone) {
