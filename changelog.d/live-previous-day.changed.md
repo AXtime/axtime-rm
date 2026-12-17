@@ -1,0 +1,1 @@
+- **Live results, multi-day events:** entries of day 2 and later now tell live.axti.me which entry of the day before is the same driver, so the combined results on live can list the drivers who didn't come back for a later day. Days already published send themselves again once after the upgrade.
