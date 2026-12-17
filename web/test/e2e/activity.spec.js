@@ -25,7 +25,13 @@ test('activity: who did what, from which app, and the problems', async ({ page }
   await expect(signIn.first()).toBeVisible();
   await expect(signIn.filter({ hasText: /Web \d+\.\d+/ }).first()).toBeVisible();
 
+  // Wait for the filtered list: the checks below read it.
+  const filtered = page.waitForResponse(/\/api\/v1\/activity\?.*errorsOnly=1/);
   await page.getByTestId('activity-errors').check();
+  await filtered;
+  // The wide log scrolls inside its card: the page itself never scrolls sideways on a phone.
+  const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(pageWidth).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
   await expect(log.getByRole('row').filter({ hasText: '401' }).first()).toBeVisible();
   await expect(log.getByRole('row').filter({ hasText: /^.*\b200\b/ })).toHaveCount(0);
   // The download goes through fetch, naming the app, with the page's filters.

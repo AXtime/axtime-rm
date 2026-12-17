@@ -218,6 +218,13 @@ watch(who, () => {
   min-width: 12rem;
   overflow-wrap: break-word;
 }
+.table-card {
+  min-width: 0;
+}
+/* The log is wider than a phone: it scrolls inside its card, never the page. */
+.table-scroll {
+  overflow-x: auto;
+}
 tr.problem td {
   color: var(--color-danger);
 }
