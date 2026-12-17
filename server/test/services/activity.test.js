@@ -28,6 +28,7 @@ test('reads are counted per minute, visitors and staff apart, by result', () => 
   for (let i = 0; i < 3; i++) log.countRead({ staff: false, app: 'web' });
   log.countRead({ staff: false, status: 404 });
   log.countRead({ staff: true, app: 'ios' });
+  log.countRead({ staff: true, app: 'android' });
   log.count({ actor: 'visitor', action: 'POST /auth/login', status: 401, ip: '10.0.0.9' });
   log.count({ actor: 'visitor', action: 'POST /auth/login', status: 401, ip: '10.0.0.9' });
   log.flush();
@@ -39,6 +40,7 @@ test('reads are counted per minute, visitors and staff apart, by result', () => 
   const rows = log.list();
   assert.deepEqual(rows.map((r) => [r.actor, r.action, r.status, r.count, r.at]).sort(), [
     ['staff', 'reads', 200, 1, 10 * MINUTE],
+    ['staff', 'reads', 200, 1, 10 * MINUTE],
     ['visitor', 'POST /auth/login', 401, 2, 10 * MINUTE],
     ['visitor', 'reads', 200, 3, 10 * MINUTE],
     ['visitor', 'reads', 404, 1, 10 * MINUTE],
@@ -48,7 +50,7 @@ test('reads are counted per minute, visitors and staff apart, by result', () => 
   log.countRead({ staff: false });
   now += MINUTE;
   log.flush();
-  assert.equal(log.list().length, 5);
+  assert.equal(log.list().length, 6, 'apps are counted apart');
   log.stop();
   db.close();
 });

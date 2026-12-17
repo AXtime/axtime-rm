@@ -55,7 +55,35 @@ const filter = computed(() => ({
   from: from.value,
 }));
 
-const csvUrl = computed(() => serverApi.activityCsvUrl({ ...filter.value, ip: withIp.value }));
+const downloading = ref(false);
+const csvNote = ref('');
+
+/** Through fetch, so the request names the app and a refusal shows here. */
+async function downloadCsv() {
+  downloading.value = true;
+  error.value = '';
+  csvNote.value = '';
+  try {
+    const { blob, fileName, truncated } = await serverApi.downloadActivityCsv({
+      ...filter.value,
+      ip: withIp.value,
+    });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = fileName;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    if (truncated) {
+      csvNote.value = `Only the newest ${truncated.toLocaleString()} lines are in the download. Choose a shorter time to get older ones.`;
+    }
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    downloading.value = false;
+  }
+}
 
 /** @param {{ older?: boolean }} [opts] */
 async function load({ older = false } = {}) {
@@ -152,12 +180,15 @@ watch(who, () => {
         <button v-if="more" class="btn" type="button" :disabled="loading" @click="load({ older: true })">
           Load older
         </button>
-        <a class="btn" :href="csvUrl" download data-testid="activity-csv">Download CSV</a>
+        <button class="btn" type="button" :disabled="downloading" data-testid="activity-csv" @click="downloadCsv">
+          Download CSV
+        </button>
         <label class="check">
           <input v-model="withIp" type="checkbox" />
           Include addresses in the download
         </label>
       </div>
+      <p v-if="csvNote" class="hint" data-testid="activity-csv-note">{{ csvNote }}</p>
     </section>
   </ServerShell>
 </template>

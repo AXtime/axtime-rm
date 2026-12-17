@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { SESSION_COOKIE } from '../auth/sessions.js';
 import { formatCsv } from '../domain/csv.js';
+import { HttpError } from './errors.js';
 import { ActivityCsvQuerySchema, ActivityQuerySchema } from './schemas/activity.js';
 import { parseBody } from './validate.js';
 
@@ -89,6 +90,9 @@ function newSessionCookie(res) {
   return value && value.length > prefix.length ? value : null;
 }
 
+/** Lines in one CSV download at most; a narrower time range gets the rest. */
+export const CSV_MAX_ROWS = 50_000;
+
 /**
  * Middleware for the API router, after the session is known: one activity line per write by
  * someone signed in, per failed read by staff and per server error. Visitors' reads and refusals
@@ -123,8 +127,9 @@ export function captureActivity({ activity, clubOfEvent, resolveAuth, clock = Da
         const read = req.method === 'GET' || req.method === 'HEAD';
         const client = parseClient(req.get(CLIENT_HEADER));
         const errorCode = status >= 400 ? (res.locals.activityError ?? null) : null;
-        // Reads are counted, by result; only staff's failed reads get a line of their own.
-        if (read && status < 500 && (status < 400 || !auth)) {
+        // Reads that work are counted per minute, by result. A staff member's failed read gets a
+        // line of its own; a visitor's is counted per address below, like other refusals.
+        if (read && status < 400) {
           activity.countRead({ staff: auth !== null, app: client.app, at: clock(), status });
           return;
         }
@@ -224,7 +229,10 @@ export function activityRouter({ activity }) {
 
   router.get('/activity.csv', manage, (req, res) => {
     const { ip, ...filter } = parseBody(ActivityCsvQuerySchema, req.query);
-    const rows = activity.list({ ...filter, clubIds: scopeOf(req), limit: 50_000 });
+    const found = activity.list({ ...filter, clubIds: scopeOf(req), limit: CSV_MAX_ROWS + 1 });
+    // A busy install can have more: the newest go, and the page says the rest were left out.
+    const rows = found.slice(0, CSV_MAX_ROWS);
+    if (found.length > CSV_MAX_ROWS) res.setHeader('X-AXTime-Truncated', String(CSV_MAX_ROWS));
     const header = ip ? [...CSV_HEADER.slice(0, 6), 'IP', ...CSV_HEADER.slice(6)] : CSV_HEADER;
     const lines = rows.map((r) => {
       const line = [
@@ -252,5 +260,21 @@ export function activityRouter({ activity }) {
     res.send(`\uFEFF${formatCsv([header, ...lines])}`);
   });
 
+  return router;
+}
+
+/**
+ * When activity.db couldn't be opened (the server started without the log): the Activity page
+ * gets a reason it can show instead of a 404.
+ * @returns {import('express').Router}
+ */
+export function activityUnavailable() {
+  const router = Router();
+  router.get(['/activity', '/activity.csv'], requirePermission('server.manage'), () => {
+    throw new HttpError(
+      'conflict',
+      'The activity log isn’t available: its file couldn’t be opened when RM started. See the server log.',
+    );
+  });
   return router;
 }
