@@ -7,9 +7,11 @@
 <script setup>
 import { Plus, Trash2 } from '@lucide/vue';
 import { ref } from 'vue';
+import AnnouncerFacts from '../../components/AnnouncerFacts.vue';
 import AppDialog from '../../components/AppDialog.vue';
 import AuthCard from '../../components/AuthCard.vue';
 import ClassPicker from '../../components/ClassPicker.vue';
+import CombinedTable from '../../components/CombinedTable.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import FileDrop from '../../components/FileDrop.vue';
@@ -23,6 +25,7 @@ import SelectField from '../../components/SelectField.vue';
 import ThemeMenu from '../../components/ThemeMenu.vue';
 import TimeCell from '../../components/TimeCell.vue';
 import TtodCard from '../../components/TtodCard.vue';
+import { CHANGED_CLASS, combinedCards, combinedOrder } from '../../multiDay.js';
 import { overallOrder, statCards } from '../../results.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
@@ -156,6 +159,107 @@ function starSample(car) {
   else next.add(car);
   sampleStarred.value = next;
 }
+
+// Multi-day events (phase-14): a combined board of two made-up days.
+const SAMPLE_DAYS = [
+  { eventId: 1, dayNumber: 1, name: 'Saturday', date: '2099-04-04' },
+  { eventId: 2, dayNumber: 2, name: 'Sunday', date: '2099-04-05' },
+];
+/** @param {number} id @param {object} more */
+const sampleLine = (id, more) => ({
+  id,
+  dayNumber: 2,
+  carNumber: String(10 + id),
+  firstName: 'Driver',
+  lastName: String.fromCharCode(64 + id),
+  className: 'SS',
+  paxClass: '',
+  isLadies: id === 2,
+  isFun: false,
+  combinedMs: 0,
+  combinedPaxMs: 0,
+  combinedDays: 2,
+  rankCombinedOverall: 0,
+  diffCombinedOverallMs: 0,
+  diffPrevCombinedOverallMs: 0,
+  rankCombinedPax: 0,
+  diffCombinedPaxMs: 0,
+  diffPrevCombinedPaxMs: 0,
+  rankCombinedClass: 0,
+  diffCombinedClassMs: 0,
+  diffPrevCombinedClassMs: 0,
+  combinedFlags: 0,
+  dayBestsMs: [0, 0],
+  dayBestsPaxMs: [0, 0],
+  dayIds: [id + 100, id],
+  ...more,
+});
+const sampleBoard = {
+  name: 'Spring Doubleheader',
+  missingDay: /** @type {const} */ ('unranked'),
+  pointsFrom: /** @type {const} */ ('combined'),
+  days: SAMPLE_DAYS,
+  lines: [
+    sampleLine(1, {
+      combinedMs: 90_100,
+      combinedPaxMs: 77_215,
+      rankCombinedOverall: 1,
+      rankCombinedPax: 1,
+      rankCombinedClass: 1,
+      dayBestsMs: [45_123, 44_977],
+      dayBestsPaxMs: [38_670, 38_545],
+    }),
+    sampleLine(2, {
+      combinedMs: 90_512,
+      combinedPaxMs: 77_568,
+      rankCombinedOverall: 2,
+      diffCombinedOverallMs: 412,
+      diffPrevCombinedOverallMs: 412,
+      rankCombinedPax: 2,
+      diffCombinedPaxMs: 353,
+      rankCombinedClass: 2,
+      diffCombinedClassMs: 412,
+      diffPrevCombinedClassMs: 412,
+      dayBestsMs: [45_635, 44_877],
+      dayBestsPaxMs: [39_109, 38_459],
+    }),
+    sampleLine(3, {
+      combinedDays: 1,
+      combinedMs: 46_001,
+      combinedFlags: CHANGED_CLASS,
+      className: 'STR',
+      dayBestsMs: [0, 46_001],
+      dayBestsPaxMs: [0, 39_975],
+    }),
+  ],
+};
+const sampleCombined = combinedOrder(sampleBoard.lines, 'combined');
+const sampleCombinedCards = combinedCards(sampleBoard);
+/** A finish on day 2 and what it did for the combined results. */
+const sampleFinish = {
+  run: {
+    ...sampleRun(2, 3, { rawMs: 44_877, totalMs: 44_877 }),
+    rankOverall: 1,
+    rankClass: 1,
+    rankPax: 1,
+    rankOverallChange: -1,
+    rankClassChange: -1,
+    rankPaxChange: -1,
+    timeOffBestMs: 312,
+    timeOffPaxMs: 270,
+    finishedAt: 0,
+    rankCombinedOverall: 2,
+    rankCombinedOverallChange: -1,
+    rankCombinedClass: 2,
+    rankCombinedClassChange: -1,
+    diffPrevCombinedMs: 412,
+  },
+  driver: null,
+  leader: null,
+  gapMs: 0,
+  usesPax: false,
+  group: 'SS',
+};
 
 async function askConfirm() {
   const ok = await confirm.ask({
@@ -364,6 +468,15 @@ async function askConfirm() {
       @toggle="toggleSample"
       @star="starSample"
     />
+
+    <h2>Multi-day events</h2>
+    <p class="muted">A combined board (Phase 14): each day’s best, the combined time and the gap. A driver missing a day, or whose class changed, is listed without a place. Made-up drivers.</p>
+    <div class="ttod-grid" data-testid="kit-combined-ttod">
+      <TtodCard v-for="card in sampleCombinedCards" :key="card.key" :card="card" />
+    </div>
+    <CombinedTable :lines="sampleCombined" :days="SAMPLE_DAYS" label="Sample combined results" />
+    <p class="muted">An announcer finish on day 2, with what it did for the combined results.</p>
+    <div class="card"><AnnouncerFacts :item="sampleFinish" /></div>
   </section>
 </template>
 

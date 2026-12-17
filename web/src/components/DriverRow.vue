@@ -36,6 +36,8 @@ const props = defineProps({
   inlineRuns: { type: Boolean, default: false },
   /** The driver's season place (P7.3), shown with the runs; '' for none. */
   seasonText: { type: String, default: '' },
+  /** The driver's combined places on a multi-day event (phase-14), shown with the runs. */
+  combinedText: { type: String, default: '' },
   /** Where this car's photos are, when the club shows photos (phase-13); none when empty. */
   photosHref: { type: String, default: '' },
 });
@@ -88,6 +90,7 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
         <TimeCell v-else :run="r" :best="r.id === best" />
       </li>
       <li v-if="runs.length === 0" class="muted small">No runs yet.</li>
+      <li v-if="combinedText" class="small season" data-testid="combined-rank">{{ combinedText }}</li>
       <li v-if="seasonText" class="small season" data-testid="season-rank">{{ seasonText }}</li>
       <li v-if="photosHref" class="small"><RouterLink :to="photosHref">Photos of #{{ driver.carNumber }}</RouterLink></li>
     </ol>

@@ -194,3 +194,120 @@ test('multi-day: add the next day, see the days, link and unlink in setup', asyn
 
   expect(outsideRequests).toEqual([]);
 });
+
+test('multi-day: the rest of the screens (announcer, lists, day 1 rows, printout, points)', async ({
+  page,
+  outsideRequests,
+}, testInfo) => {
+  const phone = testInfo.project.name === 'phone';
+  const year = phone ? 2035 : 2034;
+  const tag = phone ? 'Mdbphone' : 'Mdbdesk';
+  await logInAsAdmin(page);
+  await page.goto(`/c/${CLUB.shortName}`);
+  const api = page.request;
+  const clubs = await (await api.get('/api/v1/clubs')).json();
+  const clubId = clubs.items.find((/** @type {any} */ c) => c.shortName === CLUB.shortName).id;
+  const season = (
+    await (await api.post(`/api/v1/clubs/${clubId}/seasons`, { data: { year } })).json()
+  ).season;
+  await api.put(`/api/v1/seasons/${season.id}/classes`, {
+    data: {
+      classes: [{ name: 'SS', paxClass: '', paxIndexE4: 8000, category: '', description: '' }],
+    },
+  });
+  await api.put(`/api/v1/seasons/${season.id}/points-tables`, {
+    data: { class: [100, 90, 80], pax: [100, 90, 80] },
+  });
+  const sat = (
+    await (
+      await api.post(`/api/v1/clubs/${clubId}/events`, {
+        data: { seasonId: season.id, name: `Double ${tag}`, date: `${year}-06-06` },
+      })
+    ).json()
+  ).event;
+  for (const [firstName, carNumber] of [
+    ['Avery', '11'],
+    ['Blake', '22'],
+  ]) {
+    await api.post(`/api/v1/events/${sat.id}/participants`, {
+      data: { firstName, lastName: tag, carNumber, className: 'SS', paid: true },
+    });
+  }
+  const sun = (
+    await (
+      await api.post(`/api/v1/events/${sat.id}/next-day`, {
+        data: { name: `Double ${tag} Sunday`, carryEntries: true },
+      })
+    ).json()
+  ).event;
+  /** @param {number} eventId @param {string} carNumber @param {number} rawMs */
+  const timeRun = async (eventId, carNumber, rawMs) => {
+    expect((await api.post(`/api/v1/events/${eventId}/queue`, { data: { carNumber } })).ok()).toBe(
+      true,
+    );
+    expect((await api.post(`/api/v1/events/${eventId}/finish`, { data: { rawMs } })).ok()).toBe(
+      true,
+    );
+  };
+  // Saturday: Avery 50, Blake 49. Sunday: Blake 47 (96 in all), then Avery 45 (95): Avery leads.
+  await timeRun(sat.id, '11', 50_000);
+  await timeRun(sat.id, '22', 49_000);
+  await timeRun(sun.id, '22', 47_000);
+  await timeRun(sun.id, '11', 47_500);
+  await timeRun(sun.id, '11', 45_000);
+
+  // The announcer says what the last finish did for the combined results.
+  await page.goto(`/c/${CLUB.shortName}/events/${sun.id}/announcer`);
+  const last = page.getByTestId('announcer-last');
+  await expect(last.getByTestId('combined-fact')).toContainText('Combined P1 in SS');
+  await expect(last.getByTestId('combined-fact').getByLabel('up 1')).toBeVisible();
+  await expect(page.getByTestId('announcer-ttod')).toContainText('Combined top time');
+  // Its class dialog switches to the combined standings.
+  await page.getByTestId('announcer-classes').getByRole('button', { name: /SS/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'SS standings' });
+  await dialog.getByRole('button', { name: 'Combined' }).click();
+  await expect(dialog.getByTestId('combined-row')).toHaveCount(2);
+  await expect(dialog.getByTestId('combined-row').first()).toContainText('#11');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+
+  // The club's event list shows the two days on one row.
+  await page.goto(`/c/${CLUB.shortName}`);
+  const group = page.getByTestId('day-group').filter({ hasText: `Double ${tag}` });
+  await expect(group).toHaveCount(1);
+  await expect(group.getByRole('link', { name: 'Day 1' })).toBeVisible();
+  await expect(group.getByRole('link', { name: 'Day 2' })).toBeVisible();
+
+  // Day 1's rows say where each driver stands after Sunday.
+  await page.goto(`/c/${CLUB.shortName}/events/${sat.id}/results?tab=overall`);
+  await page.locator('li[data-car="11"] button.who').click();
+  await expect(page.getByTestId('combined-rank')).toContainText(
+    `Combined after Double ${tag} Sunday: P1 overall`,
+  );
+
+  // Day 2's results page shows combined top times on the combined tabs.
+  await page.goto(`/c/${CLUB.shortName}/events/${sun.id}/results`);
+  await expect(page.getByTestId('combined-ttod')).toContainText('Combined top time');
+
+  // The printout leads with the combined results.
+  await page.goto(`/c/${CLUB.shortName}/events/${sun.id}/results/print`);
+  await expect(page.getByTestId('print-combined')).toContainText(`Combined results: Double ${tag}`);
+  await expect(
+    page.getByTestId('print-combined-overall').locator('tbody tr').first(),
+  ).toContainText('#11');
+  await expect(page.getByTestId('print-combined-ttod')).toContainText('Combined top time');
+
+  // Points: Sunday scores the weekend once from the combined places; Saturday says so.
+  await page.goto(`/c/${CLUB.shortName}/events/${sun.id}/points`);
+  await expect(page.getByTestId('points-combined')).toBeVisible();
+  const firstRow = page.locator('table.board[data-class="SS"] tbody tr').first();
+  await expect(firstRow).toContainText('#11');
+  await expect(firstRow).toContainText('100');
+  await page.goto(`/c/${CLUB.shortName}/events/${sat.id}/points`);
+  await expect(page.getByTestId('points-part-of')).toContainText(`Counts as part of Double ${tag}`);
+  // Saturday's setup locks its points switch.
+  await page.goto(`/c/${CLUB.shortName}/events/${sat.id}/setup`);
+  await expect(page.getByTestId('points-note')).toContainText(`Counts as part of Double ${tag}`);
+  await expect(page.getByLabel('Counts for season points')).toBeDisabled();
+
+  expect(outsideRequests).toEqual([]);
+});

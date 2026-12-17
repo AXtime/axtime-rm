@@ -126,7 +126,14 @@ export function eventsRouter({ db, uploadsDir, timing, photoFiles }) {
     const clubId = Number(req.params.clubId);
     if (!clubs.getById(clubId)) throw new HttpError('not_found', 'Club not found');
     const { seasonId } = parseBody(ListEventsQuerySchema, req.query);
-    res.json({ items: events.listByClub(clubId, { seasonId }) });
+    // The days of a multi-day event carry its name, so lists can show them together (P14.5b).
+    const names = new Map(multiDay.listByClub(clubId).map((g) => [g.id, g.name]));
+    res.json({
+      items: events.listByClub(clubId, { seasonId }).map((e) => ({
+        ...e,
+        multiDayName: e.multiDayId === null ? null : (names.get(e.multiDayId) ?? null),
+      })),
+    });
   });
 
   router.post('/clubs/:clubId/events', requirePermission('events.manage'), (req, res) => {

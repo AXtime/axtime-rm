@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { nextDate } from '../../src/api/multiDay.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { participantsRepo } from '../../src/db/repos/participants.js';
+import { pointsTablesRepo } from '../../src/db/repos/pointsTables.js';
 import { runGroupsRepo } from '../../src/db/repos/runGroups.js';
 import {
   aClub,
@@ -329,6 +330,7 @@ test('combined board: public read with drivers who didn’t come back, and CSV e
   const repo = participantsRepo(db);
   const sat = day('2026-08-01');
   const sun = day('2026-08-02');
+  pointsTablesRepo(db).replace(sat.seasonId, { class: [10, 9, 8], pax: [10, 9, 8] });
   const best = (/** @type {number} */ id, /** @type {number} */ ms) =>
     db.prepare('UPDATE participants SET best_ms = ?, best_pax_ms = ? WHERE id = ?').run(ms, ms, id);
   const ada1 = aParticipant(db, sat.id, { carNumber: '1', firstName: 'Ada', lastName: 'One' });
@@ -366,6 +368,40 @@ test('combined board: public read with drivers who didn’t come back, and CSV e
   );
   assert.equal('email' in body.board.lines[0], false);
   assert.equal((await anyone.get(`/events/${sat.id}/combined`)).body.board, null);
+  // Each line's entry on every day, so day 1's page can find its entries (P14.5b).
+  assert.deepEqual(
+    body.board.lines.map((/** @type {any} */ l) => l.dayIds),
+    [
+      [ada1, ada2],
+      [bea1, bea2],
+      [cy1, null],
+    ],
+  );
+  // Scored once (the default): each line has the points its combined places earn.
+  assert.equal(body.board.pointsFrom, 'combined');
+  assert.deepEqual(
+    body.board.lines.map((/** @type {any} */ l) => [l.classPointsE3, l.paxPointsE3]),
+    [
+      [10_000, 10_000],
+      [9_000, 9_000],
+      [0, 0],
+    ],
+  );
+  assert.equal(
+    (await admin.patch(`/events/${sun.id}/multi-day`, { pointsFrom: 'each_day' })).status,
+    200,
+  );
+  const eachDay = (await anyone.get(`/events/${sun.id}/combined`)).body.board;
+  assert.equal(eachDay.pointsFrom, 'each_day');
+  assert.equal('classPointsE3' in eachDay.lines[0], false);
+  // Event lists name the days' multi-day event; other events have none.
+  const other = day('2026-08-09');
+  const { items } = (await anyone.get(`/clubs/${sat.clubId}/events`)).body;
+  const nameOf = (/** @type {number} */ id) =>
+    items.find((/** @type {any} */ e) => e.id === id)?.multiDayName;
+  assert.equal(nameOf(sat.id), nameOf(sun.id));
+  assert.equal(typeof nameOf(sun.id), 'string');
+  assert.equal(nameOf(other.id), null);
 
   const csv = await fetch(`${url}/api/v1/events/${sun.id}/export.csv?board=combined-overall`, {
     headers: { cookie: admin.cookie ?? '' },

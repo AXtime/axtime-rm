@@ -40,7 +40,13 @@ The results page of day 2 (and later) has **Combined**, **Combined PAX** and **C
 
 The combined results update by themselves. A cone added on day 1 moves day 2's combined board straight away.
 
-**Print and export** on day 2 has **Combined results CSV** downloads with one column per day ([Results exports](exports.md)).
+On day 2 and later, the combined tabs show combined top times (fastest combined time and PAX, ladies' and men's) in place of the day's. On every day, a driver's open row says where they stand combined, for example "Combined: P3 overall · P2 in SS · P5 PAX". Day 1's rows show the standings after day 2.
+
+**Print and export** on day 2 and later starts the printout with the combined results: combined top times, then combined class, PAX and overall, each with a column per day. The day's own results follow. It also has **Combined results CSV** downloads with one column per day ([Results exports](exports.md)).
+
+**Announcer:** on day 2 and later, each finish also says what it did for the combined results, for example "Combined P3 in SS ▲2, +0.412 to P2 · Combined overall P7". The combined top times lead the strip at the top, **Next to finish** shows the car's combined places, and the class standings dialog has **Today** and **Combined**.
+
+**Club home:** the days of one multi-day event share one row in the events list, with a link to each day. Its **Results** link opens the last day's combined results.
 
 ## Season points
 
@@ -48,6 +54,8 @@ The combined results update by themselves. A cone added on day 1 moves day 2's c
 
 - **Once, from the combined results** (the default). The whole event is one points event in the season standings, named after it. Points come from the combined class and PAX places. Only the last day's own **Counts for season points** setting matters.
 - **Each day on its own.** Every day is its own points event, as if the days weren't linked. The combined results are then for show, for example for weekend trophies.
+
+With **Once, from the combined results**, the last day's **Event points** page shows the points the combined places earn, and the earlier days' pages say they count as part of the whole event (their points show what each place would earn that day). On the earlier days' **Event setup**, **Counts for season points** can't be changed and says why. With **Each day on its own**, day 2's Event points page links to the combined results.
 
 ## Live results
 

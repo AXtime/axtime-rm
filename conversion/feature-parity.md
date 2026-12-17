@@ -259,8 +259,8 @@ Status as of 2026-12-06: Phase 0 merged; Phase 1 (#9–#13), Phase 2 (#18–#22)
 | MD-01 | Multi-day events: link events as days, Add next day (new in RM 3) | P14.1 | Done |
 | MD-02 | Entries across days: carry-over, auto-link, link editing, class-change warning (new) | P14.2 | Done |
 | MD-03 | Combined results: sum of day bests, combined PAX, ties, missing day, class change (new) | P14.3, P14.4 | Done, kept up to date on every rescore of any day |
-| MD-04 | Combined boards on the results page, combined CSV (new) | P14.5 | Done; announcer, event-list grouping, printable page and top-time cards are P14.5b |
-| MD-05 | Season points once from combined places, or each day (new) | P14.6 | Done; race-day Leaderboard combined view is P14.5b |
+| MD-04 | Combined boards on the results page, combined CSV (new) | P14.5, P14.5b | Done (announcer, event-list grouping, day rows, printable page and top-time cards in P14.5b) |
+| MD-05 | Season points once from combined places, or each day (new) | P14.6, P14.5b | Done (Event points combined board and the earlier days' read-only note in P14.5b) |
 | MD-06 | Multi-day events on live.axti.me (new) | P14.7, rm-live L22 | RM sends it; live shows it from L22 |
 | PH-01 | Photo storage, settings, JPEG metadata strip, disk guard (new in RM 3; rm had no photos) | P13.1 | Done |
 | PH-02 | Car photos at registration, check-in and tech; opt-out per entry (new) | P13.2 | Done |

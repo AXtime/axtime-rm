@@ -15,7 +15,13 @@ import { runsRepo } from '../db/repos/runs.js';
 import { seasonsRepo } from '../db/repos/seasons.js';
 import * as queue from '../domain/queue/index.js';
 import { refuse } from '../domain/queue/state.js';
-import { PARTICIPANT_RESULT_FIELDS, rescoreDrivers, runSnapshot } from '../domain/scoring/index.js';
+import {
+  combinedSnapshot,
+  NO_COMBINED_SNAPSHOT,
+  PARTICIPANT_RESULT_FIELDS,
+  rescoreDrivers,
+  runSnapshot,
+} from '../domain/scoring/index.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
 import { createChrono } from './chrono.js';
 import { createCombiner } from './combined.js';
@@ -119,6 +125,11 @@ const RUN_FIELDS = /** @type {const} */ ([
   'rankPaxChange',
   'timeOffBestMs',
   'timeOffPaxMs',
+  'rankCombinedOverall',
+  'rankCombinedOverallChange',
+  'rankCombinedClass',
+  'rankCombinedClassChange',
+  'diffPrevCombinedMs',
 ]);
 
 /** @param {Run} a @param {Run} b */
@@ -136,6 +147,7 @@ const NO_SNAPSHOT = Object.freeze({
   rankPaxChange: 0,
   timeOffBestMs: 0,
   timeOffPaxMs: 0,
+  ...NO_COMBINED_SNAPSHOT,
 });
 
 /** @param {Participant} p */
@@ -501,45 +513,14 @@ export function createTimingService({ db, hub, clock = Date.now }) {
     });
     const resultsAfter = new Map(scored.participants.map((p) => [p.id, p]));
 
-    // A run that just finished keeps a snapshot of what it did for its driver (announcer).
-    /** @type {Run[]} The rescored runs: the touched drivers' (or all, after a fresh read). */
-    const finalRuns = scored.runs.map((r) => {
-      const old = storedById.get(r.id);
-      const justFinished = r.status === 'F' && old?.status !== 'F';
-      const keep = old && r.status === 'F' && !justFinished ? old : NO_SNAPSHOT;
-      const snapshot = justFinished
-        ? runSnapshot(
-            resultsBefore.get(r.participantId) ?? { ...NO_SNAPSHOT, bestMs: 0, bestPaxMs: 0 },
-            /** @type {any} */ (resultsAfter.get(r.participantId)),
-            r,
-          )
-        : {
-            rankOverall: keep.rankOverall,
-            rankClass: keep.rankClass,
-            rankPax: keep.rankPax,
-            rankOverallChange: keep.rankOverallChange,
-            rankClassChange: keep.rankClassChange,
-            rankPaxChange: keep.rankPaxChange,
-            timeOffBestMs: keep.timeOffBestMs,
-            timeOffPaxMs: keep.timeOffPaxMs,
-          };
-      return { ...r, eventId, ...snapshot };
-    });
-
-    const changes = {
-      inserted: finalRuns.filter((r) => r.id < 0),
-      updated: finalRuns.filter((r) => {
-        const old = storedById.get(r.id);
-        return r.id > 0 && old !== undefined && !sameRun(old, r);
-      }),
-      deleted: deletedRuns.map((r) => r.id),
-    };
-    const runIds = runs.saveChanges(eventId, changes);
-    const realId = (/** @type {number} */ id) => runIds.get(id) ?? id;
-    const savedRuns = [...changes.updated, ...changes.inserted].map((r) => ({
-      ...r,
-      id: realId(r.id),
-    }));
+    // Day 2 and later: a run that just finished also keeps what it did for the combined results,
+    // so the stored combined lines are read before the days are combined again (phase-14 P14.5b).
+    const combinedDay = event.multiDayId !== null && event.dayNumber > 1;
+    const anyFinished = scored.runs.some(
+      (r) => r.status === 'F' && storedById.get(r.id)?.status !== 'F',
+    );
+    const combinedBefore =
+      combinedDay && anyFinished ? participants.combinedByEvent(eventId) : null;
 
     const changedResults = scored.participants.filter((p) => {
       const old = resultsBefore.get(p.id);
@@ -587,6 +568,64 @@ export function createTimingService({ db, hub, clock = Date.now }) {
         }
       }
     }
+    /** The stored combined lines after the days were combined again, by entry id. */
+    const combinedAfter = combinedBefore ? new Map(combinedBefore) : null;
+    for (const item of combinedAfter ? (combined.get(eventId) ?? []) : []) {
+      combinedAfter?.set(item.id, item);
+    }
+
+    // A run that just finished keeps a snapshot of what it did for its driver (announcer).
+    /** @type {Run[]} The rescored runs: the touched drivers' (or all, after a fresh read). */
+    const finalRuns = scored.runs.map((r) => {
+      const old = storedById.get(r.id);
+      const justFinished = r.status === 'F' && old?.status !== 'F';
+      const keep = old && r.status === 'F' && !justFinished ? old : NO_SNAPSHOT;
+      const snapshot = justFinished
+        ? runSnapshot(
+            resultsBefore.get(r.participantId) ?? { ...NO_SNAPSHOT, bestMs: 0, bestPaxMs: 0 },
+            /** @type {any} */ (resultsAfter.get(r.participantId)),
+            r,
+          )
+        : {
+            rankOverall: keep.rankOverall,
+            rankClass: keep.rankClass,
+            rankPax: keep.rankPax,
+            rankOverallChange: keep.rankOverallChange,
+            rankClassChange: keep.rankClassChange,
+            rankPaxChange: keep.rankPaxChange,
+            timeOffBestMs: keep.timeOffBestMs,
+            timeOffPaxMs: keep.timeOffPaxMs,
+          };
+      const combinedSnap = justFinished
+        ? combinedSnapshot(
+            combinedBefore?.get(r.participantId),
+            combinedAfter?.get(r.participantId),
+          )
+        : {
+            rankCombinedOverall: keep.rankCombinedOverall ?? 0,
+            rankCombinedOverallChange: keep.rankCombinedOverallChange ?? 0,
+            rankCombinedClass: keep.rankCombinedClass ?? 0,
+            rankCombinedClassChange: keep.rankCombinedClassChange ?? 0,
+            diffPrevCombinedMs: keep.diffPrevCombinedMs ?? 0,
+          };
+      return { ...r, eventId, ...snapshot, ...combinedSnap };
+    });
+
+    const changes = {
+      inserted: finalRuns.filter((r) => r.id < 0),
+      updated: finalRuns.filter((r) => {
+        const old = storedById.get(r.id);
+        return r.id > 0 && old !== undefined && !sameRun(old, r);
+      }),
+      deleted: deletedRuns.map((r) => r.id),
+    };
+    const runIds = runs.saveChanges(eventId, changes);
+    const realId = (/** @type {number} */ id) => runIds.get(id) ?? id;
+    const savedRuns = [...changes.updated, ...changes.inserted].map((r) => ({
+      ...r,
+      id: realId(r.id),
+    }));
+
     const oldStats = current.stats;
     const statsChanged = JSON.stringify(oldStats) !== JSON.stringify(scored.stats);
     if (statsChanged) stats.save(eventId, scored.stats);

@@ -20,8 +20,9 @@ import { FEATURED_LABELS, featuredEvent, screenCards } from '../../clubHome.js';
 import EmptyState from '../../components/EmptyState.vue';
 import LiveBanner from '../../components/LiveBanner.vue';
 import { useEventResults } from '../../composables/useEventResults.js';
-import { formatEventDate, splitByDate } from '../../eventForm.js';
+import { formatEventDate } from '../../eventForm.js';
 import { localDate } from '../../memberForm.js';
+import { splitRowsByDate } from '../../multiDay.js';
 import { useConnectionStatus } from '../../realtime/socket.js';
 import { bestText, loadStarred, paxOrder, statCards } from '../../results.js';
 import { useAuthStore } from '../../stores/auth.js';
@@ -60,10 +61,28 @@ const seasons = ref([]);
 const showAllPast = ref(false);
 const PAST_SHOWN = 5;
 const today = localDate(new Date());
-const byDate = computed(() => splitByDate(events.value, today));
-const pastShown = computed(() =>
+// The days of a multi-day event share one row (phase-14 P14.5b), in the list of its last day.
+const byDate = computed(() => splitRowsByDate(events.value, today));
+const upcomingRows = computed(() => byDate.value.upcoming);
+const pastRows = computed(() =>
   showAllPast.value ? byDate.value.past : byDate.value.past.slice(0, PAST_SHOWN),
 );
+/** "Sat 4 Apr – Sun 5 Apr" for a row of days. @param {import('../../api/events.js').Event[]} days */
+const daysDateText = (days) => {
+  const dates = days.map((d) => d.date).sort();
+  const first = formatEventDate(dates[0]);
+  const last = formatEventDate(dates[dates.length - 1]);
+  if (first === last) return first;
+  // One year in the range is enough: "Sat, Apr 3 – Sun, Apr 4, 2027".
+  const year = dates[0].slice(0, 4);
+  const short = year === dates[dates.length - 1].slice(0, 4) ? first.replace(`, ${year}`, '') : first;
+  return `${short} – ${last}`;
+};
+/** A row of days opens the last one's results, which lead with the combined board. @param {import('../../api/events.js').Event[]} days */
+const daysResultsHref = (days) => {
+  const last = days[days.length - 1];
+  return `/c/${club.value?.shortName}/events/${last.id}/results${last.dayNumber > 1 ? '?tab=combined' : ''}`;
+};
 
 // --- The lead event ------------------------------------------------------------------------
 
@@ -369,25 +388,54 @@ watch(() => route.params.clubShort, load);
             <template v-if="byDate.upcoming.length > 0">
               <h3 class="table-head">Coming up</h3>
               <ul class="event-rows" data-testid="upcoming-events">
-                <li v-for="(ev, i) in byDate.upcoming" :key="ev.id">
-                  <span class="muted date">{{ formatEventDate(ev.date) }}</span>
-                  <RouterLink class="event-name" :to="`/c/${club.shortName}/events/${ev.id}`">{{ ev.name }}</RouterLink>
-                  <span v-if="ev.isLive" class="live"><Radio :size="14" aria-hidden="true" /> Live</span>
-                  <span v-else-if="i === 0" class="tag">Next event</span>
-                  <span v-else />
-                  <RouterLink class="small" :to="`/c/${club.shortName}/events/${ev.id}/results`">Results</RouterLink>
+                <li v-for="(row, i) in upcomingRows" :key="row.key" :class="{ days: row.kind === 'days' }">
+                  <template v-if="row.kind === 'event'">
+                    <span class="muted date">{{ formatEventDate(row.event.date) }}</span>
+                    <RouterLink class="event-name" :to="`/c/${club.shortName}/events/${row.event.id}`">{{ row.event.name }}</RouterLink>
+                    <span v-if="row.event.isLive" class="live"><Radio :size="14" aria-hidden="true" /> Live</span>
+                    <span v-else-if="i === 0" class="tag">Next event</span>
+                    <span v-else />
+                    <RouterLink class="small" :to="`/c/${club.shortName}/events/${row.event.id}/results`">Results</RouterLink>
+                  </template>
+                  <template v-else>
+                    <span class="muted date">{{ daysDateText(row.days) }}</span>
+                    <span class="day-group" data-testid="day-group">
+                      <span class="event-name">{{ row.name }}</span>
+                      <span class="day-links small">
+                        <RouterLink v-for="d in row.days" :key="d.id" :to="`/c/${club.shortName}/events/${d.id}`">Day {{ d.dayNumber }}</RouterLink>
+                      </span>
+                    </span>
+                    <span v-if="row.days.some((d) => d.isLive)" class="live"><Radio :size="14" aria-hidden="true" /> Live</span>
+                    <span v-else-if="i === 0" class="tag">Next event</span>
+                    <span v-else />
+                    <RouterLink class="small" :to="daysResultsHref(row.days)">Results</RouterLink>
+                  </template>
                 </li>
               </ul>
             </template>
             <template v-if="byDate.past.length > 0">
               <h3 class="table-head">Past events</h3>
               <ul class="event-rows" data-testid="past-events">
-                <li v-for="ev in pastShown" :key="ev.id">
-                  <span class="muted date">{{ formatEventDate(ev.date) }}</span>
-                  <RouterLink class="event-name" :to="`/c/${club.shortName}/events/${ev.id}`">{{ ev.name }}</RouterLink>
-                  <span v-if="ev.isLive" class="live"><Radio :size="14" aria-hidden="true" /> Live</span>
-                  <span v-else />
-                  <RouterLink class="small" :to="`/c/${club.shortName}/events/${ev.id}/results`">Results</RouterLink>
+                <li v-for="row in pastRows" :key="row.key" :class="{ days: row.kind === 'days' }">
+                  <template v-if="row.kind === 'event'">
+                    <span class="muted date">{{ formatEventDate(row.event.date) }}</span>
+                    <RouterLink class="event-name" :to="`/c/${club.shortName}/events/${row.event.id}`">{{ row.event.name }}</RouterLink>
+                    <span v-if="row.event.isLive" class="live"><Radio :size="14" aria-hidden="true" /> Live</span>
+                    <span v-else />
+                    <RouterLink class="small" :to="`/c/${club.shortName}/events/${row.event.id}/results`">Results</RouterLink>
+                  </template>
+                  <template v-else>
+                    <span class="muted date">{{ daysDateText(row.days) }}</span>
+                    <span class="day-group" data-testid="day-group">
+                      <span class="event-name">{{ row.name }}</span>
+                      <span class="day-links small">
+                        <RouterLink v-for="d in row.days" :key="d.id" :to="`/c/${club.shortName}/events/${d.id}`">Day {{ d.dayNumber }}</RouterLink>
+                      </span>
+                    </span>
+                    <span v-if="row.days.some((d) => d.isLive)" class="live"><Radio :size="14" aria-hidden="true" /> Live</span>
+                    <span v-else />
+                    <RouterLink class="small" :to="daysResultsHref(row.days)">Results</RouterLink>
+                  </template>
                 </li>
               </ul>
               <button
@@ -755,6 +803,17 @@ watch(() => route.params.clubShort, load);
     grid-column: 1 / -1;
     font-size: var(--font-size-1);
   }
+}
+.day-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+.day-links {
+  display: inline-flex;
+  gap: var(--space-2);
 }
 .event-name {
   color: var(--color-text);

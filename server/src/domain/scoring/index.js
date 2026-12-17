@@ -18,6 +18,6 @@ export {
 export { summarizeParticipant } from './participant.js';
 export { classGroupOf, rankClass, rankOverall, rankPax } from './rankings.js';
 export { countedRuns, driverRunNumbers } from './runs.js';
-export { runSnapshot } from './snapshot.js';
+export { combinedSnapshot, NO_COMBINED_SNAPSHOT, runSnapshot } from './snapshot.js';
 export { eventStats } from './stats.js';
 export { formatTime, parseTime, paxTime, scoreRun } from './time.js';

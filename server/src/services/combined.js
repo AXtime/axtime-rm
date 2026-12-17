@@ -165,6 +165,8 @@ export function createCombiner({ db }) {
      * the earlier days who didn't come back, with public driver fields, combined results and each
      * day's best. Worked out fresh, so it equals what is stored for this day's entries. `null`
      * when the event isn't day 2 or later.
+     * Each line's `dayIds` are its entry on every day (null for a day it didn't enter), so an
+     * earlier day's page can find its entries on the board.
      * With `withMembers`, each line also has `memberId` and `isRookie`, for season points; the
      * public read leaves them out.
      * @param {{ multiDayId: number | null, dayNumber: number }} event
@@ -216,6 +218,7 @@ export function createCombiner({ db }) {
             combinedFlags: r.combinedFlags,
             dayBestsMs: d.rows.map((x) => x?.bestMs ?? 0),
             dayBestsPaxMs: d.rows.map((x) => x?.bestPaxMs ?? 0),
+            dayIds: d.rows.map((x) => x?.id ?? null),
             ...(withMembers ? { memberId: p.memberId, isRookie: p.isRookie } : {}),
           },
         ];
@@ -223,6 +226,7 @@ export function createCombiner({ db }) {
       return {
         name: group.name,
         missingDay: group.missingDay,
+        pointsFrom: group.pointsFrom,
         days: dayList.map((d) => ({
           eventId: d.eventId,
           dayNumber: d.dayNumber,

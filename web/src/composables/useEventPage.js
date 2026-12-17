@@ -17,6 +17,9 @@ export function useEventPage() {
   /** @type {import('vue').Ref<import('../api/events.js').Event | null>} */
   const event = ref(null);
   const eventId = computed(() => event.value?.id ?? null);
+  /** The days the event belongs to (phase-14), or null. */
+  /** @type {import('vue').Ref<import('../api/events.js').MultiDay | null>} */
+  const multiDay = ref(null);
   let loadCount = 0;
 
   /** @param {string} code */
@@ -29,11 +32,13 @@ export function useEventPage() {
     loading.value = true;
     error.value = '';
     event.value = null;
+    multiDay.value = null;
     try {
       await clubs.load();
-      const { event: got } = await eventsApi.getEvent(Number(route.params.id));
+      const { event: got, multiDay: days } = await eventsApi.getEvent(Number(route.params.id));
       if (mine !== loadCount || got.clubId !== club.value?.id) return;
       event.value = got;
+      multiDay.value = days ?? null;
     } catch (err) {
       if (mine === loadCount) error.value = err instanceof Error ? err.message : String(err);
     } finally {
@@ -47,5 +52,5 @@ export function useEventPage() {
   });
   watch(() => route.params.id, load);
 
-  return { club, event, eventId, loading, error, showError };
+  return { club, event, eventId, multiDay, loading, error, showError };
 }
