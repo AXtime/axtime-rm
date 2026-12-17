@@ -94,7 +94,7 @@ function aPi(over = {}) {
     if (program === installedPath)
       return readFileSync(installedPath, 'utf8') === 'old program' ? '3.0.0-alpha.6' : '?';
     if (program.endsWith('.previous')) return '3.0.0-alpha.6';
-    const m = /axtime-([^/]+)-linux-arm64\/axtime$/.exec(program);
+    const m = /axtime-([^/\\]+)-linux-arm64[/\\]axtime$/.exec(program);
     return m ? m[1] : '?';
   };
 
