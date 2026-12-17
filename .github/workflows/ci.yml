@@ -127,15 +127,20 @@ jobs:
   e2e:
     name: e2e (Playwright)
     needs: changes
-    # Runs also if the changes job broke before deciding, so a failure there can't skip the code
-    # jobs (a skipped job passes a required check).
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # Runs also if the changes job failed (a bad changelog.d file, or a break before deciding), and
+    # then fails at once: e2e is the required check, and a skipped job would pass it.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       id-token: write # OIDC upload of the browser coverage to Codecov
     steps:
+      - name: The changes job passed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error title=changes failed::The changes job failed; see its log (often a badly named or empty changelog.d file)."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -9,7 +9,18 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    paths-ignore: ["conversion/**", "changelog.d/**", "**/*.md"]
+    paths-ignore:
+      # The same files ci.yml's changes job counts as docs only.
+      - "**/*.md"
+      - "conversion/**"
+      - "changelog.d/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "docs/**/*.png"
+      - "docs/**/*.jpg"
+      - "docs/**/*.jpeg"
+      - "docs/**/*.svg"
+      - "docs/**/*.webp"
+      - LICENSE
   schedule:
     # Weekly, so new CodeQL queries run even when nothing changes.
     - cron: "27 6 * * 1"
