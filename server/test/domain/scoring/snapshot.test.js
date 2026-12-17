@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runSnapshot } from '../../../src/domain/scoring/snapshot.js';
+import {
+  combinedSnapshot,
+  NO_COMBINED_SNAPSHOT,
+  runSnapshot,
+} from '../../../src/domain/scoring/snapshot.js';
 
 const before = { rankOverall: 5, rankClass: 2, rankPax: 7, bestMs: 46000, bestPaxMs: 39422 };
 
@@ -48,4 +52,59 @@ test('a PAX best truncated to 0 ms still counts as a cut', () => {
   const after = { ...tiny, bestMs: 1, bestPaxMs: 0 };
   const snap = runSnapshot(tiny, after, { totalMs: 1, paxMs: 0 });
   assert.deepEqual([snap.timeOffBestMs, snap.timeOffPaxMs], [1, 1]);
+});
+
+test('combinedSnapshot: places after the run, moves, and the gap ahead (P14.5b)', () => {
+  const line = (
+    /** @type {number} */ overall,
+    /** @type {number} */ cls,
+    /** @type {number} */ prevOverall,
+    /** @type {number} */ prevClass,
+  ) => ({
+    rankCombinedOverall: overall,
+    rankCombinedClass: cls,
+    diffPrevCombinedOverallMs: prevOverall,
+    diffPrevCombinedClassMs: prevClass,
+  });
+  const cases = [
+    {
+      name: 'up two in class, one overall; gap on the class board',
+      before: line(5, 4, 900, 800),
+      after: line(4, 2, 300, 412),
+      want: [4, -1, 2, -2, 412],
+    },
+    {
+      name: 'first combined place: no move',
+      before: line(0, 0, 0, 0),
+      after: line(3, 2, 100, 200),
+      want: [3, 0, 2, 0, 200],
+    },
+    {
+      name: 'no class place (changed class): the overall gap',
+      before: line(6, 0, 0, 0),
+      after: line(7, 0, 250, 0),
+      want: [7, 1, 0, 0, 250],
+    },
+    {
+      name: 'no place after: nothing to say',
+      before: line(2, 1, 0, 0),
+      after: line(0, 0, 0, 0),
+      want: [0, 0, 0, 0, 0],
+    },
+  ];
+  for (const c of cases) {
+    const s = combinedSnapshot(c.before, c.after);
+    assert.deepEqual(
+      [
+        s.rankCombinedOverall,
+        s.rankCombinedOverallChange,
+        s.rankCombinedClass,
+        s.rankCombinedClassChange,
+        s.diffPrevCombinedMs,
+      ],
+      c.want,
+      c.name,
+    );
+  }
+  assert.deepEqual(combinedSnapshot(undefined, undefined), NO_COMBINED_SNAPSHOT);
 });

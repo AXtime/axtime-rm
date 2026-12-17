@@ -17,13 +17,17 @@ import ResultsTable from '../../components/ResultsTable.vue';
 import SearchField from '../../components/SearchField.vue';
 import TtodCard from '../../components/TtodCard.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventResults } from '../../composables/useEventResults.js';
 import { useInstallPrompt } from '../../composables/useInstallPrompt.js';
 import { useSeasonRanks } from '../../composables/useSeasonRanks.js';
 import {
+  boardEventOf,
   COMBINED_TABS,
+  combinedCards,
   combinedClassGroups,
   combinedOrder,
+  combinedTexts,
   hasCombinedTimes,
 } from '../../multiDay.js';
 import { useConnectionStatus } from '../../realtime/socket.js';
@@ -71,8 +75,6 @@ const { status } = useConnectionStatus();
 // them once any day has a time; every day links to the last day's combined board.
 /** @type {import('vue').Ref<import('../../api/events.js').MultiDay | null>} */
 const multiDay = ref(null);
-/** @type {import('vue').Ref<import('../../api/events.js').CombinedBoard | null>} */
-const board = ref(null);
 const myDay = computed(
   () => multiDay.value?.days.find((d) => d.eventId === event.value?.id)?.dayNumber ?? 0,
 );
@@ -85,7 +87,7 @@ const tab = computed({
   get: () => {
     const asked = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab;
     if (combinedDay.value && COMBINED_KEYS.has(String(asked))) return String(asked);
-    if (asked == null && combinedDay.value && hasCombinedTimes(board.value)) return 'combined';
+    if (asked == null && combinedDay.value && hasCombinedTimes(shownBoard.value)) return 'combined';
     return tabOf(asked);
   },
   set: (value) =>
@@ -125,9 +127,9 @@ const starredLists = computed(() =>
   combinedTab.value ? [] : starredTables(items.value, starred.value, dayTab.value),
 );
 const combinedFound = computed(() =>
-  board.value
+  shownBoard.value
     ? /** @type {import('../../api/events.js').CombinedLine[]} */ (
-        searchResults(/** @type {any} */ (board.value.lines), text.value)
+        searchResults(/** @type {any} */ (shownBoard.value.lines), text.value)
       )
     : [],
 );
@@ -136,31 +138,16 @@ const combinedFlat = computed(() =>
 );
 const combinedGroups = computed(() => combinedClassGroups(combinedFound.value));
 
-// Reads can overlap (the first load and a refresh after updates): only the newest may land.
-let boardRead = 0;
-async function loadBoard() {
-  const id = eventId.value;
-  const mine = ++boardRead;
-  if (id === null || !combinedDay.value) {
-    board.value = null;
-    return;
-  }
-  try {
-    const { board: got } = await eventsApi.getCombined(id);
-    if (mine === boardRead && eventId.value === id) board.value = got;
-  } catch {
-    // Keep the board we have; the next update tries again.
-  }
-}
-// The combined board moves with every result on this day or an earlier one; read it again a
-// moment after updates stop arriving, so a burst of finishes costs one read.
-/** @type {ReturnType<typeof setTimeout> | null} */
-let boardTimer = null;
-watch(updatedAt, () => {
-  if (!combinedDay.value) return;
-  if (boardTimer) clearTimeout(boardTimer);
-  boardTimer = setTimeout(loadBoard, 1500);
-});
+// The combined board: this day's from day 2 on, day 2's on day 1 (its rows' "Combined: P3").
+const { board, reload: loadBoard } = useCombinedBoard(
+  computed(() => boardEventOf(multiDay.value, event.value?.id)),
+  updatedAt,
+);
+const shownBoard = computed(() => (combinedDay.value ? board.value : null));
+const rowCombined = computed(() => combinedTexts(board.value, myDay.value));
+const combinedTopCards = computed(() => combinedCards(shownBoard.value));
+/** On a combined tab the top times are the combined ones. */
+const sideCards = computed(() => (combinedTab.value ? combinedTopCards.value : cards.value));
 
 // "Updated 3 s ago", ticking.
 const now = ref(Date.now());
@@ -184,6 +171,8 @@ function toggle(id) {
   else {
     next.add(id);
     refreshSeasonRanks();
+    // Day 1 doesn't hear day 2's results: read its board again for the row's combined place.
+    if (myDay.value === 1) loadBoard();
   }
   open.value = next;
 }
@@ -198,14 +187,12 @@ async function load() {
   error.value = '';
   event.value = null;
   multiDay.value = null;
-  board.value = null;
   try {
     await clubs.load();
     const { event: got, multiDay: days } = await eventsApi.getEvent(Number(route.params.id));
     if (mine !== loadCount || got.clubId !== club.value?.id) return;
     event.value = got;
     multiDay.value = days ?? null;
-    loadBoard();
   } catch (err) {
     if (mine === loadCount) error.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -258,7 +245,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   loadCount++;
   if (ticker) clearInterval(ticker);
-  if (boardTimer) clearTimeout(boardTimer);
 });
 watch(() => route.params.id, load);
 </script>
@@ -293,9 +279,9 @@ watch(() => route.params.id, load);
       </p>
 
       <div class="res-grid">
-        <aside v-if="cards.length > 0" class="res-side" aria-label="Top times">
-          <div class="ttod" data-testid="ttod">
-            <TtodCard v-for="card in cards" :key="card.key" :card="card" />
+        <aside v-if="sideCards.length > 0" class="res-side" aria-label="Top times">
+          <div class="ttod" :data-testid="combinedTab ? 'combined-ttod' : 'ttod'">
+            <TtodCard v-for="card in sideCards" :key="card.key" :card="card" />
           </div>
         </aside>
 
@@ -315,6 +301,7 @@ watch(() => route.params.id, load);
               :run-href="runHref"
               :photos-href="photosHref"
               :season-ranks="seasonRanks"
+              :combined-texts="rowCombined"
               inline-runs
               @toggle="toggle"
               @star="star"
@@ -342,20 +329,20 @@ watch(() => route.params.id, load);
 
           <div id="results-panel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
             <template v-if="combinedTab">
-              <p v-if="!board" class="muted">Loading combined results…</p>
+              <p v-if="!shownBoard" class="muted">Loading combined results…</p>
               <p v-else-if="combinedFound.length === 0" class="muted">No driver matches “{{ text }}”.</p>
               <template v-else-if="tab === 'combined-class'">
                 <section v-for="g in combinedGroups" :key="g.key" class="group" :aria-labelledby="`group-combined-${g.key}`">
                   <h2 :id="`group-combined-${g.key}`" class="group-title">
                     {{ g.key }} <span class="muted small">({{ g.lines.length }})<template v-if="g.usesPax"> · PAX times</template></span>
                   </h2>
-                  <CombinedTable :lines="g.lines" :days="board.days" :kind="g.usesPax ? 'classPax' : 'class'" :label="`${g.key} combined results`" />
+                  <CombinedTable :lines="g.lines" :days="shownBoard.days" :kind="g.usesPax ? 'classPax' : 'class'" :label="`${g.key} combined results`" />
                 </section>
               </template>
               <CombinedTable
                 v-else
                 :lines="combinedFlat"
-                :days="board.days"
+                :days="shownBoard.days"
                 :kind="tab === 'combined-pax' ? 'pax' : 'overall'"
                 :label="tab === 'combined-pax' ? 'Combined PAX results' : 'Combined results'"
               />
@@ -380,6 +367,7 @@ watch(() => route.params.id, load);
                   :run-href="runHref"
                   :photos-href="photosHref"
                   :season-ranks="seasonRanks"
+                  :combined-texts="rowCombined"
                   inline-runs
                   @toggle="toggle"
                   @star="star"
@@ -399,6 +387,7 @@ watch(() => route.params.id, load);
               :run-href="runHref"
               :photos-href="photosHref"
               :season-ranks="seasonRanks"
+              :combined-texts="rowCombined"
               inline-runs
               @toggle="toggle"
               @star="star"

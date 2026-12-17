@@ -244,3 +244,65 @@ test('recombine sends every later day a fresh snapshot, even when no total moved
     1,
   );
 });
+
+test('a finish on day 2 keeps what it did for the combined results on the run (P14.5b)', (t) => {
+  const { db, sat, sun, ids, timing, sent, run } = setup(t);
+  run(sat.id, '1', 50_000);
+  run(sat.id, '2', 48_000);
+  run(sun.id, '2', 47_000);
+  sent.length = 0;
+  run(sun.id, '1', 46_000);
+  const runs = runsRepo(db).listByEvent(sun.id);
+  const bea = runs.find((r) => r.participantId === ids.bea2);
+  const ada = runs.find((r) => r.participantId === ids.ada2);
+  // Bea was first with both days; Ada's finish (96.000) puts her second, 1.000 back of Bea's 95.000.
+  assert.deepEqual(
+    [bea?.rankCombinedOverall, bea?.rankCombinedOverallChange, bea?.rankCombinedClass],
+    [1, 0, 1],
+  );
+  assert.deepEqual(
+    [
+      ada?.rankCombinedOverall,
+      ada?.rankCombinedOverallChange,
+      ada?.rankCombinedClass,
+      ada?.rankCombinedClassChange,
+      ada?.diffPrevCombinedMs,
+    ],
+    [2, 0, 2, 0, 1_000],
+  );
+  // A faster run moves her up: the change is new − old, so −1 is one place up.
+  run(sun.id, '1', 44_000);
+  const again = runsRepo(db)
+    .listByEvent(sun.id)
+    .filter((r) => r.participantId === ids.ada2)
+    .at(-1);
+  assert.deepEqual(
+    [again?.rankCombinedOverall, again?.rankCombinedOverallChange, again?.diffPrevCombinedMs],
+    [1, -1, 0],
+  );
+  // The runs stream sends the same snapshot.
+  const upsert = sent.findLast(
+    (m) => m.eventId === sun.id && m.stream === STREAMS.RUNS && m.name === EVENTS.RUNS_UPSERT,
+  );
+  assert.equal(upsert?.payload.items.at(-1).rankCombinedOverallChange, -1);
+  // Day 1's runs have none.
+  assert.ok(
+    runsRepo(db)
+      .listByEvent(sat.id)
+      .every((r) => r.rankCombinedOverall === 0 && r.rankCombinedClass === 0),
+  );
+  // A later edit to an earlier run keeps its snapshot.
+  const first = runsRepo(db)
+    .listByEvent(sun.id)
+    .find((r) => r.participantId === ids.ada2);
+  assert.ok(first);
+  assert.equal(
+    timing.apply(sun.id, 'setCones', { runId: first.id, station: 1, cones: 1 }, { actor: 'c' }).ok,
+    true,
+  );
+  const kept = runsRepo(db)
+    .listByEvent(sun.id)
+    .find((r) => r.id === first.id);
+  assert.equal(kept?.rankCombinedOverall, 2);
+  assert.equal(kept?.diffPrevCombinedMs, 1_000);
+});

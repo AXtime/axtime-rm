@@ -136,6 +136,16 @@ export function createPointsService({ db }) {
 
   return {
     /**
+     * Points the combined places of a board earn under its season's rules (phase-14 P14.5b), by
+     * entry id: what the Event points page of a weekend scored once shows.
+     * @param {number} seasonId
+     * @param {readonly import('../domain/scoring/combined.js').CombinedPlaced[]} lines
+     */
+    combinedPoints(seasonId, lines) {
+      return combinedPointsE3(lines, seasonRules(seasonId));
+    },
+
+    /**
      * The season's counting events, in season order, up to `asOf` when given.
      * @param {number} seasonId
      * @param {{ asOf?: { id: number, date: string } }} [options]

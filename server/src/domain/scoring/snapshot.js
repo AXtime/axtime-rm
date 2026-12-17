@@ -53,3 +53,48 @@ export function runSnapshot(before, after, run) {
     timeOffPaxMs: timeOff(times, before.bestPaxMs, after.bestPaxMs, run.paxMs),
   };
 }
+
+/**
+ * @typedef {{
+ *   rankCombinedOverall: number, rankCombinedClass: number,
+ *   diffPrevCombinedOverallMs: number, diffPrevCombinedClassMs: number,
+ * }} CombinedOf
+ * @typedef {{
+ *   rankCombinedOverall: number, rankCombinedOverallChange: number,
+ *   rankCombinedClass: number, rankCombinedClassChange: number,
+ *   diffPrevCombinedMs: number,
+ * }} CombinedSnapshot
+ */
+
+/** No combined results: day 1, other events, or a driver with no stored combined line. */
+export const NO_COMBINED_SNAPSHOT = Object.freeze({
+  rankCombinedOverall: 0,
+  rankCombinedOverallChange: 0,
+  rankCombinedClass: 0,
+  rankCombinedClassChange: 0,
+  diffPrevCombinedMs: 0,
+});
+
+/**
+ * What a run on day 2 or later did for the driver's combined results (phase-14 P14.5b): places
+ * after it, how they moved, and the gap to the driver ahead, on the class board when the driver
+ * has a combined class place, else overall. The announcer reads it as "Combined P3 in SS ▲2".
+ * @param {CombinedOf | undefined} before The driver's stored combined line just before the run.
+ * @param {CombinedOf | undefined} after The same line after the run was combined.
+ * @returns {CombinedSnapshot}
+ */
+export function combinedSnapshot(before, after) {
+  if (!after) return NO_COMBINED_SNAPSHOT;
+  return {
+    rankCombinedOverall: after.rankCombinedOverall,
+    rankCombinedOverallChange: change(before?.rankCombinedOverall ?? 0, after.rankCombinedOverall),
+    rankCombinedClass: after.rankCombinedClass,
+    rankCombinedClassChange: change(before?.rankCombinedClass ?? 0, after.rankCombinedClass),
+    diffPrevCombinedMs:
+      after.rankCombinedClass > 0
+        ? after.diffPrevCombinedClassMs
+        : after.rankCombinedOverall > 0
+          ? after.diffPrevCombinedOverallMs
+          : 0,
+  };
+}

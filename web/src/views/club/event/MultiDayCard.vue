@@ -18,6 +18,7 @@ const props = defineProps({
   clubShort: { type: String, required: true },
 });
 
+const emit = defineEmits(['change']);
 const confirm = useConfirmStore();
 const toasts = useToastsStore();
 
@@ -48,6 +49,9 @@ watch(
   () => load().catch((err) => toasts.error(err)),
   { immediate: true },
 );
+
+// Event setup's points switch says when the days score once (phase-14 P14.5b).
+watch(multiDay, (value) => emit('change', value));
 
 const myDay = computed(
   () => multiDay.value?.days.find((d) => d.eventId === props.event.id)?.dayNumber ?? 0,

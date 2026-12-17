@@ -50,6 +50,25 @@ function showGroups(value) {
   savedGroups.value = JSON.stringify(runGroups.value);
 }
 
+// A weekend that scores season points once (phase-14 P14.5b): its earlier days' switch is
+// read-only, and the last day's says it scores the whole event. The Multi-day card reports changes.
+/** @type {import('vue').Ref<import('../../api/events.js').MultiDay | null>} */
+const multiDay = ref(null);
+const pointsNote = computed(() => {
+  const m = multiDay.value;
+  const last = m?.days.at(-1);
+  if (!m || !last || m.pointsFrom !== 'combined' || m.days.length < 2) return null;
+  return last.eventId === event.value?.id
+    ? {
+        kind: /** @type {const} */ ('whole'),
+        text: `Scores the whole ${m.name} once, from the combined results of every day.`,
+      }
+    : {
+        kind: /** @type {const} */ ('part'),
+        text: `Counts as part of ${m.name}: season points come from the combined results on ${last.name}, the last day. Change it there, or set Season points to each day below.`,
+      };
+});
+
 async function load() {
   loading.value = true;
   error.value = '';
@@ -218,7 +237,7 @@ async function remove() {
       <div class="setup-grid">
       <form class="form card settings" novalidate @submit.prevent="saveSettings">
         <p v-if="formError" class="alert" role="alert">{{ formError }}</p>
-        <EventFields :form="form" :fields="fields" :seasons="seasons" />
+        <EventFields :form="form" :fields="fields" :seasons="seasons" :points-note="pointsNote" />
         <div class="form-actions">
           <button class="btn btn-primary" type="submit" :disabled="busy">Save event</button>
         </div>
@@ -260,7 +279,7 @@ async function remove() {
         </div>
       </section>
 
-      <MultiDayCard :event="event" :club-short="String(route.params.clubShort)" />
+      <MultiDayCard :event="event" :club-short="String(route.params.clubShort)" @change="multiDay = $event" />
       </div>
       </div>
 

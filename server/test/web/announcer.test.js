@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  combinedFact,
   courseView,
   feedItems,
   leaderGapText,
@@ -113,4 +114,35 @@ test('the first queued cars are on course, then up next', () => {
   });
   assert.deepEqual(courseView([1], 3), { onCourse: [1], upNext: [] });
   assert.deepEqual(courseView([], 0), { onCourse: [], upNext: [] });
+});
+
+test('combinedFact: the combined class place leads, with the move and the gap ahead (P14.5b)', () => {
+  /** @param {object} more */
+  const run = (more) => /** @type {any} */ ({ ...more });
+  assert.deepEqual(
+    combinedFact(
+      run({
+        rankCombinedClass: 3,
+        rankCombinedClassChange: -2,
+        rankCombinedOverall: 7,
+        diffPrevCombinedMs: 412,
+      }),
+      'SS',
+    ),
+    { place: 'P3 in SS', change: -2, gap: '+0.412 to P2', overall: 'overall P7' },
+  );
+  assert.deepEqual(
+    combinedFact(
+      run({ rankCombinedOverall: 4, rankCombinedOverallChange: 1, diffPrevCombinedMs: 90 }),
+      'SS',
+    ),
+    { place: 'P4 overall', change: 1, gap: '+0.090 to P3', overall: '' },
+  );
+  assert.deepEqual(combinedFact(run({ rankCombinedClass: 1, rankCombinedOverall: 1 }), 'SS'), {
+    place: 'P1 in SS',
+    change: 0,
+    gap: '',
+    overall: 'overall P1',
+  });
+  assert.equal(combinedFact(run({}), 'SS'), null);
 });

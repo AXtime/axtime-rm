@@ -10,6 +10,7 @@ import { runGroupsRepo } from '../db/repos/runGroups.js';
 import { carryOverService } from '../services/carryOver.js';
 import { createCombiner } from '../services/combined.js';
 import { giveSavedCarPhotos } from '../services/photos.js';
+import { createPointsService } from '../services/points.js';
 import { HttpError } from './errors.js';
 import { LinkDaySchema, NextDaySchema, UpdateMultiDaySchema } from './schemas/multiDay.js';
 import { parseBody } from './validate.js';
@@ -42,6 +43,7 @@ export function multiDayRouter({ db, timing, photoFiles }) {
   const carry = carryOverService(db);
   const participants = participantsRepo(db);
   const combiner = createCombiner({ db });
+  const points = createPointsService({ db });
 
   /** After the commit: combine the days again and send them the new results. @param {number | null | undefined} multiDayId */
   const recombine = (multiDayId) => {
@@ -79,10 +81,27 @@ export function multiDayRouter({ db, timing, photoFiles }) {
 
   // Public, like the results sheet: the combined board of day 2 or later (phase-14 P14.5), with
   // the earlier days' drivers who didn't come back. `board` is null on day 1 and on other events.
+  // When the weekend scores season points once (`pointsFrom: 'combined'`), each line also has the
+  // class and PAX points its combined places earn (P14.5b), for the Event points page.
   router.get('/events/:id/combined', (req, res) => {
     const event = events.getById(Number(req.params.id));
     if (!event) throw new HttpError('not_found', 'Event not found');
-    res.json({ board: combiner.board(event) });
+    const board = combiner.board(event);
+    if (board?.pointsFrom === 'combined') {
+      const earned = points.combinedPoints(event.seasonId, board.lines);
+      res.json({
+        board: {
+          ...board,
+          lines: board.lines.map((l) => ({
+            ...l,
+            classPointsE3: earned.get(l.id)?.classPointsE3 ?? 0,
+            paxPointsE3: earned.get(l.id)?.paxPointsE3 ?? 0,
+          })),
+        },
+      });
+      return;
+    }
+    res.json({ board });
   });
 
   // Add next day: a new event with this day's setup, as the day after the last day.

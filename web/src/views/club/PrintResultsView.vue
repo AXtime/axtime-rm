@@ -11,8 +11,10 @@ import { computed } from 'vue';
 import { exportUrls } from '../../api/events.js';
 import EmptyState from '../../components/EmptyState.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { useEventResults } from '../../composables/useEventResults.js';
+import { combinedCards, combinedClassGroups, combinedOrder } from '../../multiDay.js';
 import {
   bestRunId,
   bestText,
@@ -28,7 +30,7 @@ import { useAuthStore } from '../../stores/auth.js';
 
 const auth = useAuthStore();
 const { club, event, eventId, loading, error, showError } = useEventPage();
-const { items, stats, loaded } = useEventResults(eventId, { onError: showError });
+const { items, stats, loaded, updatedAt } = useEventResults(eventId, { onError: showError });
 const { runs, complete } = useAllRuns(eventId, { onError: showError });
 /** The sheet and the Print button wait for the results and every run (not just the recent ones). */
 const ready = computed(() => loaded.value && complete.value);
@@ -47,6 +49,31 @@ const urls = computed(() => (event.value ? exportUrls(event.value.id) : null));
 /** @param {{ carNumber: string, firstName: string, lastName: string }} p */
 const who = (p) => `${p.firstName} ${p.lastName}`;
 const print = () => window.print();
+
+// Day 2 and later of a multi-day event (phase-14 P14.5b): the combined results come first, as
+// the weekend's result, then the day's own.
+const combinedDay = computed(() => (event.value?.dayNumber ?? 0) > 1 && event.value?.multiDayId !== null);
+const { board } = useCombinedBoard(
+  computed(() => (combinedDay.value ? eventId.value : null)),
+  updatedAt,
+);
+const combinedTop = computed(() => combinedCards(board.value));
+const combinedGroups = computed(() => (board.value ? combinedClassGroups(board.value.lines) : []));
+const combinedPax = computed(() =>
+  board.value ? combinedOrder(board.value.lines, 'combined-pax').filter((l) => l.rankCombinedPax > 0) : [],
+);
+const combinedOverall = computed(() =>
+  board.value ? combinedOrder(board.value.lines, 'combined') : [],
+);
+/** @param {import('../../api/events.js').CombinedLine} l @param {number} i @param {boolean} pax */
+const dayCell = (l, i, pax) => bestText((pax ? l.dayBestsPaxMs : l.dayBestsMs)[i] ?? 0);
+/** The combined time, only once every day has one. @param {import('../../api/events.js').CombinedLine} l @param {boolean} pax */
+const totalCell = (l, pax) =>
+  board.value && l.combinedDays === board.value.days.length
+    ? bestText(pax ? l.combinedPaxMs : l.combinedMs)
+    : '—';
+/** @param {{ name: string }} d @param {number} i */
+const dayName = (d, i) => d.name || `Day ${i + 1}`;
 </script>
 
 <template>
@@ -85,6 +112,79 @@ const print = () => window.print();
 
       <p v-if="!ready" class="muted">Loading results…</p>
       <template v-else>
+        <template v-if="board">
+          <h2 data-testid="print-combined">Combined results: {{ board.name }}</h2>
+          <ul v-if="combinedTop.length > 0" class="ttod" data-testid="print-combined-ttod">
+            <li v-for="c in combinedTop" :key="c.key"><strong>{{ c.label }}:</strong> #{{ c.driver?.carNumber }} {{ c.driver ? who(c.driver) : '' }} {{ c.text }}</li>
+          </ul>
+          <h3>Combined class results</h3>
+          <section v-for="g in combinedGroups" :key="g.key" class="group">
+            <h3>{{ g.key }}<span v-if="g.usesPax" class="muted small"> (PAX times)</span></h3>
+            <table class="sheet" :data-combined-class="g.key">
+              <thead>
+                <tr>
+                  <th scope="col" class="num">Place</th>
+                  <th scope="col">Car</th>
+                  <th scope="col">Driver</th>
+                  <th v-for="(d, i) in board.days" :key="d.eventId" scope="col" class="num">{{ dayName(d, i) }}</th>
+                  <th scope="col" class="num">Combined</th>
+                  <th scope="col" class="num">Diff</th>
+                  <th scope="col" class="num">Diff prev.</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="l in g.lines" :key="l.id">
+                  <td class="num">{{ l.rankCombinedClass || '—' }}</td>
+                  <td>#{{ l.carNumber }}</td>
+                  <td>{{ who(l) }}<span v-if="g.usesPax" class="muted small"> {{ l.className }}</span></td>
+                  <td v-for="(d, i) in board.days" :key="d.eventId" class="num">{{ dayCell(l, i, g.usesPax) }}</td>
+                  <td class="num strong">{{ totalCell(l, g.usesPax) }}</td>
+                  <td class="num">{{ l.rankCombinedClass ? gapText(l.diffCombinedClassMs) : '' }}</td>
+                  <td class="num">{{ l.rankCombinedClass ? gapText(l.diffPrevCombinedClassMs) : '' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <h3 class="page-break">Combined PAX</h3>
+          <table class="sheet" data-testid="print-combined-pax">
+            <thead>
+              <tr>
+                <th scope="col" class="num">Place</th><th scope="col">Car</th><th scope="col">Driver</th><th scope="col">Class</th>
+                <th v-for="(d, i) in board.days" :key="d.eventId" scope="col" class="num">{{ dayName(d, i) }}</th>
+                <th scope="col" class="num">Combined PAX</th><th scope="col" class="num">Diff</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="l in combinedPax" :key="l.id">
+                <td class="num">{{ l.rankCombinedPax }}</td><td>#{{ l.carNumber }}</td><td>{{ who(l) }}</td><td>{{ l.className }}</td>
+                <td v-for="(d, i) in board.days" :key="d.eventId" class="num">{{ dayCell(l, i, true) }}</td>
+                <td class="num strong">{{ totalCell(l, true) }}</td><td class="num">{{ gapText(l.diffCombinedPaxMs) }}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h3 class="page-break">Combined overall</h3>
+          <table class="sheet" data-testid="print-combined-overall">
+            <thead>
+              <tr>
+                <th scope="col" class="num">Place</th><th scope="col">Car</th><th scope="col">Driver</th><th scope="col">Class</th>
+                <th v-for="(d, i) in board.days" :key="d.eventId" scope="col" class="num">{{ dayName(d, i) }}</th>
+                <th scope="col" class="num">Combined</th><th scope="col" class="num">Diff</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="l in combinedOverall" :key="l.id">
+                <td class="num">{{ l.rankCombinedOverall || '—' }}</td><td>#{{ l.carNumber }}</td><td>{{ who(l) }}</td><td>{{ l.className }}</td>
+                <td v-for="(d, i) in board.days" :key="d.eventId" class="num">{{ dayCell(l, i, false) }}</td>
+                <td class="num strong">{{ totalCell(l, false) }}</td><td class="num">{{ l.rankCombinedOverall ? gapText(l.diffCombinedOverallMs) : '' }}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h2 class="page-break">{{ event.name }}: this day’s results</h2>
+        </template>
+
         <ul v-if="cards.length > 0" class="ttod" data-testid="print-ttod">
           <li v-for="c in cards" :key="c.key"><strong>{{ c.label }}:</strong> #{{ c.driver?.carNumber }} {{ c.driver ? who(c.driver) : '' }} {{ c.text }}</li>
         </ul>
@@ -198,6 +298,9 @@ const print = () => window.print();
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.sheet .strong {
+  font-weight: bold;
 }
 .runs span {
   display: inline-block;

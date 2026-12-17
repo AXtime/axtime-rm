@@ -13,6 +13,12 @@ const props = defineProps({
   fields: { type: Object, default: () => ({}) },
   /** @type {import('vue').PropType<{ id: number, year: number }[]>} */
   seasons: { type: Array, required: true },
+  /**
+   * A multi-day event's word on season points (phase-14 P14.5b): `part` locks the switch on an
+   * earlier day of a weekend scored once, `whole` explains it on the last day.
+   * @type {import('vue').PropType<{ kind: 'part' | 'whole', text: string } | null>}
+   */
+  pointsNote: { type: Object, default: null },
 });
 
 /** @param {string} key */
@@ -55,10 +61,13 @@ const coneModes = [
     <fieldset>
       <legend>Points</legend>
       <div class="grid">
-        <label class="check">
-          <input v-model="form.countsForPoints" type="checkbox" />
-          Counts for season points
-        </label>
+        <div class="points-switch">
+          <label class="check">
+            <input v-model="form.countsForPoints" type="checkbox" :disabled="pointsNote?.kind === 'part'" />
+            Counts for season points
+          </label>
+          <p v-if="pointsNote" class="muted small" data-testid="points-note">{{ pointsNote.text }}</p>
+        </div>
         <FormField
           v-model="form.eventNumber"
           label="Event number in the season"
@@ -98,6 +107,9 @@ const coneModes = [
 </template>
 
 <style scoped>
+.points-switch p {
+  margin: var(--space-1) 0 0;
+}
 fieldset {
   display: grid;
   gap: var(--space-3);

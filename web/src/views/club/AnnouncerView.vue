@@ -15,15 +15,19 @@ import AnnouncerDriver from '../../components/AnnouncerDriver.vue';
 import AnnouncerFacts from '../../components/AnnouncerFacts.vue';
 import AppDialog from '../../components/AppDialog.vue';
 import CarColor from '../../components/CarColor.vue';
+import CombinedTable from '../../components/CombinedTable.vue';
 import EmptyState from '../../components/EmptyState.vue';
+import FilterChips from '../../components/FilterChips.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import ResultsTable from '../../components/ResultsTable.vue';
 import RunGroupBadge from '../../components/RunGroupBadge.vue';
 import TimeCell from '../../components/TimeCell.vue';
 import TtodCard from '../../components/TtodCard.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventResults } from '../../composables/useEventResults.js';
 import { useSeasonRanks } from '../../composables/useSeasonRanks.js';
+import { combinedCards, combinedClassGroups, combinedPlaceText } from '../../multiDay.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
 import { bestRunId, bestText, classGroups, runsByDriver, statCards } from '../../results.js';
@@ -49,7 +53,7 @@ let loadCount = 0;
 const showError = (code) => {
   error.value = code === 'forbidden' ? 'You can’t see this event.' : code;
 };
-const { items: results, stats } = useEventResults(eventId, { onError: showError });
+const { items: results, stats, updatedAt } = useEventResults(eventId, { onError: showError });
 const { runs } = useAllRuns(eventId, { onError: showError });
 const { ranks: seasonRanks, refresh: refreshSeasonRanks } = useSeasonRanks(eventId);
 const { status } = useConnectionStatus();
@@ -111,7 +115,21 @@ watch(
 const course = computed(() => courseView(queue.value, onCourseCount.value));
 const runGroups = computed(() => new Map((event.value?.runGroups ?? []).map((g) => [g.id, g])));
 const driverRuns = computed(() => runsByDriver(/** @type {any} */ (runs.value)));
-const cards = computed(() => statCards(stats.value, results.value));
+// Day 2 and later of a multi-day event (phase-14 P14.5b): the combined top times lead the strip,
+// each finish says what it did for the combined results, and class standings switch to combined.
+/** @type {import('vue').Ref<import('../../api/events.js').MultiDay | null>} */
+const multiDay = ref(null);
+const combinedDay = computed(
+  () => (multiDay.value?.days.find((d) => d.eventId === eventId.value)?.dayNumber ?? 0) > 1,
+);
+const { board } = useCombinedBoard(
+  computed(() => (combinedDay.value ? eventId.value : null)),
+  updatedAt,
+);
+const cards = computed(() => [
+  ...combinedCards(combinedDay.value ? board.value : null),
+  ...statCards(stats.value, results.value),
+]);
 const resultsById = computed(() => new Map(results.value.map((p) => [p.id, p])));
 // The oldest car on course finishes next: what it has done so far, for the call before it lands.
 const nextToFinish = computed(() => {
@@ -125,6 +143,17 @@ const groups = computed(() => classGroups(results.value));
 /** @type {import('vue').Ref<string | null>} */
 const shownClass = ref(null);
 const shownGroup = computed(() => groups.value.find((g) => g.key === shownClass.value) ?? null);
+/** Today's standings or the combined ones, in the class dialog of day 2 and later. */
+const classView = ref('today');
+const CLASS_VIEWS = [
+  { value: 'today', label: 'Today' },
+  { value: 'combined', label: 'Combined' },
+];
+const shownCombined = computed(() =>
+  board.value
+    ? (combinedClassGroups(board.value.lines).find((g) => g.key === shownClass.value) ?? null)
+    : null,
+);
 const classOpen = computed({
   get: () => shownClass.value !== null,
   set: (open) => {
@@ -170,11 +199,13 @@ async function load() {
   loading.value = true;
   error.value = '';
   event.value = null;
+  multiDay.value = null;
   try {
     await clubs.load();
-    const { event: got } = await eventsApi.getEvent(Number(route.params.id));
+    const { event: got, multiDay: days } = await eventsApi.getEvent(Number(route.params.id));
     if (mine !== loadCount || got.clubId !== club.value?.id) return;
     event.value = got;
+    multiDay.value = days ?? null;
   } catch (err) {
     if (mine === loadCount) error.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -245,6 +276,7 @@ watch(() => route.params.id, load);
               Best {{ bestText(nextToFinish.bestMs) }} · P{{ nextToFinish.rankClass }} in class · P{{ nextToFinish.rankOverall }} overall<template v-if="nextToFinish.rankPax"> · P{{ nextToFinish.rankPax }} PAX</template>
             </p>
             <p v-else class="muted">No time yet: first clean run sets their best.</p>
+            <p v-if="combinedDay && combinedPlaceText(nextToFinish)" data-testid="announcer-next-combined">{{ combinedPlaceText(nextToFinish) }}</p>
             <p v-if="nextRuns.length > 0" class="runs-line">
               <TimeCell v-for="r in nextRuns" :key="r.id" :run="r" :best="r.id === bestRunId(nextRuns, nextToFinish.bestMs)" />
             </p>
@@ -281,8 +313,20 @@ watch(() => route.params.id, load);
       </div>
 
       <AppDialog v-model:open="classOpen" :title="shownGroup ? `${shownGroup.label} standings` : 'Class standings'">
+        <FilterChips v-if="combinedDay" v-model="classView" class="view-switch" :options="CLASS_VIEWS" label="Standings" data-testid="class-view" />
+        <template v-if="combinedDay && classView === 'combined'">
+          <p v-if="!board" class="muted">Loading combined results…</p>
+          <p v-else-if="!shownCombined" class="muted">No combined results in this class yet.</p>
+          <CombinedTable
+            v-else
+            :lines="shownCombined.lines"
+            :days="board.days"
+            :kind="shownCombined.usesPax ? 'classPax' : 'class'"
+            :label="`${shownCombined.key} combined standings`"
+          />
+        </template>
         <ResultsTable
-          v-if="shownGroup"
+          v-else-if="shownGroup"
           :drivers="shownGroup.drivers"
           :rank="shownGroup.usesPax ? 'classPax' : 'class'"
           :runs="driverRuns"
@@ -430,6 +474,9 @@ watch(() => route.params.id, load);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+.view-switch {
+  margin-bottom: var(--space-3);
 }
 .class-list {
   display: flex;

@@ -16,6 +16,8 @@ import { formatMs } from './timeKeeper.js';
  *   rankOverall: number, rankClass: number, rankPax: number,
  *   rankOverallChange: number, rankClassChange: number, rankPaxChange: number,
  *   timeOffBestMs: number, timeOffPaxMs: number,
+ *   rankCombinedOverall?: number, rankCombinedOverallChange?: number,
+ *   rankCombinedClass?: number, rankCombinedClassChange?: number, diffPrevCombinedMs?: number,
  * }} AnnouncedRun
  */
 
@@ -112,4 +114,37 @@ export const leaderGapText = (item) =>
 export function courseView(queue, onCourse, nextCount = 5) {
   const n = Math.min(onCourse, queue.length);
   return { onCourse: queue.slice(0, n), upNext: queue.slice(n, n + nextCount) };
+}
+
+/**
+ * What a finish on day 2 or later of a multi-day event did for the driver's combined results
+ * (phase-14 P14.5b), from the run's combined snapshot: "Combined P3 in SS", the move, "+0.412 to
+ * P2" and the overall place. The class board leads, as the day's facts do; a driver with no
+ * combined class place (a changed class) gets the overall one. Null when the run has no combined
+ * place (day 1, other events, a day still missing).
+ * @param {AnnouncedRun} run
+ * @param {string | null} group The driver's class group.
+ * @returns {{ place: string, change: number, gap: string, overall: string } | null}
+ */
+export function combinedFact(run, group) {
+  const cls = run.rankCombinedClass ?? 0;
+  const overall = run.rankCombinedOverall ?? 0;
+  const diff = run.diffPrevCombinedMs ?? 0;
+  if (cls > 0 && group) {
+    return {
+      place: `P${cls} in ${group}`,
+      change: run.rankCombinedClassChange ?? 0,
+      gap: cls > 1 && diff > 0 ? `+${formatMs(diff)} to P${cls - 1}` : '',
+      overall: overall > 0 ? `overall P${overall}` : '',
+    };
+  }
+  if (overall > 0) {
+    return {
+      place: `P${overall} overall`,
+      change: run.rankCombinedOverallChange ?? 0,
+      gap: overall > 1 && diff > 0 ? `+${formatMs(diff)} to P${overall - 1}` : '',
+      overall: '',
+    };
+  }
+  return null;
 }

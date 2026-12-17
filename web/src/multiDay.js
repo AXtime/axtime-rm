@@ -3,6 +3,7 @@
 // Multi-day events on the screens (phase-14): defaults for Add next day, which earlier events a
 // day can be linked after, and each entry's entry on the day before.
 
+import { combinedTopTimes } from '../../server/src/domain/scoring/combined.js';
 import { formatMs } from './timeKeeper.js';
 
 /** The day after a YYYY-MM-DD date. @param {string} date */
@@ -180,3 +181,172 @@ export const hasCombinedTimes = (board) => board?.lines.some((l) => l.combinedDa
  * @param {number} diffMs
  */
 export const combinedGap = (rank, diffMs) => (rank > 1 && diffMs > 0 ? `+${formatMs(diffMs)}` : '');
+
+// ── P14.5b: the rest of the screens ─────────────────────────────────────────────────────────
+
+/**
+ * Which day's combined board an event's pages show: its own from day 2 on, day 2's on day 1 (so
+ * day 1's rows can say where each driver stands), none off a multi-day event or before day 2
+ * exists.
+ * @param {{ days: readonly { eventId: number, dayNumber: number }[] } | null} multiDay
+ * @param {number | null | undefined} eventId
+ * @returns {number | null}
+ */
+export function boardEventOf(multiDay, eventId) {
+  const day = multiDay?.days.find((d) => d.eventId === eventId);
+  if (!multiDay || !day) return null;
+  if (day.dayNumber > 1) return day.eventId;
+  return multiDay.days.find((d) => d.dayNumber === 2)?.eventId ?? null;
+}
+
+/**
+ * One driver's combined places in words: "Combined: P3 overall · P2 in SS · P5 PAX". Empty when
+ * they have no place yet (a day still to run, or missing a day).
+ * @param {CombinedLine} l
+ * @param {string} [after] The board's day name, when it isn't the page's own day.
+ */
+export function combinedPlaceText(l, after = '') {
+  const parts = [];
+  if (l.rankCombinedOverall > 0) parts.push(`P${l.rankCombinedOverall} overall`);
+  if (l.rankCombinedClass > 0) {
+    parts.push(`P${l.rankCombinedClass} in ${l.paxClass || l.className.replaceAll(':', '')}`);
+  }
+  if (l.rankCombinedPax > 0) parts.push(`P${l.rankCombinedPax} PAX`);
+  if (parts.length === 0) return '';
+  return `Combined${after ? ` after ${after}` : ''}: ${parts.join(' · ')}`;
+}
+
+/**
+ * Each entry of one day with its combined places in words, by that day's entry id, for the
+ * results rows ("Combined: P3 …" when a row is open).
+ * @param {import('./api/events.js').CombinedBoard | null} board
+ * @param {number} dayNumber The page's day (1-based).
+ * @returns {Map<number, string>}
+ */
+export function combinedTexts(board, dayNumber) {
+  /** @type {Map<number, string>} */
+  const out = new Map();
+  if (!board || dayNumber < 1) return out;
+  const boardDay = board.days.at(-1);
+  const after = boardDay && boardDay.dayNumber !== dayNumber ? boardDay.name : '';
+  for (const l of board.lines) {
+    const id = l.dayIds?.[dayNumber - 1];
+    if (id == null) continue;
+    const text = combinedPlaceText(l, after);
+    if (text) out.set(id, text);
+  }
+  return out;
+}
+
+/** The combined top time cards, in the order the screens show them. */
+const COMBINED_CARDS = /** @type {const} */ ([
+  ['overall', 'combined-ttod', 'Combined top time'],
+  ['pax', 'combined-pax', 'Combined PAX top time'],
+  ['womens', 'combined-womens', "Combined ladies' top time"],
+  ['mens', 'combined-mens', "Combined men's top time"],
+]);
+
+/**
+ * Combined top time cards (phase-14 P14.5b): fastest combined time and PAX, ladies' and men's,
+ * from the placed drivers of the board (as the single-day cards, a driver missing a day can't
+ * take one under "listed without a place"). Shaped like the day's TTOD cards.
+ * @param {import('./api/events.js').CombinedBoard | null} board
+ * @returns {import('./results.js').StatCard[]}
+ */
+export function combinedCards(board) {
+  if (!board) return [];
+  const top = combinedTopTimes(
+    board.lines.map((l) => ({ ...l, combinedSegments: l.combinedDays })),
+    board.lines,
+  );
+  const byId = new Map(board.lines.map((l) => [l.id, l]));
+  return COMBINED_CARDS.flatMap(([field, key, label]) => {
+    const t = top[field];
+    const driver = t.participantId === null ? undefined : byId.get(Number(t.participantId));
+    if (!driver || t.ms <= 0) return [];
+    return [
+      {
+        key,
+        label,
+        driver: /** @type {import('./results.js').ResultItem} */ (/** @type {unknown} */ (driver)),
+        text: formatMs(t.ms),
+      },
+    ];
+  });
+}
+
+/**
+ * @typedef {{ driver: CombinedLine, place: number, timeMs: number, pointsE3: number }} CombinedPointsRow
+ */
+
+/**
+ * The Event points page's class boards for a weekend that scores season points once: each class
+ * group by combined class place, with the points those places earn (the server adds them to the
+ * board's lines). Drivers with no combined class place come last with none.
+ * @param {readonly CombinedLine[]} lines
+ * @returns {{ key: string, label: string, usesPax: boolean, rows: CombinedPointsRow[] }[]}
+ */
+export const combinedPointsClassBoards = (lines) =>
+  combinedClassGroups(lines).map((g) => ({
+    key: g.key,
+    label: g.key,
+    usesPax: g.usesPax,
+    rows: g.lines.map((l) => ({
+      driver: l,
+      place: l.rankCombinedClass,
+      timeMs: l.rankCombinedClass > 0 ? (g.usesPax ? l.combinedPaxMs : l.combinedMs) : 0,
+      pointsE3: l.rankCombinedClass > 0 ? (l.classPointsE3 ?? 0) : 0,
+    })),
+  }));
+
+/**
+ * The same page's PAX board: drivers with a combined PAX place, by place.
+ * @param {readonly CombinedLine[]} lines
+ * @returns {CombinedPointsRow[]}
+ */
+export const combinedPointsPaxBoard = (lines) =>
+  combinedOrder(lines, 'combined-pax')
+    .filter((l) => l.rankCombinedPax > 0)
+    .map((l) => ({
+      driver: l,
+      place: l.rankCombinedPax,
+      timeMs: l.combinedPaxMs,
+      pointsE3: l.paxPointsE3 ?? 0,
+    }));
+
+/**
+ * @template {{ id: number, date: string, multiDayId: number | null, dayNumber: number, multiDayName?: string | null }} E
+ * @typedef {{ kind: 'event', key: string, event: E } | { kind: 'days', key: string, name: string, days: E[] }} EventRow
+ */
+
+/**
+ * An event list with the days of one multi-day event on one row ("Spring Doubleheader · Day 1,
+ * Day 2"), where the list's first day of it was. Days keep day order in the row. A lone day of a
+ * multi-day event in the list (its other days are in another list) still shows the shared name.
+ * @template {{ id: number, date: string, multiDayId: number | null, dayNumber: number, multiDayName?: string | null }} E
+ * @param {readonly E[]} events In the list's order.
+ * @returns {EventRow<E>[]}
+ */
+export function groupDays(events) {
+  /** @type {EventRow<E>[]} */
+  const rows = [];
+  /** @type {Map<number, { kind: 'days', key: string, name: string, days: E[] }>} */
+  const groups = new Map();
+  for (const e of events) {
+    if (e.multiDayId === null || e.dayNumber < 1) {
+      rows.push({ kind: 'event', key: `e${e.id}`, event: e });
+      continue;
+    }
+    const found = groups.get(e.multiDayId);
+    if (found) {
+      found.days.push(e);
+      found.days.sort((a, b) => a.dayNumber - b.dayNumber);
+      continue;
+    }
+    /** @type {{ kind: 'days', key: string, name: string, days: E[] }} */
+    const row = { kind: 'days', key: `m${e.multiDayId}`, name: e.multiDayName ?? '', days: [e] };
+    groups.set(e.multiDayId, row);
+    rows.push(row);
+  }
+  return rows;
+}

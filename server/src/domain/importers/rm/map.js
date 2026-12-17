@@ -390,5 +390,10 @@ export function mapRun(r, { participantId, runGroupId }) {
     rankPaxChange: 0,
     timeOffBestMs: 0,
     timeOffPaxMs: 0,
+    rankCombinedOverall: 0,
+    rankCombinedOverallChange: 0,
+    rankCombinedClass: 0,
+    rankCombinedClassChange: 0,
+    diffPrevCombinedMs: 0,
   };
 }

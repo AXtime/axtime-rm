@@ -35,6 +35,7 @@ import { del, get, patch, post, put, upload } from './client.js';
  * @property {string} courseDesigner
  * @property {number | null} multiDayId The multi-day event this is a day of.
  * @property {number} dayNumber Which day (1, 2, …); 0 when not a day of one.
+ * @property {string | null} [multiDayName] On event lists: the multi-day event's name.
  * @property {boolean} resultsSettled Results are kept as published: nothing scores them again.
  * @property {RunGroup[]} [runGroups] On single-event answers.
  */
@@ -70,9 +71,10 @@ export const getEvent = (id) => get(`/events/${id}`);
  *   rankCombinedPax: number, diffCombinedPaxMs: number, diffPrevCombinedPaxMs: number,
  *   rankCombinedClass: number, diffCombinedClassMs: number, diffPrevCombinedClassMs: number,
  *   combinedFlags: number, dayBestsMs: number[], dayBestsPaxMs: number[],
+ *   dayIds?: (number | null)[], classPointsE3?: number, paxPointsE3?: number,
  * }} CombinedLine
  * @typedef {{
- *   name: string, missingDay: 'unranked' | 'after',
+ *   name: string, missingDay: 'unranked' | 'after', pointsFrom: 'combined' | 'each_day',
  *   days: { eventId: number, dayNumber: number, name: string, date: string }[],
  *   lines: CombinedLine[],
  * }} CombinedBoard

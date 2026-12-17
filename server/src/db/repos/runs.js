@@ -19,6 +19,11 @@
  *   rankPaxChange: number,
  *   timeOffBestMs: number,
  *   timeOffPaxMs: number,
+ *   rankCombinedOverall?: number,
+ *   rankCombinedOverallChange?: number,
+ *   rankCombinedClass?: number,
+ *   rankCombinedClassChange?: number,
+ *   diffPrevCombinedMs?: number,
  * }} Run
  */
 
@@ -45,11 +50,31 @@ const COLUMNS = /** @type {const} */ ([
   ['rankPaxChange', 'rank_pax_change'],
   ['timeOffBestMs', 'time_off_best_ms'],
   ['timeOffPaxMs', 'time_off_pax_ms'],
+  ['rankCombinedOverall', 'rank_combined_overall'],
+  ['rankCombinedOverallChange', 'rank_combined_overall_change'],
+  ['rankCombinedClass', 'rank_combined_class'],
+  ['rankCombinedClassChange', 'rank_combined_class_change'],
+  ['diffPrevCombinedMs', 'diff_prev_combined_ms'],
+]);
+
+/** The combined snapshot (migration 024): 0 when a caller's run has none, as on day 1. */
+const COMBINED_SNAPSHOT = new Set([
+  'rankCombinedOverall',
+  'rankCombinedOverallChange',
+  'rankCombinedClass',
+  'rankCombinedClassChange',
+  'diffPrevCombinedMs',
 ]);
 
 /** @param {Run} run @returns {import('node:sqlite').SQLInputValue[]} */
 const valuesOf = (run) =>
-  COLUMNS.map(([key]) => (key === 'splits' ? JSON.stringify(run.splits) : run[key]));
+  COLUMNS.map(([key]) =>
+    key === 'splits'
+      ? JSON.stringify(run.splits)
+      : COMBINED_SNAPSHOT.has(key)
+        ? (run[key] ?? 0)
+        : run[key],
+  );
 
 /** @param {import('../sqlite.js').Db} db */
 export function runsRepo(db) {
@@ -260,5 +285,10 @@ function toRun(row, coneHits) {
     rankPaxChange: Number(row.rank_pax_change),
     timeOffBestMs: Number(row.time_off_best_ms),
     timeOffPaxMs: Number(row.time_off_pax_ms),
+    rankCombinedOverall: Number(row.rank_combined_overall),
+    rankCombinedOverallChange: Number(row.rank_combined_overall_change),
+    rankCombinedClass: Number(row.rank_combined_class),
+    rankCombinedClassChange: Number(row.rank_combined_class_change),
+    diffPrevCombinedMs: Number(row.diff_prev_combined_ms),
   };
 }
