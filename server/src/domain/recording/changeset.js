@@ -191,3 +191,62 @@ export function changesetTables(buf) {
 export function filterChangeset(buf, keep) {
   return writeChangeset(readChangeset(buf).filter(keep));
 }
+
+/**
+ * An SQLite varint for a length (lengths in a changeset stay far below 2^56: 8 bytes at most).
+ * @param {number} n
+ * @returns {number[]}
+ */
+function varintBytes(n) {
+  const out = [n % 128];
+  let rest = Math.floor(n / 128);
+  while (rest > 0) {
+    out.unshift((rest % 128) | 0x80);
+    rest = Math.floor(rest / 128);
+  }
+  return out;
+}
+
+const encoder = new TextEncoder();
+
+/**
+ * One record's bytes (the reverse of `readRecord`). A whole number is written as an integer:
+ * the tables a recording keeps have no REAL columns.
+ * @param {readonly Value[]} values
+ * @returns {number[]}
+ */
+function recordBytes(values) {
+  /** @type {number[]} */
+  const out = [];
+  for (const v of values) {
+    if (v === undefined) out.push(0);
+    else if (v === null) out.push(5);
+    else if (typeof v === 'bigint' || (typeof v === 'number' && Number.isInteger(v))) {
+      const view = new DataView(new ArrayBuffer(8));
+      view.setBigInt64(0, BigInt(v));
+      out.push(1, ...new Uint8Array(view.buffer));
+    } else if (typeof v === 'number') {
+      const view = new DataView(new ArrayBuffer(8));
+      view.setFloat64(0, v);
+      out.push(2, ...new Uint8Array(view.buffer));
+    } else {
+      const bytes = typeof v === 'string' ? encoder.encode(v) : v;
+      out.push(typeof v === 'string' ? 3 : 4, ...varintBytes(bytes.length), ...bytes);
+    }
+  }
+  return out;
+}
+
+/**
+ * The same change with other values (anonymized names, P17.5): its `bytes` written again from
+ * `old` and `new`, keeping the operation and "indirect" bytes.
+ * @param {Change} change
+ * @param {{ old: Value[] | null, new: Value[] | null }} values
+ * @returns {Change}
+ */
+export function withValues(change, values) {
+  const bytes = [change.bytes[0], change.bytes[1]];
+  if (change.op !== 'insert' && values.old) bytes.push(...recordBytes(values.old));
+  if (change.op !== 'delete' && values.new) bytes.push(...recordBytes(values.new));
+  return { ...change, old: values.old, new: values.new, bytes: Uint8Array.from(bytes) };
+}

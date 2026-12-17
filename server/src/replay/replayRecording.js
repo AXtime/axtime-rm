@@ -277,6 +277,13 @@ export async function replayRecording(
           cantReplay = { seq: input.seq, reason: `${methodRoute} no longer exists` };
           break;
         }
+        if (input.bodyRemoved) {
+          cantReplay = {
+            seq: input.seq,
+            reason: `the body of ${methodRoute} (a file) was left out when the recording was anonymized`,
+          };
+          break;
+        }
         if (input.bodyTooBig) {
           cantReplay = {
             seq: input.seq,
