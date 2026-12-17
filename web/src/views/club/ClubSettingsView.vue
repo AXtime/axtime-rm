@@ -193,7 +193,7 @@ async function save() {
         </label>
         <p v-if="!recordEventDays" class="muted">Turning it off removes today’s recordings.</p>
         <div class="form-actions">
-          <button class="btn btn-primary" type="submit" :disabled="recordingBusy">Save</button>
+          <button class="btn btn-primary" type="submit" :disabled="recordingBusy">Save recording setting</button>
         </div>
       </form>
       <CarColorsCard v-if="carColors" :club-id="summary.id" :colors="carColors" />
