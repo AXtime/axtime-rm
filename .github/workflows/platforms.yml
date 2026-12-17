@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The full check on every other platform RM runs on: Windows, macOS, Linux arm64 (Raspberry Pi),
+# and the engines floor (Node 24) on Linux. Pull requests run only the Linux check (ci.yml), so a
+# focused PR doesn't wait on scarce macOS and Windows runners; this runs after each merge to main.
+# For a change that may behave differently on another OS (file paths, serial ports, services),
+# run it on the branch before merging: Actions → Platforms → Run workflow → pick the branch. Its
+# results show on the PR's commit.
+name: Platforms
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "conversion/**", "changelog.d/**", "**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every OS on the development version (.node-version), which the release executables
+        # are built with. The engines floor (Node 24) matters only to people running from source,
+        # so Linux alone covers it.
+        os: [windows-latest, macos-latest, ubuntu-24.04-arm]
+        node: ["26"]
+        include:
+          - os: ubuntu-latest
+            node: "24"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      # lint, SPDX headers, type check, unit and integration tests, licenses
+      - run: npm run check
+      - run: npm run build
+      - run: node scripts/check-offline.js

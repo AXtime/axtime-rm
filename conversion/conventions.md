@@ -112,7 +112,7 @@ No CSS or component framework: shared Vue components plus design tokens. To keep
 - Time is injected (a `clock` parameter) in services and domain code, so tests never sleep.
 
 ## 9. Definition of done (every chunk)
-- [ ] Tests for the new behaviour, all passing in CI on Linux, Windows, macOS and linux-arm64.
+- [ ] Tests for the new behaviour, all passing in CI. Pull requests run the Linux check; Windows, macOS and linux-arm64 run after merge (Platforms workflow). For code that may behave differently on another OS (file paths, serial ports, services), run Platforms on the branch before merging.
 - [ ] `npm run check` is clean (Biome, `tsc`, tests).
 - [ ] Works with the network cable unplugged (no outside requests).
 - [ ] New API routes have permission checks and validation, with tests for both.

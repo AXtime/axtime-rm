@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # CodeQL code scanning: looks for security bugs in our JavaScript and Vue code and in the
 # GitHub Actions workflows. Findings show under Security → Code scanning, and on pull requests.
+# Pull requests that change only docs, plans or changelog entries skip it: there's no code to scan.
 name: CodeQL
 
 on:
@@ -8,6 +9,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths-ignore: ["docs/**", "conversion/**", "changelog.d/**", "**/*.md"]
   schedule:
     # Weekly, so new CodeQL queries run even when nothing changes.
     - cron: "27 6 * * 1"

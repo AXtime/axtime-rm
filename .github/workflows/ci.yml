@@ -15,47 +15,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: check (${{ matrix.os }}, Node ${{ matrix.node }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # Every OS on the development version (.node-version), which the release executables
-        # are built with. The engines floor (Node 24) matters only to people running from source,
-        # so Linux alone covers it: two jobs per OS doubled the waits for scarce macOS runners.
-        os: [ubuntu-latest, windows-latest, macos-latest, ubuntu-24.04-arm]
-        node: ["26"]
-        include:
-          - os: ubuntu-latest
-            node: "24"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      # lint, SPDX headers, type check, unit and integration tests, licenses
-      - run: npm run check
-      - run: npm run build
-      - run: node scripts/check-offline.js
-
-  changelog:
-    # Pull requests add a file to changelog.d/ instead of editing CHANGELOG.md, so they don't
-    # conflict there (changelog.d/README.md). Only the release PR, titled "chore(release): …",
-    # writes CHANGELOG.md. A warning, not a failure: fixing a typo in an old entry is fine.
-    name: changelog
-    if: github.event_name == 'pull_request'
+  changes:
+    # What the PR touches. A PR that changes only docs, plans, changelog entries or other Markdown
+    # skips the code jobs below; skipped jobs count as passed for required checks, so "e2e
+    # (Playwright)" doesn't block a docs PR. Pushes to main and manual runs always run everything.
+    # Also the changelog rules, which need no install.
+    name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
     steps:
       # The PR's merge commit and its first parent (the base), to list what the PR changes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          persist-credentials: false
+      - name: Code or docs only
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Docs only: every changed file is Markdown, under docs/, conversion/ or changelog.d/,
+          # an issue template, or LICENSE. Anything else (code, tests, fixtures, workflows,
+          # package files) runs the full set.
+          other=$(git diff --name-only HEAD^1 HEAD \
+            | grep -vE '^(docs/|conversion/|changelog\.d/|\.github/ISSUE_TEMPLATE/)|\.md$|^LICENSE$' || true)
+          if [ -n "$other" ]; then
+            echo "Code changes:"; echo "$other" | head -20
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Docs only: the code jobs are skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # Badly named or empty files in changelog.d/ (uses only Node built-ins, so no npm ci).
+      - run: node scripts/changelog.js check
+      # Pull requests add a file to changelog.d/ instead of editing CHANGELOG.md, so they don't
+      # conflict there (changelog.d/README.md). Only the release PR, titled "chore(release): …",
+      # writes CHANGELOG.md. A warning, not a failure: fixing a typo in an old entry is fine.
       - name: CHANGELOG.md edited only by release PRs
+        if: github.event_name == 'pull_request'
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
@@ -68,29 +74,22 @@ jobs:
             echo "CHANGELOG.md not edited."
           fi
 
-  hardware-coverage:
-    # Over 95% of lines and branches in each of framing.js, the parsers and timer.js (P5.8).
-    name: timer code coverage
+  check:
+    # Everything `npm run check` does, on Linux with the development Node (.node-version), with the
+    # tests run once under coverage for Codecov, then the timer coverage gate, the build and the
+    # offline check: one job instead of separate check, coverage and timer-coverage jobs.
+    # Windows, macOS, Linux arm64 and the Node 24 floor run after merge (platforms.yml), or on a
+    # branch with "Run workflow" there.
+    name: check
+    needs: changes
+    # Runs also if the changes job broke before deciding, so a failure there can't skip the code
+    # jobs (a skipped job passes a required check).
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
-      - run: npm run test:hardware-coverage
-
-  coverage:
-    # Line and branch coverage of the unit and integration tests, uploaded to Codecov for the PR
-    # comment and the README badge. Informational for now (codecov.yml); it doesn't block a merge.
-    name: coverage (Codecov)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write # OIDC upload, so no Codecov token secret is needed
+      id-token: write # OIDC upload to Codecov, so no token secret is needed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -98,8 +97,23 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      # The steps of `npm run check`, with `npm test` replaced by its coverage run.
+      - run: npm run lint
+      - run: npm run check:spdx
+      - run: npm run check:tokens
+      - run: npm run check:changelog
+      - run: npm run typecheck
       - run: npm run test:coverage
+      - run: npm run check:licenses
+      # Over 95% of lines and branches in each of framing.js, the parsers and timer.js (P5.8).
+      - name: Timer code coverage
+        run: npm run test:hardware-coverage
+      - run: npm run build
+      - run: node scripts/check-offline.js
+      # Line and branch coverage for the PR comment and the README badge. Informational for now
+      # (codecov.yml); it doesn't block a merge.
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
         with:
           files: coverage/lcov.info
           flags: unit
@@ -111,6 +125,10 @@ jobs:
 
   e2e:
     name: e2e (Playwright)
+    needs: changes
+    # Runs also if the changes job broke before deciding, so a failure there can't skip the code
+    # jobs (a skipped job passes a required check).
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
