@@ -201,6 +201,11 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 ### P17.6 — Screens and docs
 - Event page card, club and event switches, Server settings card, **Send to AXti.me** (`POST …/recordings/:name/send` with `{ consent: true }`, after the live companion chunk), routes `GET /events/:eventId/recordings`, `GET …/recordings/:name` (full), `GET …/recordings/:name/anonymized`, `POST …/recordings/marks` (`events.manage`, validation, 400/403 tests).
 - Guide page `docs/event-recording.md` (what is kept, privacy, how to send one to us), in the docs site sidebar.
+- **As built (2026-12-17):** `api/recordings.js` (routes as above, plus `GET`/`PUT /server/recordings` for the keep limits, `server.manage`), `EventRecordingCard.vue` in the event page's side column, a **Record event days** card on Club settings, **Event-day recording** (`club` / `off`) on Event setup and New event, `RecordingLimitsCard.vue` on Server settings, This computer. Differences from the plan above:
+  - Today's recording can be downloaded (and sent) while it goes on: the inputs written so far with the event as it is now as the end (`stoppedBy: "in progress"`).
+  - Downloads go through `fetch` on the card, so a leak-check refusal shows as a message instead of a downloaded error page.
+  - Send uploads a zip holding the one anonymized `.axtrec` with `X-Capture-Mode: recording` (10 MB), and keeps the receipt as `captures/recording-<name>.sent.json`.
+  - The anonymizing runs on the server's thread when someone presses a download or Send. On a big club's day that can take a moment, during which timing waits; a helper process can take it over later if it proves slow on a Pi.
 - **Tests:** API tests; Playwright smoke path: run a few demo timer runs, download the anonymized recording, check it replays **same**.
 
 ### P17.7 — Recordings as tests

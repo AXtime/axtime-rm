@@ -56,6 +56,7 @@ async function load() {
     stations.value = (club.workerStations ?? []).join('\n');
     photos.value = club.photos ?? null;
     carColors.value = club.carColors ?? null;
+    recordEventDays.value = club.recordEventDays !== false;
     loadedId.value = club.id;
   } catch (err) {
     if (count === loadCount) error.value = err instanceof Error ? err.message : String(err);
@@ -73,6 +74,26 @@ const carColors = ref(null);
 /** Photo settings (phase-13), shown once the club's settings have loaded. */
 /** @type {import('vue').Ref<import('../../api/clubs.js').PhotoSettings | null>} */
 const photos = ref(null);
+
+// Event-day recordings (phase 17): on by default; each event can turn its own off on Event setup.
+const recordEventDays = ref(true);
+const recordingBusy = ref(false);
+const recordingError = ref('');
+async function saveRecording() {
+  const target = summary.value;
+  if (!target || loadedId.value !== target.id) return;
+  recordingBusy.value = true;
+  recordingError.value = '';
+  try {
+    const { club } = await updateClub(target.id, { recordEventDays: recordEventDays.value });
+    recordEventDays.value = club.recordEventDays !== false;
+    toasts.success(recordEventDays.value ? 'Event days are recorded' : 'Event days are not recorded');
+  } catch (err) {
+    recordingError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    recordingBusy.value = false;
+  }
+}
 
 // Worker stations (P3.7): one per line. An empty list goes back to the standard list.
 const stations = ref('');
@@ -155,6 +176,24 @@ async function save() {
         </div>
         <div class="form-actions">
           <button class="btn btn-primary" type="submit" :disabled="stationsBusy">Save stations</button>
+        </div>
+      </form>
+      <form class="form card" novalidate data-testid="club-recording" @submit.prevent="saveRecording">
+        <h2>Event-day recordings</h2>
+        <p class="muted">
+          On an event’s day, RM keeps a record of it on this computer: how the day started, every
+          change in order, and how it ended. If something goes wrong, the record can be replayed to
+          find out why, and an anonymized copy can be sent to the AXti.me developers. Passwords and
+          PINs are never in it. Each event can turn its own off on Event setup.
+        </p>
+        <p v-if="recordingError" class="alert" role="alert">{{ recordingError }}</p>
+        <label class="check">
+          <input v-model="recordEventDays" type="checkbox" data-testid="club-record-event-days" />
+          Record event days
+        </label>
+        <p v-if="!recordEventDays" class="muted">Turning it off removes today’s recordings.</p>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" :disabled="recordingBusy">Save</button>
         </div>
       </form>
       <CarColorsCard v-if="carColors" :club-id="summary.id" :colors="carColors" />

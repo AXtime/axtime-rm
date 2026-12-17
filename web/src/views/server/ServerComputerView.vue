@@ -6,6 +6,7 @@ import { Copy } from '@lucide/vue';
 import { computed, onMounted, ref } from 'vue';
 import * as serverApi from '../../api/server.js';
 import PageHeader from '../../components/PageHeader.vue';
+import RecordingLimitsCard from '../../components/RecordingLimitsCard.vue';
 import ServerShell from '../../components/ServerShell.vue';
 import { computerText, photoUseText, runsText, supportText } from '../../serverSettings.js';
 import { useToastsStore } from '../../stores/toasts.js';
@@ -70,6 +71,7 @@ async function copy() {
           </button>
         </div>
       </div>
+      <RecordingLimitsCard />
     </section>
   </ServerShell>
 </template>

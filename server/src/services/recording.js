@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { zipSync } from 'fflate';
+import { strToU8, zipSync } from 'fflate';
 import { changeLogOf } from '../db/changeLog.js';
 import { schemaVersion } from '../db/migrate.js';
 import { clubsRepo } from '../db/repos/clubs.js';
@@ -93,7 +93,7 @@ export function createRecordingService({
   limits,
 }) {
   const dir = path.join(dataDir, RECORDINGS_DIR);
-  const keepLimits = { ...RECORDING_LIMITS, ...limits };
+  let keepLimits = { ...RECORDING_LIMITS, ...limits };
   const events = eventsRepo(db);
   const clubs = clubsRepo(db);
   const stats = eventStatsRepo(db);
@@ -663,6 +663,66 @@ export function createRecordingService({
 
     /** @param {number} eventId */
     isRecording: (eventId) => active.has(eventId),
+
+    /**
+     * A finished recording's bytes, by name, or null when there is none of that name.
+     * @param {string} name
+     * @returns {Promise<Uint8Array | null>}
+     */
+    async read(name) {
+      if (!list().some((f) => f.name === name)) return null;
+      return new Uint8Array(await readFile(path.join(dir, name)));
+    },
+
+    /**
+     * A copy of today's recording of an event while it goes on, as a `.axtrec`: the inputs
+     * written so far, and the event as it is now as the end (an input still on its way may
+     * already show in it). The recording carries on.
+     * @param {number} eventId
+     * @returns {Promise<{ name: string, bytes: Uint8Array } | null>}
+     */
+    async current(eventId) {
+      const rec = active.get(eventId);
+      if (!rec) return null;
+      await flushRecording(rec);
+      await rec.writing;
+      /** @type {Record<string, Uint8Array>} */
+      const files = {
+        'manifest.json': strToU8(
+          JSON.stringify(
+            manifestOf(rec, { stoppedAt: clock(), stoppedBy: 'in progress' }),
+            null,
+            2,
+          ),
+        ),
+        'start.db': new Uint8Array(await readFile(path.join(rec.dir, 'start.db'))),
+        'inputs.jsonl': existsSync(path.join(rec.dir, 'inputs.jsonl'))
+          ? new Uint8Array(await readFile(path.join(rec.dir, 'inputs.jsonl')))
+          : new Uint8Array(),
+      };
+      const digest = digestOf(rec.eventId);
+      if (digest) files['end.json'] = strToU8(canonicalJson(digest));
+      return { name: rec.name + RECORDING_EXT, bytes: zipSync(files, { level: 6 }) };
+    },
+
+    /**
+     * How many recordings to keep, and how much room they may take (Server settings).
+     * @param {Partial<{ keep: number, maxBytes: number }>} next
+     */
+    setLimits(next) {
+      keepLimits = { ...keepLimits, ...next };
+      prune();
+    },
+
+    /** The keep limits, and what the finished recordings take now. */
+    usage() {
+      const files = list();
+      return {
+        ...keepLimits,
+        count: files.length,
+        bytes: files.reduce((n, f) => n + f.bytes, 0),
+      };
+    },
 
     async start() {
       await recover();

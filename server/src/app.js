@@ -28,6 +28,7 @@ import { participantsRouter } from './api/participants.js';
 import { photosRouter } from './api/photos.js';
 import { publicDemoGuard } from './api/publicDemo.js';
 import { recordInputs } from './api/recordInputs.js';
+import { recordingsRouter } from './api/recordings.js';
 import { rmImportRouter } from './api/rmImport.js';
 import { seasonsRouter } from './api/seasons.js';
 import { serverRouter } from './api/server.js';
@@ -46,6 +47,7 @@ import { createLoginThrottle } from './auth/throttle.js';
 import { DEFAULT_LIVE_URL, DEFAULT_MSR_URL } from './config.js';
 import { eventsRepo } from './db/repos/events.js';
 import { recordingsRepo } from './db/repos/recordings.js';
+import { machineSettingsRepo } from './db/repos/settings.js';
 import { listPorts as listSerialPorts } from './hardware/ports.js';
 import { msrClient } from './integrations/msr/client.js';
 import { createMsrIntegration } from './integrations/msr/index.js';
@@ -341,6 +343,16 @@ export function createApp({
           listPorts: hardware ? () => hardware.listPorts() : listSerialPorts,
           capturesDir,
           trustProxy,
+        }),
+      );
+    }
+    if (recorder) {
+      api.use(
+        recordingsRouter({
+          db,
+          recorder,
+          sender: captureSender,
+          machineSettings: machineSettingsRepo(db, install.id),
         }),
       );
     }

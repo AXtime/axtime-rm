@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { Router } from 'express';
+import { authOf, requirePermission } from '../auth/middleware.js';
+import { auditRepo } from '../db/repos/audit.js';
+import { clubsRepo } from '../db/repos/clubs.js';
+import { eventsRepo } from '../db/repos/events.js';
+import { RECORDING_CONSENT_TEXT } from '../services/captureSend.js';
+import { anonymizeRecording, LeakError } from '../services/recordingExport.js';
+import { HttpError } from './errors.js';
+import { MarkSchema, RecordingLimitsSchema, SendRecordingSchema } from './schemas/recordings.js';
+import { parseBody } from './validate.js';
+
+/** A recording's file name, as the recorder makes them. */
+const NAME = /^event-\d+-\d{4}-\d{2}-\d{2}(-\d+)?\.axtrec$/;
+
+/**
+ * Event-day recordings on the event page and Server settings (phase-17 P17.6): the list,
+ * downloads (full and anonymized), notes, Send to AXti.me (the anonymized copy only) and how many
+ * this computer keeps. The full recording holds the club's people, so everything here needs
+ * `events.manage` for the event's club (decision 3), and the keep limits `server.manage`.
+ *
+ * @param {object} deps
+ * @param {import('../db/sqlite.js').Db} deps.db
+ * @param {ReturnType<typeof import('../services/recording.js').createRecordingService>} deps.recorder
+ * @param {ReturnType<typeof import('../services/captureSend.js').createCaptureSender>} [deps.sender]
+ * @param {ReturnType<typeof import('../db/repos/settings.js').machineSettingsRepo>} [deps.machineSettings]
+ * @returns {import('express').Router}
+ */
+export function recordingsRouter({ db, recorder, sender, machineSettings }) {
+  const router = Router();
+  const audit = auditRepo(db);
+  const events = eventsRepo(db);
+  const clubs = clubsRepo(db);
+
+  /** @param {import('express').Request} req */
+  const eventOf = (req) => {
+    const id = Number(req.params.eventId);
+    const event = Number.isSafeInteger(id) ? events.getById(id) : null;
+    if (!event) throw new HttpError('not_found', 'No such event');
+    return event;
+  };
+  const manageEvent = requirePermission('events.manage', {
+    resolve: (req) => {
+      const event = eventOf(req);
+      return { clubId: event.clubId, eventId: event.id };
+    },
+  });
+  const manageServer = requirePermission('server.manage');
+
+  /** @param {import('express').Request} req @param {string} action @param {Record<string, unknown>} detail */
+  const record = (req, action, detail) => {
+    const event = eventOf(req);
+    audit.record({
+      actor: authOf(req)?.user?.username ?? 'unknown',
+      clubId: event.clubId,
+      eventId: event.id,
+      action: `recording.${action}`,
+      detail,
+    });
+  };
+
+  /**
+   * A recording of this event by name: a finished one, or today's while it goes on.
+   * @param {import('express').Request} req
+   * @returns {Promise<{ name: string, bytes: Uint8Array }>}
+   */
+  async function recordingOf(req) {
+    const event = eventOf(req);
+    const name = String(req.params.name);
+    const mine = NAME.test(name) && name.startsWith(`event-${event.id}-`);
+    if (mine) {
+      const current = await recorder.current(event.id);
+      if (current && current.name === name) return current;
+      const bytes = await recorder.read(name);
+      if (bytes) return { name, bytes };
+    }
+    throw new HttpError('not_found', 'No such recording');
+  }
+
+  /** @param {{ name: string, bytes: Uint8Array }} rec */
+  function anonymized(rec) {
+    try {
+      return anonymizeRecording(rec.bytes);
+    } catch (err) {
+      if (err instanceof LeakError) throw new HttpError('conflict', err.message);
+      throw err;
+    }
+  }
+
+  router.get('/events/:eventId/recordings', manageEvent, (req, res) => {
+    const event = eventOf(req);
+    const club = clubs.getById(event.clubId);
+    const now = recorder.status().recording.find((r) => r.eventId === event.id) ?? null;
+    res.json({
+      recording: now
+        ? { name: `${now.name}.axtrec`, startedAt: now.startedAt, inputs: now.inputs }
+        : null,
+      files: recorder
+        .list()
+        .filter((f) => f.eventId === event.id)
+        .map((f) => ({
+          name: f.name,
+          date: f.date,
+          bytes: f.bytes,
+          sent: sender?.recordingReceipt(f.name) ?? null,
+        })),
+      clubRecords: club?.settings.recordEventDays !== false,
+      eventRecords: event.recording !== 'off',
+      canSend: sender?.enabled ?? false,
+      consentText: RECORDING_CONSENT_TEXT,
+    });
+  });
+
+  router.post('/events/:eventId/recordings/marks', manageEvent, (req, res) => {
+    const body = parseBody(MarkSchema, req.body);
+    const event = eventOf(req);
+    if (!recorder.mark(event.id, body.text)) {
+      throw new HttpError('conflict', 'This event isn’t being recorded right now.');
+    }
+    res.json({ ok: true });
+  });
+
+  router.get('/events/:eventId/recordings/:name', manageEvent, async (req, res) => {
+    const rec = await recordingOf(req);
+    record(req, 'download', { name: rec.name });
+    res.attachment(rec.name);
+    res.type('application/zip').send(Buffer.from(rec.bytes));
+  });
+
+  router.get('/events/:eventId/recordings/:name/anonymized', manageEvent, async (req, res) => {
+    const rec = await recordingOf(req);
+    const bytes = anonymized(rec);
+    record(req, 'download_anonymized', { name: rec.name });
+    res.attachment(rec.name.replace(/\.axtrec$/, '-anonymized.axtrec'));
+    res.type('application/zip').send(Buffer.from(bytes));
+  });
+
+  router.post('/events/:eventId/recordings/:name/send', manageEvent, async (req, res) => {
+    const body = parseBody(SendRecordingSchema, req.body);
+    if (!sender) throw new HttpError('not_found', 'No such recording');
+    const rec = await recordingOf(req);
+    const bytes = anonymized(rec);
+    let receipt;
+    try {
+      receipt = await sender.sendRecording(rec.name, bytes, { club: body.club, note: body.note });
+    } catch (err) {
+      throw new HttpError('conflict', /** @type {Error} */ (err).message);
+    }
+    record(req, 'send', { name: rec.name, receipt: receipt.id });
+    res.json(receipt);
+  });
+
+  router.get('/server/recordings', manageServer, (_req, res) => {
+    const usage = recorder.usage();
+    res.json({
+      keep: usage.keep,
+      maxMb: Math.round(usage.maxBytes / 1024 / 1024),
+      count: usage.count,
+      bytes: usage.bytes,
+    });
+  });
+
+  router.put('/server/recordings', manageServer, (req, res) => {
+    const body = parseBody(RecordingLimitsSchema, req.body);
+    const limits = { keep: body.keep, maxBytes: body.maxMb * 1024 * 1024 };
+    machineSettings?.set('recordings', limits);
+    recorder.setLimits(limits);
+    audit.record({
+      actor: authOf(req)?.user?.username ?? 'unknown',
+      clubId: null,
+      eventId: null,
+      action: 'recording.limits',
+      detail: limits,
+    });
+    const usage = recorder.usage();
+    res.json({ keep: usage.keep, maxMb: body.maxMb, count: usage.count, bytes: usage.bytes });
+  });
+
+  return router;
+}

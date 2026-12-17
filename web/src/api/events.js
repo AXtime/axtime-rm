@@ -29,6 +29,7 @@ import { del, get, patch, post, put, upload } from './client.js';
  * @property {'basic' | 'advanced'} coneCounterMode
  * @property {boolean} uniqueNumberPerClass
  * @property {import('../queueCheck.js').QueueCheck} queueCheck Who may be queued.
+ * @property {'club' | 'off'} [recording] Event-day recording (phase 17): as the club says, or off.
  * @property {boolean} isLive
  * @property {boolean} hasCourseMap
  * @property {boolean} courseMapIsPdf
