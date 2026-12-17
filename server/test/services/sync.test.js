@@ -473,11 +473,13 @@ test('multi-day: day 2 sends combined results and day bests, and a day-1 correct
   assert.equal(adaSun.combinedMs, 95_000);
   assert.equal(adaSun.rankCombinedOverall, 1);
   assert.deepEqual(adaSun.dayBestMs, [50_000, 45_000]);
+  assert.equal(adaSun.previousDayId, s.ids.ada, 'live follows it back to day 1 (L22)');
   // Day 1's entries carry no combined fields.
   const adaSat = /** @type {any} */ (
     sat.changes.find((/** @type {any} */ c) => c.rowId === s.ids.ada)
   ).data;
   assert.equal('combinedMs' in adaSat, false);
+  assert.equal('previousDayId' in adaSat, false);
   for (const b of batches) s.sync.ack(b, { events: [] });
 
   // Cones on day 1 move day 2's combined line: its entry is in the outbox.
