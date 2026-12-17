@@ -39,14 +39,14 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;
  *   | { kind: 'worker', role: string, eventId: number | null }} Actor
  * @typedef {{
  *   eventId: number, clubId: number, date: string, name: string, dir: string, startedAt: number,
- *   buffer: Pending[], lastCheck: string, inputs: number, writing: Promise<void>, stopping: boolean,
+ *   buffer: Pending[], lastCheck: string | null, inputs: number, writing: Promise<void>, stopping: boolean,
  * }} Recording
  * @typedef {{ key: [number, number, number], line: Record<string, unknown> }} Pending
  * `key` orders inputs: the first change log entry an input wrote, or (for one that wrote
  * nothing) the newest entry when it finished, then a tie-break; then the order they finished.
  * @typedef {{
  *   kind: 'request' | 'timer' | 'changes', recs: Recording[], firstSeq: number | null,
- *   wrote: boolean, checks: Map<Recording, string>, fixed?: boolean,
+ *   wrote: boolean, checks: Map<Recording, string | null>,
  *   inserted?: Record<string, number[]>,
  * }} Context
  * `changes`: a write that isn't recorded as itself (an MSR import, a cloud restore); what it
@@ -271,8 +271,9 @@ export function createRecordingService({
    * reaches a recording.
    * @param {number} seq
    * @param {Recording[]} recs
+   * @param {boolean} stale Something else has committed since: no checkpoint.
    */
-  function addChange(seq, recs) {
+  function addChange(seq, recs, stale) {
     const entry = replicaLog.after(seq - 1, 1)[0];
     if (!entry || entry.seq !== seq) return;
     const changes = readChangeset(entry.changeset).map((change) => {
@@ -298,7 +299,7 @@ export function createRecordingService({
         )
         .map(({ change }) => change);
       if (mine.length === 0) continue;
-      const check = checkOf(rec);
+      const check = stale ? null : checkOf(rec);
       rec.lastCheck = check;
       push(rec, [seq, 0], {
         at: entry.at,
@@ -317,26 +318,28 @@ export function createRecordingService({
    * @param {number} seq
    */
   function onAppend(seq) {
-    const ctx = als.getStore();
     // A recording being stopped still takes what its inputs on the way commit.
     if (active.size === 0 && draining.size === 0) return;
+    // This notice comes on a microtask: if something else has committed since (two timer chunks
+    // in one tick, two background writes in a row), the event now shows that too, so this input
+    // gets no checkpoint (the replay doesn't compare it) rather than a wrong one.
+    const stale = lastSeq() !== seq;
+    const ctx = als.getStore();
     const own = ctx && ctx.kind !== 'changes' ? ctx.recs.filter((r) => !r.stopping) : [];
     if (ctx && own.length) {
       ctx.firstSeq ??= seq;
       ctx.wrote = true;
       if (ctx.kind === 'request') noteInserted(ctx, seq);
-      // A timer input took its checkpoint as soon as its bytes were handled (see timerBytes).
-      if (!ctx.fixed)
-        for (const rec of own) {
-          const check = checkOf(rec);
-          ctx.checks.set(rec, check);
-          rec.lastCheck = check;
-        }
+      for (const rec of own) {
+        const check = stale ? null : checkOf(rec);
+        ctx.checks.set(rec, check);
+        rec.lastCheck = check;
+      }
     }
     const others = [...active.values(), ...draining].filter((r) => !own.includes(r));
     if (others.length === 0) return;
     try {
-      addChange(seq, others);
+      addChange(seq, others, stale);
     } catch (err) {
       log?.warn('Could not record a change', { err });
     }
@@ -378,7 +381,10 @@ export function createRecordingService({
     for (const rec of ctx.recs) {
       // A recording that is stopping still takes the inputs it was waiting for.
       if (rec.stopping) continue;
-      push(rec, order, { ...line, check: ctx.checks.get(rec) ?? rec.lastCheck });
+      push(rec, order, {
+        ...line,
+        check: ctx.checks.has(rec) ? ctx.checks.get(rec) : rec.lastCheck,
+      });
       if (active.get(rec.eventId) === rec) checkStillWanted(rec);
     }
   }
@@ -654,17 +660,8 @@ export function createRecordingService({
       /** @type {Context} */
       const ctx = { kind: 'timer', recs: [rec], firstSeq: null, wrote: false, checks: new Map() };
       inflight.add(ctx);
-      const seqBefore = lastSeq();
       try {
         als.run(ctx, handle);
-        // Handling the bytes is synchronous, and the next chunk can be handled before the change
-        // log's microtask runs: the checkpoint is taken now, while it shows only these bytes.
-        if (lastSeq() !== seqBefore && !rec.stopping) {
-          const check = checkOf(rec);
-          ctx.checks.set(rec, check);
-          rec.lastCheck = check;
-          ctx.fixed = true;
-        }
       } finally {
         // After the change log's own microtask, so the commits it made are counted.
         queueMicrotask(() =>

@@ -99,6 +99,80 @@ const TRIM_STEPS = [
 ];
 
 /**
+ * Anonymizes a recording's `start.db` in place (P17.5): every row of every table goes through
+ * `rewrite` (people first, so a member's made-up name is the one their entries get), then the
+ * file is `VACUUM`ed so the old values don't stay behind in free pages. Revision counters that
+ * the rename's triggers bump are put back.
+ * @param {string} file
+ * @param {(table: string, row: Record<string, unknown>) => Record<string, unknown>} rewrite
+ * @returns {{ before: Record<string, Record<string, unknown>[]>, after: Record<string, Record<string, unknown>[]>, columns: Record<string, string[]> }}
+ *   Every row before and after (for the leak check), and each table's columns in order.
+ */
+export function anonymizeSnapshot(file, rewrite) {
+  const copy = openDatabase(file, { copy: true });
+  try {
+    const tables = copy
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+         ORDER BY name`,
+      )
+      .all()
+      .map((r) => String(r.name));
+    const order = ['members', 'participants', 'worker_checkins'];
+    tables.sort((a, b) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      return (ia < 0 ? order.length : ia) - (ib < 0 ? order.length : ib);
+    });
+    /** @type {Record<string, string[]>} */
+    const columns = {};
+    for (const t of tables) {
+      columns[t] = copy.raw
+        .prepare(`PRAGMA table_info(${t})`)
+        .all()
+        .map((c) => String(c.name));
+    }
+    /** @param {string} t */
+    const rowsOf = (t) => copy.prepare(`SELECT rowid AS _rowid, * FROM ${t} ORDER BY rowid`).all();
+    /** @type {Record<string, Record<string, unknown>[]>} */
+    const before = {};
+    copy.transaction(() => {
+      const revs = copy.prepare('SELECT id, data_rev FROM events').all();
+      const seq = copy.prepare('SELECT n FROM data_rev_seq').all();
+      for (const t of tables) {
+        before[t] = [];
+        for (const { _rowid, ...row } of rowsOf(t)) {
+          before[t].push(row);
+          const next = rewrite(t, row);
+          const changed = Object.keys(row).filter((c) => next[c] !== row[c]);
+          if (changed.length === 0) continue;
+          copy
+            .prepare(`UPDATE ${t} SET ${changed.map((c) => `${c} = ?`).join(', ')} WHERE rowid = ?`)
+            .run(
+              .../** @type {any[]} */ (changed.map((c) => next[c])),
+              /** @type {any} */ (_rowid),
+            );
+        }
+      }
+      for (const r of revs) {
+        copy.prepare('UPDATE events SET data_rev = ? WHERE id = ?').run(r.data_rev, r.id);
+      }
+      for (const r of seq) copy.prepare('UPDATE data_rev_seq SET n = ?').run(r.n);
+      for (const [table, rule] of Object.entries(RECORDING_TABLES)) {
+        if (rule === 'empty') copy.prepare(`DELETE FROM ${table}`).run();
+      }
+    });
+    copy.exec('VACUUM');
+    /** @type {Record<string, Record<string, unknown>[]>} */
+    const after = {};
+    for (const t of tables) after[t] = rowsOf(t).map(({ _rowid, ...row }) => row);
+    return { before, after, columns };
+  } finally {
+    copy.close();
+  }
+}
+
+/**
  * Writes the trimmed copy of the database a recording of `eventId` starts from: a consistent
  * snapshot (`VACUUM INTO`, so timing carries on meanwhile), then every row outside the event
  * removed as `RECORDING_TABLES` says, then `VACUUM` so removed rows don't stay behind in free

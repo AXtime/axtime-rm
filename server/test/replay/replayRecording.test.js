@@ -9,6 +9,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import { hashPassword } from '../../src/auth/password.js';
 import { parseSpeed, parseUntil } from '../../src/cli/replay.js';
 import { runCli } from '../../src/cli.js';
+import { membersRepo } from '../../src/db/repos/members.js';
 import { startServer } from '../../src/index.js';
 import {
   formatReport,
@@ -17,6 +18,7 @@ import {
   replayRecording,
 } from '../../src/replay/replayRecording.js';
 import { localDate } from '../../src/services/recording.js';
+import { anonymizeRecording, LeakError } from '../../src/services/recordingExport.js';
 import {
   aClub,
   aMember,
@@ -71,7 +73,14 @@ async function recordADay(t) {
     { clubId: club.id, seasonId: season.id },
     { date: localDate(Date.now()), name: 'Today' },
   );
-  const ada = aMember(db, club.id, { firstName: 'Ada', lastName: 'Lane' });
+  // Made-up people, with the kinds of personal data the anonymized export must remove.
+  const ada = aMember(db, club.id, {
+    firstName: 'Ada',
+    lastName: 'Lane',
+    email: 'ada@example.test',
+    clubMemberNo: 'M-1042',
+    contact: { addresses: [], phones: [{ label: 'cell', number: '555 010 4477' }], notes: '' },
+  });
   const bea = aMember(db, club.id, { firstName: 'Bea', lastName: 'Moss' });
   const cy = aMember(db, club.id, { firstName: 'Cy', lastName: 'Park' });
   const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
@@ -114,6 +123,20 @@ async function recordADay(t) {
     );
   }
   const wait = () => new Promise((resolve) => setImmediate(resolve));
+  // A walk-up, with notes, registered as a new member during the day.
+  assert.equal(
+    (
+      await owner.post(`/events/${event.id}/participants`, {
+        createMember: true,
+        firstName: 'Dee',
+        lastName: 'Quill',
+        carNumber: '4',
+        className: 'SS',
+        notes: 'Dee pays at the gate',
+      })
+    ).status,
+    201,
+  );
   // Car 3 runs once and is removed: that needs `?force=1`, which the replay must send too.
   assert.equal((await keeper.post(`/events/${event.id}/queue`, { carNumber: '3' })).status, 201);
   assert.equal((await keeper.post(`/events/${event.id}/finish`, { rawMs: 50000 })).status, 200);
@@ -143,7 +166,8 @@ async function recordADay(t) {
   assert.ok(last, JSON.stringify(runs.body));
   assert.equal((await keeper.patch(`/runs/${last.id}`, { penalty: 'dnf' })).status, 200);
   assert.equal((await keeper.post(`/events/${event.id}/reset-finish`, {})).status, 200);
-  // A write with no request behind it: a `change` input.
+  // Writes with no request behind them: `change` inputs (one names a person).
+  membersRepo(db).update(bea.id, { email: 'bea@example.test', lastName: 'Moss-Hart' });
   assert.equal(
     running.timing.apply(event.id, 'queueAdd', { carNumber: '2', session: 1 }, { actor: null }).ok,
     true,
@@ -179,6 +203,8 @@ test('a recorded day replays the same, a change is found at its input, a lost ro
   const { inputs } = edited(bytes, () => {});
   const kinds = new Set(inputs.map((i) => i.kind));
   assert.deepEqual([...kinds].sort(), ['change', 'request', 'timer']);
+  // Two timer chunks in one tick: the first has no checkpoint rather than the second's.
+  assert.ok(inputs.some((i) => i.kind === 'timer' && i.check === null));
 
   const same = await replayRecording(bytes);
   assert.equal(same.result, 'same', formatReport(same));
@@ -215,6 +241,14 @@ test('a recorded day replays the same, a change is found at its input, a lost ro
   assert.equal(cant.result, 'cant-replay');
   assert.equal(cant.cantReplay?.seq, 3);
   assert.match(formatReport(cant), /no longer exists/);
+
+  // A file upload left out when anonymizing: can't replay, at that input.
+  const removed = edited(bytes, (list) => {
+    list[2].bodyRemoved = 'anonymized';
+  });
+  const noBody = await replayRecording(removed.bytes);
+  assert.equal(noBody.result, 'cant-replay');
+  assert.match(formatReport(noBody), /left out when the recording was anonymized/);
 
   // --until stops at that input, without comparing the end.
   const part = await replayRecording(bytes, { until: 4 });
@@ -382,5 +416,77 @@ test("ids are moved to the replay's, by kind, in routes and bodies", () => {
       idMap,
     ),
     { runIds: [7, 6], participantId: 9, nested: { runId: 7 }, list: [{ runId: 7 }], n: 5 },
+  );
+});
+
+test('the anonymized recording has no personal data, passes the leak check and replays the same', async (t) => {
+  const bytes = await recordADay(t);
+  const anonymized = anonymizeRecording(bytes);
+  const zip = unzipSync(anonymized);
+  assert.equal(JSON.parse(new TextDecoder().decode(zip['manifest.json'])).anonymized, true);
+  // Nothing of the people is left anywhere: database file, inputs, changesets.
+  const inputs = new TextDecoder().decode(zip['inputs.jsonl']);
+  const changes = inputs
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+    .filter((i) => i.kind === 'change')
+    .map((i) => Buffer.from(i.changeset, 'base64').toString('latin1'));
+  // The member's change made outside a request is in there, renamed.
+  assert.ok(
+    changes.some((c) => c.includes('members')),
+    'member change',
+  );
+  const everything = [Buffer.from(zip['start.db']).toString('latin1'), inputs, ...changes].join(
+    '\n',
+  );
+  for (const secret of [
+    'Ada',
+    'Lane',
+    'Moss',
+    'Quill',
+    'ada@example.test',
+    'bea@example.test',
+    'M-1042',
+    '555 010 4477',
+    'pays at the gate',
+  ]) {
+    assert.ok(!everything.includes(secret), `${secret} is still in the export`);
+  }
+  assert.match(inputs, /"firstName":"Member","lastName":"\d{3}"/);
+
+  const same = await replayRecording(anonymized);
+  assert.equal(same.result, 'same', formatReport(same));
+  // Anonymizing again changes nothing.
+  assert.equal(anonymizeRecording(anonymized), anonymized);
+});
+
+test("a CSV import's body and a typed note are left out of the anonymized copy", async (t) => {
+  const bytes = await recordADay(t);
+  const changed = edited(bytes, (list) => {
+    list[1].body = { csv: 'first,last\nZed,Ultra\n', mode: 'add' };
+    list.push({ ...list.at(-1), seq: list.length + 1, kind: 'mark', text: 'Zed Ultra spun' });
+  });
+  const zip = unzipSync(anonymizeRecording(changed.bytes));
+  const text = new TextDecoder().decode(zip['inputs.jsonl']);
+  assert.ok(!text.includes('Zed'), text);
+  const lines = text
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.equal(lines[1].bodyRemoved, 'anonymized');
+  assert.equal(lines[1].body, undefined);
+  assert.equal(lines.at(-1).text, '(note left out when anonymized)');
+});
+
+test('the leak check refuses an export with a name left in a field it keeps', async (t) => {
+  const bytes = await recordADay(t);
+  const planted = edited(bytes, (list) => {
+    const input = list.find((i) => i.kind === 'request' && i.body?.carNumber === '4');
+    input.body.carModel = 'Ada Lane special';
+  });
+  assert.throws(
+    () => anonymizeRecording(planted.bytes),
+    (err) => err instanceof LeakError && /carModel/.test(err.message) && !/Ada/.test(err.message),
   );
 });
