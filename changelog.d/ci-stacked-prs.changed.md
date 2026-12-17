@@ -1,0 +1,1 @@
+- **CI:** checks run only on pull requests into `main`. A PR stacked on another PR's branch is checked once that one merges and it targets `main` (merge `main` into it then), instead of every PR in the stack rerunning everything each time `main` is merged up through it.
