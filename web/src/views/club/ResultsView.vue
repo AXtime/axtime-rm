@@ -139,9 +139,14 @@ const combinedFlat = computed(() =>
 const combinedGroups = computed(() => combinedClassGroups(combinedFound.value));
 
 // The combined board: this day's from day 2 on, day 2's on day 1 (its rows' "Combined: P3").
+const boardEventId = computed(() => boardEventOf(multiDay.value, event.value?.id));
+// Day 1 doesn't hear day 2's finishes on its own stream, so it also follows day 2's results.
+const { updatedAt: boardUpdatedAt } = useEventResults(
+  computed(() => (myDay.value === 1 ? boardEventId.value : null)),
+);
 const { board, reload: loadBoard } = useCombinedBoard(
-  computed(() => boardEventOf(multiDay.value, event.value?.id)),
-  updatedAt,
+  boardEventId,
+  computed(() => [updatedAt.value, boardUpdatedAt.value]),
 );
 const shownBoard = computed(() => (combinedDay.value ? board.value : null));
 const rowCombined = computed(() => combinedTexts(board.value, myDay.value));

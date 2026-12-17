@@ -16,6 +16,7 @@ import {
   linkCandidates,
   nextDate,
   nextDayDefaults,
+  splitRowsByDate,
 } from '../../../web/src/multiDay.js';
 
 test('nextDate moves one calendar day', () => {
@@ -330,4 +331,29 @@ test('groupDays puts the days of one multi-day event on one row, in day order', 
     rows.map((r) => (r.kind === 'event' ? r.event.id : [r.name, r.days.map((d) => d.id)])),
     [5, ['Weekend', [3, 4]], 1],
   );
+});
+
+test('splitRowsByDate keeps a weekend on one row, in the list of its last day', () => {
+  const e = (
+    /** @type {number} */ id,
+    /** @type {string} */ date,
+    /** @type {number | null} */ multiDayId = null,
+    /** @type {number} */ dayNumber = 0,
+  ) => ({ id, date, multiDayId, dayNumber, multiDayName: multiDayId ? 'Weekend' : null });
+  const events = [
+    e(1, '2026-05-01'),
+    e(2, '2026-05-09', 7, 1),
+    e(3, '2026-05-10', 7, 2),
+    e(4, '2026-05-20'),
+    e(5, '2026-04-01'),
+  ];
+  const ids = (/** @type {any[]} */ rows) =>
+    rows.map((r) => (r.kind === 'event' ? r.event.id : r.days.map((/** @type {any} */ d) => d.id)));
+  // Today is the weekend's second day: the whole weekend is still coming up.
+  const now = splitRowsByDate(events, '2026-05-10');
+  assert.deepEqual(ids(now.upcoming), [[2, 3], 4]);
+  assert.deepEqual(ids(now.past), [1, 5]);
+  const later = splitRowsByDate(events, '2026-05-15');
+  assert.deepEqual(ids(later.upcoming), [4]);
+  assert.deepEqual(ids(later.past), [[2, 3], 1, 5]);
 });

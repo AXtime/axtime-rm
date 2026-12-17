@@ -143,6 +143,16 @@ const groups = computed(() => classGroups(results.value));
 /** @type {import('vue').Ref<string | null>} */
 const shownClass = ref(null);
 const shownGroup = computed(() => groups.value.find((g) => g.key === shownClass.value) ?? null);
+/** Class buttons: today's classes, and on day 2+ also classes only earlier days' drivers are in. */
+const classButtons = computed(() => {
+  const today = groups.value.map((g) => ({ key: g.key, label: g.label, count: g.drivers.length }));
+  if (!combinedDay.value || !board.value) return today;
+  const known = new Set(today.map((g) => g.key));
+  const extra = combinedClassGroups(board.value.lines)
+    .filter((g) => !known.has(g.key))
+    .map((g) => ({ key: g.key, label: g.key, count: g.lines.length }));
+  return [...today, ...extra];
+});
 /** Today's standings or the combined ones, in the class dialog of day 2 and later. */
 const classView = ref('today');
 const CLASS_VIEWS = [
@@ -304,17 +314,17 @@ watch(() => route.params.id, load);
           <section class="card side-card" aria-labelledby="classes-title">
             <h2 id="classes-title">Class standings</h2>
             <div class="class-list" data-testid="announcer-classes">
-              <button v-for="g in groups" :key="g.key" class="btn" type="button" @click="shownClass = g.key">
-                {{ g.label }} <span class="muted small">({{ g.drivers.length }})</span>
+              <button v-for="g in classButtons" :key="g.key" class="btn" type="button" @click="shownClass = g.key">
+                {{ g.label }} <span class="muted small">({{ g.count }})</span>
               </button>
             </div>
           </section>
         </aside>
       </div>
 
-      <AppDialog v-model:open="classOpen" :title="shownGroup ? `${shownGroup.label} standings` : 'Class standings'">
-        <FilterChips v-if="combinedDay" v-model="classView" class="view-switch" :options="CLASS_VIEWS" label="Standings" data-testid="class-view" />
-        <template v-if="combinedDay && classView === 'combined'">
+      <AppDialog v-model:open="classOpen" :title="shownGroup ? `${shownGroup.label} standings` : shownClass ? `${shownClass} standings` : 'Class standings'">
+        <FilterChips v-if="combinedDay && shownGroup" v-model="classView" class="view-switch" :options="CLASS_VIEWS" label="Standings" data-testid="class-view" />
+        <template v-if="combinedDay && (classView === 'combined' || !shownGroup)">
           <p v-if="!board" class="muted">Loading combined results…</p>
           <p v-else-if="!shownCombined" class="muted">No combined results in this class yet.</p>
           <CombinedTable

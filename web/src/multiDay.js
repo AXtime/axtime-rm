@@ -353,3 +353,29 @@ export function groupDays(events) {
   }
   return rows;
 }
+
+/**
+ * A club's events as list rows, split into coming up and past, with the days of one multi-day
+ * event on one row in whichever list its last day is in (a weekend that started yesterday is
+ * still coming up). Coming up: soonest first; past: latest first.
+ * @template {{ id: number, date: string, multiDayId: number | null, dayNumber: number, multiDayName?: string | null }} E
+ * @param {readonly E[]} events
+ * @param {string} today YYYY-MM-DD, local
+ */
+export function splitRowsByDate(events, today) {
+  const rows = groupDays([...events].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id));
+  /** @param {EventRow<E>} r */
+  const first = (r) => (r.kind === 'event' ? r.event.date : r.days[0].date);
+  /** @param {EventRow<E>} r */
+  const last = (r) =>
+    r.kind === 'event'
+      ? r.event.date
+      : (r.days
+          .map((d) => d.date)
+          .sort()
+          .at(-1) ?? '');
+  return {
+    upcoming: rows.filter((r) => last(r) >= today).sort((a, b) => first(a).localeCompare(first(b))),
+    past: rows.filter((r) => last(r) < today).sort((a, b) => last(b).localeCompare(last(a))),
+  };
+}

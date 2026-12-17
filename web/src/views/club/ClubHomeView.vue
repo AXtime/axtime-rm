@@ -20,9 +20,9 @@ import { FEATURED_LABELS, featuredEvent, screenCards } from '../../clubHome.js';
 import EmptyState from '../../components/EmptyState.vue';
 import LiveBanner from '../../components/LiveBanner.vue';
 import { useEventResults } from '../../composables/useEventResults.js';
-import { formatEventDate, splitByDate } from '../../eventForm.js';
+import { formatEventDate } from '../../eventForm.js';
 import { localDate } from '../../memberForm.js';
-import { groupDays } from '../../multiDay.js';
+import { splitRowsByDate } from '../../multiDay.js';
 import { useConnectionStatus } from '../../realtime/socket.js';
 import { bestText, loadStarred, paxOrder, statCards } from '../../results.js';
 import { useAuthStore } from '../../stores/auth.js';
@@ -61,13 +61,12 @@ const seasons = ref([]);
 const showAllPast = ref(false);
 const PAST_SHOWN = 5;
 const today = localDate(new Date());
-const byDate = computed(() => splitByDate(events.value, today));
-const pastShown = computed(() =>
+// The days of a multi-day event share one row (phase-14 P14.5b), in the list of its last day.
+const byDate = computed(() => splitRowsByDate(events.value, today));
+const upcomingRows = computed(() => byDate.value.upcoming);
+const pastRows = computed(() =>
   showAllPast.value ? byDate.value.past : byDate.value.past.slice(0, PAST_SHOWN),
 );
-// The days of a multi-day event share one row (phase-14 P14.5b).
-const upcomingRows = computed(() => groupDays(byDate.value.upcoming));
-const pastRows = computed(() => groupDays(pastShown.value));
 /** "Sat 4 Apr – Sun 5 Apr" for a row of days. @param {import('../../api/events.js').Event[]} days */
 const daysDateText = (days) => {
   const dates = days.map((d) => d.date).sort();
