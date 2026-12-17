@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The database side of event-day recordings (phase-17 P17.2): the trimmed copy of the database
+// a recording starts from (`start.db`), and the rows the results digest is made of.
+
+import { rmSync } from 'node:fs';
+import { snapshotDatabase } from '../backup.js';
+import { openDatabase } from '../sqlite.js';
+
+/**
+ * What a recording's `start.db` does with each table (phase-17 "The recording file"):
+ * - `keep`: copied whole;
+ * - `trim`: only the rows of the recorded event (and the other days of its multi-day event),
+ *   its club and season, and the members its entries name;
+ * - `empty`: no rows. Users, sessions, PIN hashes, keys, the change log, sync state and photos
+ *   are never part of a recording.
+ * A table added by a later migration must be listed here, or the recordings test fails, so
+ * nothing new slips into recordings unnoticed.
+ * @type {Readonly<Record<string, 'keep' | 'trim' | 'empty'>>}
+ */
+export const RECORDING_TABLES = Object.freeze({
+  schema_migrations: 'keep',
+  sqlite_sequence: 'keep',
+  data_rev_seq: 'keep',
+
+  clubs: 'trim',
+  seasons: 'trim',
+  season_classes: 'trim',
+  season_points_table: 'trim',
+  multi_day_events: 'trim',
+  events: 'trim',
+  event_run_groups: 'trim',
+  event_class_run_groups: 'trim',
+  event_stats: 'trim',
+  participants: 'trim',
+  members: 'trim',
+  member_cars: 'trim',
+  runs: 'trim',
+  run_cone_hits: 'trim',
+  timer_events: 'trim',
+  worker_checkins: 'trim',
+  settings: 'trim',
+
+  audit_log: 'empty',
+  event_worker_pins: 'empty',
+  sessions: 'empty',
+  users: 'empty',
+  replica_log: 'empty',
+  sync_outbox: 'empty',
+  sync_state: 'empty',
+  sync_clubs: 'empty',
+  sync_links: 'empty',
+  sync_rm2_keys: 'empty',
+  msr_clubs: 'empty',
+  photos: 'empty',
+  photo_cars: 'empty',
+  photo_blocks: 'empty',
+  photo_backup_removals: 'empty',
+});
+
+/**
+ * Settings a replay needs: the timer settings (shared and per computer, `hardware@<install>`)
+ * and which club is the demo club. Everything else (sync epochs, live URLs, the USB folder) is
+ * about this computer or the live site, not the event.
+ */
+const KEPT_SETTINGS_SQL = "key NOT IN ('hardware', 'demo') AND key NOT LIKE 'hardware@%'";
+
+/** Each `trim` table's DELETE, in an order where every rule only reads tables already trimmed. */
+const TRIM_STEPS = [
+  // The recorded event, plus the other days of its multi-day event (combined results need them).
+  `DELETE FROM events WHERE id != :eventId AND (
+     multi_day_id IS NULL
+     OR multi_day_id IS NOT (SELECT multi_day_id FROM events WHERE id = :eventId))`,
+  'DELETE FROM clubs WHERE id NOT IN (SELECT club_id FROM events)',
+  `DELETE FROM seasons WHERE id NOT IN (SELECT season_id FROM events)
+     AND id NOT IN (SELECT season_id FROM multi_day_events
+                    WHERE id IN (SELECT multi_day_id FROM events))`,
+  'DELETE FROM season_classes WHERE season_id NOT IN (SELECT id FROM seasons)',
+  'DELETE FROM season_points_table WHERE season_id NOT IN (SELECT id FROM seasons)',
+  `DELETE FROM multi_day_events
+     WHERE id NOT IN (SELECT multi_day_id FROM events WHERE multi_day_id IS NOT NULL)`,
+  'DELETE FROM event_run_groups WHERE event_id NOT IN (SELECT id FROM events)',
+  'DELETE FROM event_class_run_groups WHERE event_id NOT IN (SELECT id FROM events)',
+  'DELETE FROM event_stats WHERE event_id NOT IN (SELECT id FROM events)',
+  'DELETE FROM participants WHERE event_id NOT IN (SELECT id FROM events)',
+  `DELETE FROM members
+     WHERE id NOT IN (SELECT member_id FROM participants WHERE member_id IS NOT NULL)`,
+  'DELETE FROM member_cars WHERE member_id NOT IN (SELECT id FROM members)',
+  'DELETE FROM runs WHERE event_id NOT IN (SELECT id FROM events)',
+  'DELETE FROM run_cone_hits WHERE run_id NOT IN (SELECT id FROM runs)',
+  'DELETE FROM timer_events WHERE event_id NOT IN (SELECT id FROM events)',
+  'DELETE FROM worker_checkins WHERE event_id NOT IN (SELECT id FROM events)',
+  `DELETE FROM settings WHERE ${KEPT_SETTINGS_SQL}`,
+  // Photos aren't in a recording, so nothing may point at one.
+  'UPDATE participants SET vehicle_photo_id = NULL WHERE vehicle_photo_id IS NOT NULL',
+  'UPDATE member_cars SET photo_id = NULL WHERE photo_id IS NOT NULL',
+];
+
+/**
+ * Writes the trimmed copy of the database a recording of `eventId` starts from: a consistent
+ * snapshot (`VACUUM INTO`, so timing carries on meanwhile), then every row outside the event
+ * removed as `RECORDING_TABLES` says, then `VACUUM` so removed rows don't stay behind in free
+ * pages. Triggers stay (a replay needs them); the outbox rows they write while trimming are
+ * removed with the rest.
+ * @param {import('../sqlite.js').Db} db The live database.
+ * @param {number} eventId
+ * @param {string} file Where to write it; must not exist. Removed again if trimming fails.
+ */
+export function snapshotEvent(db, eventId, file) {
+  snapshotDatabase(db, file);
+  /** @type {import('../sqlite.js').Db | undefined} */
+  let copy;
+  try {
+    // A copy: rollback journal (one file to zip) and foreign keys off, so a DELETE never
+    // cascades into rows the rules below keep.
+    copy = openDatabase(file, { copy: true });
+    const target = copy;
+    target.transaction(() => {
+      for (const sql of TRIM_STEPS)
+        target.prepare(sql).run(sql.includes(':eventId') ? { eventId } : {});
+      for (const [table, rule] of Object.entries(RECORDING_TABLES)) {
+        if (rule === 'empty') target.prepare(`DELETE FROM ${table}`).run();
+      }
+    });
+    copy.exec('VACUUM');
+    copy.close();
+  } catch (err) {
+    try {
+      copy?.close();
+    } catch {
+      // Already closed.
+    }
+    rmSync(file, { force: true });
+    throw err;
+  }
+}
+
+/**
+ * @typedef {{
+ *   id: number, carNumber: string, className: string, paxClass: string, paxIndexE4: number,
+ *   runGroup: string | null, checkedIn: boolean, teched: boolean, bestMs: number,
+ *   bestPaxMs: number, rankOverall: number, rankPax: number, rankClass: number,
+ *   classPointsE3: number, paxPointsE3: number, combinedMs: number | null,
+ *   combinedPaxMs: number | null, rankCombinedOverall: number | null,
+ *   rankCombinedPax: number | null, rankCombinedClass: number | null,
+ * }} DigestEntryRow
+ * @typedef {{
+ *   participantId: number, runNumber: number, driverRunNumber: number, session: number,
+ *   status: 'Q' | 'F', rawMs: number, cones: number, penalty: string, totalMs: number,
+ *   paxMs: number,
+ * }} DigestRunRow
+ */
+
+/** @param {unknown} v */
+const numOrNull = (v) => (v == null ? null : Number(v));
+
+/** @param {import('../sqlite.js').Db} db */
+export function recordingsRepo(db) {
+  return {
+    /**
+     * What the results digest (domain/recording/digest.js) is made of, for one event. The run
+     * group is given by name, since ids differ between a recording and its replay.
+     * @param {number} eventId
+     * @returns {{ entries: DigestEntryRow[], runs: DigestRunRow[] }}
+     */
+    digestRows(eventId) {
+      const entries = db
+        .prepare(
+          `SELECT p.id, p.car_number, p.class_name, p.pax_class, p.pax_index_e4, g.name AS run_group,
+             p.checked_in, p.teched, p.best_ms, p.best_pax_ms, p.rank_overall, p.rank_pax,
+             p.rank_class, p.class_points_e3, p.pax_points_e3, p.combined_ms, p.combined_pax_ms,
+             p.rank_combined_overall, p.rank_combined_pax, p.rank_combined_class
+           FROM participants p LEFT JOIN event_run_groups g ON g.id = p.run_group_id
+           WHERE p.event_id = ? ORDER BY p.id`,
+        )
+        .all(eventId)
+        .map((r) => ({
+          id: Number(r.id),
+          carNumber: String(r.car_number),
+          className: String(r.class_name),
+          paxClass: String(r.pax_class),
+          paxIndexE4: Number(r.pax_index_e4),
+          runGroup: r.run_group == null ? null : String(r.run_group),
+          checkedIn: Boolean(r.checked_in),
+          teched: Boolean(r.teched),
+          bestMs: Number(r.best_ms),
+          bestPaxMs: Number(r.best_pax_ms),
+          rankOverall: Number(r.rank_overall),
+          rankPax: Number(r.rank_pax),
+          rankClass: Number(r.rank_class),
+          classPointsE3: Number(r.class_points_e3),
+          paxPointsE3: Number(r.pax_points_e3),
+          combinedMs: numOrNull(r.combined_ms),
+          combinedPaxMs: numOrNull(r.combined_pax_ms),
+          rankCombinedOverall: numOrNull(r.rank_combined_overall),
+          rankCombinedPax: numOrNull(r.rank_combined_pax),
+          rankCombinedClass: numOrNull(r.rank_combined_class),
+        }));
+      const runs = db
+        .prepare(
+          `SELECT participant_id, run_number, driver_run_number, session, status, raw_ms, cones,
+             penalty, total_ms, pax_ms
+           FROM runs WHERE event_id = ? ORDER BY run_number, id`,
+        )
+        .all(eventId)
+        .map((r) => ({
+          participantId: Number(r.participant_id),
+          runNumber: Number(r.run_number),
+          driverRunNumber: Number(r.driver_run_number),
+          session: Number(r.session),
+          status: /** @type {'Q' | 'F'} */ (String(r.status)),
+          rawMs: Number(r.raw_ms),
+          cones: Number(r.cones),
+          penalty: String(r.penalty),
+          totalMs: Number(r.total_ms),
+          paxMs: Number(r.pax_ms),
+        }));
+      return { entries, runs };
+    },
+
+    /**
+     * Every table in the database, for the test that each one has a rule.
+     * @returns {string[]}
+     */
+    tableNames() {
+      return db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all()
+        .map((r) => String(r.name));
+    },
+  };
+}
