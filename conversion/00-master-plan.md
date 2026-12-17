@@ -277,7 +277,8 @@ Analysis: the whole tail is two finishes (9 and 45), whose standings reached all
 | Server CPU / RSS / event loop | 21% average (50% peak) of one core, 167 MB, p99 76 ms (max 129 ms) | pass |
 | Dropped / missed / failed | 0 / 0 / 0 | pass |
 
-The same two reordering finishes (9 and 45, the bench sends the same times on a fresh server) now reach the phones in 435 and 552 ms at worst instead of about 1.5 s. The Pi 4 on an SD card handles 150 phones, three times the realistic 50, within every target. 
+The same two reordering finishes (9 and 45, the bench sends the same times on a fresh server) now reach the phones in 435 and 552 ms at worst instead of about 1.5 s. The Pi 4 on an SD card handles 150 phones, three times the realistic 50, within every target.
+
 **Recheck on 3.0.0-alpha.6, 150 phones** (Chris, 17 December 2026, same Pi 4 on its SD card, the server from the `v3.0.0-alpha.6` source on Node 26.15.0, the client on an M4 Pro MacBook on Node 24.20.0 over Wi-Fi; `bench-load-server.js` defaults, a finish every 3 s for 180 s): **every target passes again.**
 
 | Measure | Result | Target |
