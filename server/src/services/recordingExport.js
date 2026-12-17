@@ -224,6 +224,9 @@ function latinText(bytes) {
   return text.match(/[\p{L}\p{N}@.' -]{5,}/gu) ?? [];
 }
 
+/** The files a recording holds. */
+const RECORDING_ENTRIES = new Set(['manifest.json', 'start.db', 'inputs.jsonl', 'end.json']);
+
 /**
  * Checks a recording that says it is anonymized (P17.7, before it becomes a test fixture): its
  * manifest says so, every table it holds has rules, and `notAnonymized` finds nothing.
@@ -252,9 +255,17 @@ export function checkAnonymized(bytes) {
       .map((l) => JSON.parse(l));
     /** @type {{ seq: number, table: string, row: Record<string, unknown> }[]} */
     const changes = [];
+    /** @type {string[]} */
+    const unruled = [];
     for (const input of inputs) {
       if (input.kind !== 'change') continue;
       for (const c of readChangeset(new Uint8Array(Buffer.from(input.changeset, 'base64')))) {
+        // Anonymizing refuses a change to a table it has no rule for, so one here wasn't made by
+        // it: its values can't be checked.
+        if (!ANONYMIZE_COLUMNS[c.table] || !columns[c.table]) {
+          unruled.push(`No anonymizing rule for a change to ${c.table} (input ${input.seq}).`);
+          continue;
+        }
         for (const values of [c.old, c.new]) {
           if (!values) continue;
           const names = columns[c.table] ?? [];
@@ -268,12 +279,16 @@ export function checkAnonymized(bytes) {
       }
     }
     const problems = notAnonymized({ rows, inputs, changes });
+    // Anything else in the zip wasn't checked, so it can't come along.
+    const extra = Object.keys(zip).filter((name) => !RECORDING_ENTRIES.has(name));
     return [
       // Anonymizing ends with a VACUUM: free pages left mean old values may still be in the file.
       ...(freePages > 0
         ? [`start.db has ${freePages} free pages where old values may remain.`]
         : []),
+      ...extra.map((name) => `Unexpected file in the recording: ${name}.`),
       ...uncovered.map((c) => `No anonymizing rule for ${c}.`),
+      ...unruled,
       ...[...new Set(problems.map((p) => p.replace(/\[\d+\]/g, '[]')))].map(
         (p) => `Not anonymized: ${p}`,
       ),

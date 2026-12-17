@@ -130,3 +130,27 @@ test('notAnonymized: rows with real-looking names or contact details are found',
     'startDb.worker_checkins[1].name',
   ]);
 });
+
+test('a file the check does not read, or a change to a table with no rule, is refused', async () => {
+  const { checkAnonymized } = await import('../../src/services/recordingExport.js');
+  const { DatabaseSync } = await import('node:sqlite');
+  const zip = unzipSync(demoDay());
+  zip['names.txt'] = strToU8('anyone');
+  assert.deepEqual(checkAnonymized(zipSync(zip)), ['Unexpected file in the recording: names.txt.']);
+
+  // A change made outside the anonymizer, to a table it has no rule for.
+  const scratch = new DatabaseSync(':memory:');
+  scratch.exec('CREATE TABLE secret_notes (id INTEGER PRIMARY KEY, text TEXT)');
+  const session = scratch.createSession();
+  scratch.prepare('INSERT INTO secret_notes (text) VALUES (?)').run('Ada Lane called');
+  const changeset = Buffer.from(session.changeset()).toString('base64');
+  scratch.close();
+  const withChange = edited({
+    inputs: (list) => {
+      list.push({ kind: 'change', seq: 9999, at: list.at(-1).at, changeset, check: null });
+    },
+  });
+  assert.deepEqual(checkAnonymized(withChange), [
+    'No anonymizing rule for a change to secret_notes (input 9999).',
+  ]);
+});

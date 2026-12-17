@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { formatReport, replayRecording } from '../src/replay/replayRecording.js';
@@ -22,7 +23,7 @@ test('there is at least one recording fixture', () => {
 
 for (const name of files) {
   test(`recording ${name} is anonymized and replays the same`, async () => {
-    const bytes = new Uint8Array(readFileSync(new URL(name, `file://${FIXTURES}`)));
+    const bytes = new Uint8Array(readFileSync(path.join(FIXTURES, name)));
     assert.deepEqual(checkAnonymized(bytes), []);
     const report = await replayRecording(bytes);
     assert.equal(report.result, 'same', formatReport(report));
