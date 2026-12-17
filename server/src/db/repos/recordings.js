@@ -102,7 +102,8 @@ const TRIM_STEPS = [
  * Every row of a recording's `start.db`, read only (P17.7: checking that an imported recording
  * really is anonymized), with each table's columns in order.
  * @param {string} file
- * @returns {{ rows: Record<string, Record<string, unknown>[]>, columns: Record<string, string[]> }}
+ * @returns {{ rows: Record<string, Record<string, unknown>[]>, columns: Record<string, string[]>, freePages: number }}
+ *   `freePages`: pages a VACUUM would have cleared, where old values can linger.
  */
 export function snapshotRows(file) {
   const copy = openDatabase(file, { readOnly: true });
@@ -119,13 +120,16 @@ export function snapshotRows(file) {
     /** @type {Record<string, Record<string, unknown>[]>} */
     const rows = {};
     for (const t of tables) {
+      // The names come from a file someone sent: quoted, so an odd one can't break the SQL.
+      const quoted = `"${t.replaceAll('"', '""')}"`;
       columns[t] = copy.raw
-        .prepare(`PRAGMA table_info(${t})`)
+        .prepare(`PRAGMA table_info(${quoted})`)
         .all()
         .map((c) => String(c.name));
-      rows[t] = copy.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all();
+      rows[t] = copy.prepare(`SELECT * FROM ${quoted} ORDER BY rowid`).all();
     }
-    return { rows, columns };
+    const freePages = Number(copy.raw.prepare('PRAGMA freelist_count').get()?.freelist_count ?? 0);
+    return { rows, columns, freePages };
   } finally {
     copy.close();
   }

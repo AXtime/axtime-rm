@@ -82,7 +82,7 @@ export async function importRecording({ input, name, refresh, out }) {
   return { file, inputs: inputs.length, bytes: bytes.length };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   try {
     const done = await importRecording(parseCommand(process.argv.slice(2)));
     console.log(

@@ -177,7 +177,7 @@ export async function makeDemoRecording({ cars = 24, seed = 20261217 } = {}) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   const { values } = parseArgs({
     options: {
       out: { type: 'string', default: path.join(tmpdir(), 'demo-day.axtrec') },

@@ -243,7 +243,7 @@ export function checkAnonymized(bytes) {
   try {
     const file = path.join(dir, 'start.db');
     writeFileSync(file, zip['start.db']);
-    const { rows, columns } = snapshotRows(file);
+    const { rows, columns, freePages } = snapshotRows(file);
     const uncovered = uncoveredColumns(columns, rows);
     const inputs = new TextDecoder()
       .decode(zip['inputs.jsonl'] ?? new Uint8Array())
@@ -269,6 +269,10 @@ export function checkAnonymized(bytes) {
     }
     const problems = notAnonymized({ rows, inputs, changes });
     return [
+      // Anonymizing ends with a VACUUM: free pages left mean old values may still be in the file.
+      ...(freePages > 0
+        ? [`start.db has ${freePages} free pages where old values may remain.`]
+        : []),
       ...uncovered.map((c) => `No anonymizing rule for ${c}.`),
       ...[...new Set(problems.map((p) => p.replace(/\[\d+\]/g, '[]')))].map(
         (p) => `Not anonymized: ${p}`,
