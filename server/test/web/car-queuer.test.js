@@ -2,15 +2,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  asOrder,
   availableEntries,
   insertionAfterAdd,
   insertionOptions,
   keepInsertion,
   keyAction,
+  markerIndex,
   matchesFor,
   moveInQueue,
   moveInsertion,
   moveToIndex,
+  queueDelta,
+  returnMatch,
+  shownAs,
+  splitQueue,
   textAfterAdd,
 } from '../../../web/src/carQueuer.js';
 
@@ -203,4 +209,59 @@ test('moveToIndex drops a dragged car at its new place, or says nothing moved', 
   assert.deepEqual(moveToIndex(queue, 12, -5), [12, 10, 11, 13]);
   assert.equal(moveToIndex(queue, 11, 1), null);
   assert.equal(moveToIndex(queue, 99, 0), null);
+});
+
+test('returnMatch queues the one driver a number names, or nobody when it could be several', () => {
+  const five = entry(1, '5');
+  const fiftyOne = entry(2, '51');
+  const twelve = entry(3, '12');
+  const fifteen = entry(4, '15');
+  assert.equal(returnMatch([five, fiftyOne], '5'), five, 'exact beats starts-with');
+  assert.equal(returnMatch([fiftyOne], '5'), fiftyOne, 'the only match');
+  assert.equal(returnMatch([twelve, fifteen], '1'), null, 'anyone’s guess');
+  assert.equal(returnMatch([five, entry(5, '5')], '5'), null, 'two drivers share the number');
+  assert.equal(returnMatch([five], '  '), null, 'nothing typed');
+  const sevenA = entry(6, '7A');
+  assert.equal(returnMatch([sevenA], '7a'), sevenA, 'letters in a number, any case');
+  assert.equal(returnMatch([], '9'), null);
+});
+
+test('the line order: stored values, screen order and moves that follow the screen', () => {
+  assert.equal(asOrder('back'), 'back');
+  assert.equal(asOrder('front'), 'front');
+  assert.equal(asOrder(null), 'front');
+  assert.equal(asOrder('sideways'), 'front');
+  const list = [1, 2, 3];
+  assert.deepEqual(shownAs(list, 'front'), [1, 2, 3]);
+  assert.deepEqual(shownAs(list, 'back'), [3, 2, 1]);
+  assert.deepEqual(list, [1, 2, 3], 'not changed');
+  assert.equal(queueDelta(-1, 'front'), -1);
+  assert.equal(queueDelta(1, 'front'), 1);
+  assert.equal(queueDelta(-1, 'back'), 1, 'up the screen is toward the back');
+  assert.equal(queueDelta(1, 'back'), -1);
+});
+
+test('splitQueue puts the cars on course apart from the line behind them', () => {
+  assert.deepEqual(splitQueue([1, 2, 3, 4], 2), { onCourse: [1, 2], line: [3, 4] });
+  assert.deepEqual(splitQueue([1, 2], 0), { onCourse: [], line: [1, 2] });
+  assert.deepEqual(splitQueue([1, 2], 5), { onCourse: [1, 2], line: [] });
+  assert.deepEqual(splitQueue([1, 2], -1), { onCourse: [], line: [1, 2] });
+});
+
+test('markerIndex places "New cars go here" among the line rows as shown', () => {
+  // Cars 10 and 11 on course; 12, 13, 14 in line.
+  const queue = [10, 11, 12, 13, 14].map((id) => queued(id, entry(id, String(id))));
+  // Front on top: rows 12, 13, 14.
+  assert.equal(markerIndex(queue, 2, null, 'front'), 3, 'last in line: under 14');
+  assert.equal(markerIndex(queue, 2, 0, 'front'), 0, 'start line: above 12');
+  assert.equal(markerIndex(queue, 2, 11, 'front'), 0, 'after the last car on course');
+  assert.equal(markerIndex(queue, 2, 10, 'front'), 0, 'after an earlier car on course');
+  assert.equal(markerIndex(queue, 2, 12, 'front'), 1, 'after 12');
+  // Back on top: rows 14, 13, 12.
+  assert.equal(markerIndex(queue, 2, null, 'back'), 0, 'last in line: above 14');
+  assert.equal(markerIndex(queue, 2, 0, 'back'), 3, 'start line: under 12');
+  assert.equal(markerIndex(queue, 2, 12, 'back'), 2, 'after 12: between 13 and 12');
+  assert.equal(markerIndex(queue, 2, 13, 'back'), 1, 'after 13: between 14 and 13');
+  // A car added here that the stream hasn't shown yet.
+  assert.equal(markerIndex(queue, 2, 99, 'front'), -1);
 });
