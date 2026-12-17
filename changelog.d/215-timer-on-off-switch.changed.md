@@ -1,1 +1,0 @@
-- **Timing hardware On/Off:** the timer's connection form (Server settings and the Hardware page) starts with one **On / Off** switch instead of the "Use timing hardware" box, and Off hides the interface, port, speed and scoreboard (kept for next time). The save button says **Save** when it turns the timer off.

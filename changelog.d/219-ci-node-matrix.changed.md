@@ -1,1 +1,0 @@
-- **CI:** checks run on Node 26 on every OS and on Node 24 (the minimum) only on Linux: 5 jobs instead of 8, so fewer runs wait on scarce macOS runners. Test servers keep idle connections open and wait longer for the USB backup writer, which made some tests fail at random on slow Windows runners.
