@@ -100,3 +100,17 @@ test('pruning removes old lines, then the oldest until the log fits', () => {
   assert.equal(left[0].at, 1000 + 4999);
   db.close();
 });
+
+test('pruning by size removes the oldest by time, not by when they were saved', () => {
+  const { db, repo } = open();
+  // A counted minute is saved after newer lines: its id is higher, its time older.
+  repo.insertMany(Array.from({ length: 2000 }, (_, i) => entry({ at: 10_000 + i })));
+  repo.insertMany(Array.from({ length: 2000 }, (_, i) => entry({ at: 1 + i })));
+  const before = repo.usedBytes();
+  repo.prune({ olderThan: 0, maxBytes: Math.floor(before / 2) });
+  const left = repo.list({ limit: 10_000 });
+  assert.equal(left[0].at, 10_000 + 1999, 'the newest stay');
+  const newer = left.filter((r) => r.at >= 10_000).length;
+  const older = left.length - newer;
+  assert.ok(older === 0 || newer === 2000, 'no newer line goes while an older one stays');
+});

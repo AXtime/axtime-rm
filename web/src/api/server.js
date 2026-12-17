@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { del, get, post } from './client.js';
+import { del, download, get, post } from './client.js';
 
 /**
  * @typedef {import('../../../server/src/domain/updates/steps.js').InstallInfo} InstallInfo
@@ -110,8 +110,19 @@ function activityQuery(filter) {
 export const listActivity = (filter) => get(`/activity${activityQuery({ ...filter })}`);
 
 /**
- * Where the CSV download of these lines is.
+ * Downloads these lines as CSV; `truncated` is the line count when there were more.
  * @param {ActivityFilter & { ip?: boolean }} filter
  */
-export const activityCsvUrl = ({ beforeAt: _at, beforeId: _page, limit: _limit, ...filter }) =>
-  `/api/v1/activity.csv${activityQuery({ ...filter })}`;
+export const downloadActivityCsv = async ({
+  beforeAt: _at,
+  beforeId: _page,
+  limit: _limit,
+  ...filter
+}) => {
+  const file = await download(
+    `/activity.csv${activityQuery({ ...filter })}`,
+    'axtime-activity.csv',
+  );
+  const cut = Number(file.headers.get('x-axtime-truncated') ?? 0);
+  return { blob: file.blob, fileName: file.fileName, truncated: cut > 0 ? cut : null };
+};

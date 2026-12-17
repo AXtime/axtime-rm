@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import compression from 'compression';
 import express from 'express';
-import { activityRouter, captureActivity } from './api/activity.js';
+import { activityRouter, activityUnavailable, captureActivity } from './api/activity.js';
 import { authRouter } from './api/auth.js';
 import { backupsRouter } from './api/backups.js';
 import { classRunGroupsRouter } from './api/classRunGroups.js';
@@ -346,6 +346,7 @@ export function createApp({
     }
     if (backups) api.use(backupsRouter({ db, backups }));
     if (activity) api.use(activityRouter({ activity }));
+    else api.use(activityUnavailable());
     if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
     if (sync && syncSender) {
