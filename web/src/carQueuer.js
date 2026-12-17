@@ -127,7 +127,7 @@ export function matchesFor(entries, queue, text) {
  * The places a new car can go, in queue order: the start line, after each car in line but the
  * last, and last in line (which is also "after the last car"). Cars on course are at the front of
  * the queue, and a new car never goes in among or ahead of them: the next finish would be given to
- * it. So with cars on course the start line means right behind them (see `afterRunIdFor`).
+ * it. The start line (0) is right behind them; the server places it, so it can't race a start.
  * @param {readonly QueueItem[]} queue
  * @param {number} [onCourseCount] How many cars at the front of the queue are on course.
  * @returns {{ at: InsertAt, label: string }[]}
@@ -139,21 +139,6 @@ export function insertionOptions(queue, onCourseCount = 0) {
     ...line.slice(0, -1).map((q) => ({ at: q.id, label: `After #${q.driver.carNumber}` })),
     { at: null, label: 'Last in line' },
   ];
-}
-
-/**
- * The API's `afterRunId` for an insertion point: the start line is "after the last car on course"
- * while cars are on course, so the new car doesn't take a finish meant for one of them.
- * `undefined` for last in line (leave it out).
- * @param {readonly QueueItem[]} queue
- * @param {InsertAt} at
- * @param {number} [onCourseCount]
- * @returns {number | undefined}
- */
-export function afterRunIdFor(queue, at, onCourseCount = 0) {
-  if (at === null) return undefined;
-  const { onCourse } = splitQueue(queue, onCourseCount);
-  return at === 0 && onCourse.length > 0 ? onCourse[onCourse.length - 1].id : at;
 }
 
 /**

@@ -26,7 +26,6 @@ import * as eventsApi from '../../api/events.js';
 import * as participantsApi from '../../api/participants.js';
 import * as timingApi from '../../api/timing.js';
 import {
-  afterRunIdFor,
   asOrder,
   insertionAfterAdd,
   insertionOptions,
@@ -160,7 +159,15 @@ function storage() {
   }
 }
 /** Which end of the line is on top, kept on this device. */
-const order = ref(/** @type {QueueOrder} */ (asOrder(storage()?.getItem(ORDER_KEY))));
+/** @returns {string | null} */
+function storedOrder() {
+  try {
+    return storage()?.getItem(ORDER_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+const order = ref(/** @type {QueueOrder} */ (asOrder(storedOrder())));
 watch(order, (value) => {
   try {
     storage()?.setItem(ORDER_KEY, value);
@@ -458,9 +465,8 @@ async function add(entry, { scanned = false, override = false, grouped = false }
   }
   busy.value = true;
   const at = keepInsertion(queue.value, insertAt.value, pendingIds.value, onCourse.value.length);
-  const afterRunId = afterRunIdFor(queue.value, at, onCourse.value.length);
   const where = {
-    ...(afterRunId === undefined ? {} : { afterRunId }),
+    ...(at === null ? {} : { afterRunId: at }),
     ...(override ? { override } : {}),
   };
   /** @type {unknown} */
@@ -924,9 +930,9 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
                     On course <RunningClock :start="start" :offset="clockOffset" /> · {{ item.driver.className }}<template v-if="item.driver.carColor"> · <CarColor :color="item.driver.carColor" /></template><template v-if="item.driverRunNumber"> · run {{ item.driverRunNumber }}</template>
                   </span>
                 </span>
-                <button class="icon-btn" type="button" :aria-label="`Take #${item.driver.carNumber} out of the queue`" @click="remove(item)">
-                  <Trash2 :size="18" aria-hidden="true" />
-                </button>
+                <!-- No remove here: a car that has started leaves the course on the Time Keeper's
+                     screen, which takes its start too (taking it out of the queue would leave the
+                     start for the next car's finish). -->
               </li>
             </ol>
             <p v-if="live && parts.onCourse.length === 0" class="muted small">No cars on course.</p>

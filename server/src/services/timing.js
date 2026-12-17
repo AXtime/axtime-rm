@@ -412,9 +412,11 @@ export function createTimingService({ db, hub, clock = Date.now }) {
     let opArgs = args;
     // Reset finish undoes a real finish, never a car that left the course.
     if (name === 'resetFinish') opArgs = { ...args, exclude: chrono.leftCourseRunIds(eventId) };
-    // Who may be queued is the event's setting, read in the same transaction as the add.
+    // Who may be queued is the event's setting, read in the same transaction as the add, and the
+    // front of the line is behind the cars on course as the timer has them now: a client's view of
+    // the queue and of the starts come on two streams and can disagree for a moment.
     if (name === 'queueAdd' || name === 'queueAddUnknown') {
-      opArgs = { ...args, check: event.queueCheck };
+      opArgs = { ...args, check: event.queueCheck, onCourse: chrono.get(eventId).onCourse.length };
     }
     if (name === 'finishNext' && args.rawMs === undefined) {
       const start = chrono.get(eventId).onCourse[0];

@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  afterRunIdFor,
   asOrder,
   availableEntries,
   insertionAfterAdd,
@@ -274,10 +273,6 @@ test('with cars on course, new cars never go in among or ahead of them', () => {
     insertionOptions(queue, 2).map((o) => o.at),
     [0, 12, 13, null],
   );
-  assert.equal(afterRunIdFor(queue, 0, 2), 11, 'the start line is right behind the cars on course');
-  assert.equal(afterRunIdFor(queue, 0, 0), 0, 'nothing on course: the front of the queue');
-  assert.equal(afterRunIdFor(queue, 12, 2), 12);
-  assert.equal(afterRunIdFor(queue, null, 2), undefined);
   assert.equal(keepInsertion(queue, 11, undefined, 2), 0, 'a car that started: the start line');
   assert.equal(keepInsertion(queue, 12, undefined, 2), 12);
   assert.equal(moveInsertion(queue, 12, -1, 2), 0);

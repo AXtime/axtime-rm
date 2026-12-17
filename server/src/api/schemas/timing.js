@@ -28,7 +28,8 @@ const Stamp = v.optional(v.pipe(v.string(), v.maxLength(20)));
 
 /**
  * Queue a car: by entry, by car number, or as an unknown car. `afterRunId` 0 puts it at the
- * front, an id after that queued car, nothing at the end. `override` queues a car the event's
+ * front (the next car to run, behind any cars on course), an id after that queued car, nothing at
+ * the end. `override` queues a car the event's
  * queue check refuses (not registered, checked in or teched); only timing roles may send it.
  */
 const QueueWhere = {

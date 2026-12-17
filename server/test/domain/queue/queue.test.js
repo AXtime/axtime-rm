@@ -65,6 +65,23 @@ test('queueAdd at the front (afterRunId 0) and after a queued car', () => {
   ]);
 });
 
+test('queueAdd at the front goes behind the cars on course', () => {
+  // Queued: car 3, then car 4 (runs 3 and 4). One on course: car 5 goes between them.
+  const one = ok(queueAdd(event(), { carNumber: '5', session: 1, afterRunId: 0, onCourse: 1 }));
+  assert.deepEqual(order(one.state).slice(2), [
+    [3, 3, 'Q'],
+    [5, 4, 'Q'],
+    [4, 5, 'Q'],
+  ]);
+  // Every queued car on course (or more starts than cars): behind them all.
+  const all = ok(queueAdd(event(), { carNumber: '5', session: 1, afterRunId: 0, onCourse: 9 }));
+  assert.deepEqual(order(all.state).at(-1), [5, 5, 'Q']);
+  const unknown = ok(
+    queueAddUnknown(event(), { session: 1, runGroupId: 2, afterRunId: 0, onCourse: 1 }),
+  );
+  assert.deepEqual(order(unknown.state)[3][1], 4);
+});
+
 test('queueAdd at the front of an empty queue goes after the finished runs', () => {
   const state = { ...event(), runs: event().runs.slice(0, 2) };
   const r = ok(queueAdd(state, { carNumber: '5', session: 1, afterRunId: 0 }));

@@ -26,16 +26,22 @@ function checkRefusal(check, override, participant) {
 
 /**
  * Where a new car goes: the end of the line when `afterRunId` is left out, the front (the next car
- * to run) when it is 0, or right after a queued run.
+ * to run) when it is 0, or right after a queued run. Cars on course are the front of the queue, so
+ * "the next car to run" goes right behind them: ahead of them it would be given the next finish.
  * @param {readonly QueueRun[]} runs
  * @param {number | undefined} afterRunId
+ * @param {number} [onCourse] How many queued cars have started (the timer's starts).
  * @returns {number | Refusal} A run number to sort by (renumbered after).
  */
-function placeAt(runs, afterRunId) {
+function placeAt(runs, afterRunId, onCourse = 0) {
   const queue = queuedRuns(runs);
   const last = Math.max(0, ...runs.map((r) => r.runNumber));
   if (afterRunId === undefined) return last + 1;
-  if (afterRunId === 0) return queue.length > 0 ? queue[0].runNumber - 0.5 : last + 1;
+  if (afterRunId === 0) {
+    const started = Math.min(Math.max(0, onCourse), queue.length);
+    if (started > 0) return queue[started - 1].runNumber + 0.5;
+    return queue.length > 0 ? queue[0].runNumber - 0.5 : last + 1;
+  }
   const after = queue.find((r) => r.id === afterRunId);
   if (!after) return refuse('conflict', 'That car is no longer in the queue.');
   return after.runNumber + 0.5;
@@ -44,11 +50,11 @@ function placeAt(runs, afterRunId) {
 /**
  * @param {EventState} state
  * @param {QueueParticipant} participant
- * @param {{ session: number, afterRunId?: number }} at
+ * @param {{ session: number, afterRunId?: number, onCourse?: number }} at
  * @returns {{ ok: true, state: EventState, runId: number } | Refusal}
  */
-function addRun(state, participant, { session, afterRunId }) {
-  const runNumber = placeAt(state.runs, afterRunId);
+function addRun(state, participant, { session, afterRunId, onCourse }) {
+  const runNumber = placeAt(state.runs, afterRunId, onCourse);
   if (typeof runNumber !== 'number') return runNumber;
   /** @type {QueueRun} */
   const run = {
@@ -75,12 +81,13 @@ function addRun(state, participant, { session, afterRunId }) {
 /**
  * Queues a driver, found by participant id or car number. A driver can be in the queue once, and
  * must pass the event's queue check (`check`, off when left out) unless `override` is set.
+ * `onCourse` is how many queued cars have started, so the front (`afterRunId` 0) is behind them.
  * @param {EventState} state
- * @param {{ participantId?: number, carNumber?: string, session: number, afterRunId?: number, check?: QueueCheck, override?: boolean }} args
+ * @param {{ participantId?: number, carNumber?: string, session: number, afterRunId?: number, onCourse?: number, check?: QueueCheck, override?: boolean }} args
  */
 export function queueAdd(
   state,
-  { participantId, carNumber, session, afterRunId, check, override },
+  { participantId, carNumber, session, afterRunId, onCourse, check, override },
 ) {
   const matches =
     participantId !== undefined
@@ -97,7 +104,7 @@ export function queueAdd(
   }
   const refused = checkRefusal(check, override, participant);
   if (refused) return refused;
-  return addRun(state, participant, { session, afterRunId });
+  return addRun(state, participant, { session, afterRunId, onCourse });
 }
 
 /**
@@ -105,10 +112,13 @@ export function queueAdd(
  * be swapped for the right one later. Refused when the event only queues registered cars, unless
  * `override` is set.
  * @param {EventState} state
- * @param {{ session: number, runGroupId: number | null, afterRunId?: number, check?: QueueCheck, override?: boolean }} args
+ * @param {{ session: number, runGroupId: number | null, afterRunId?: number, onCourse?: number, check?: QueueCheck, override?: boolean }} args
  * @returns {{ ok: true, state: EventState, runId: number, participantId: number } | Refusal}
  */
-export function queueAddUnknown(state, { session, runGroupId, afterRunId, check, override }) {
+export function queueAddUnknown(
+  state,
+  { session, runGroupId, afterRunId, onCourse, check, override },
+) {
   const refused = checkRefusal(check, override, null);
   if (refused) return refused;
   /** @type {QueueParticipant} */
@@ -124,7 +134,7 @@ export function queueAddUnknown(state, { session, runGroupId, afterRunId, check,
   const added = addRun(
     { participants: [...state.participants, placeholder], runs: state.runs },
     placeholder,
-    { session, afterRunId },
+    { session, afterRunId, onCourse },
   );
   if (added.ok === false) return added;
   return { ...added, participantId: placeholder.id };
