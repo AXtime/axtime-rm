@@ -2,6 +2,10 @@
 # Single-executable build (phase-08 P8.1, ADR 001): build natively on each platform, smoke test
 # the executable, and keep it as an artifact for trying on real hardware (Pi, timing laptops).
 # The release workflow (P8.6) reuses the same two scripts.
+# Pull requests that touch the packaging build only the Linux x64 executable: that catches the
+# usual breaks (a file missing from the bundle, the CLI not starting). Every target is built after
+# each merge to main and on every release tag. For a change that may differ by platform (signing,
+# Windows services, launchd), run it on the branch first: Actions → Executables → Run workflow.
 name: Executables
 
 on:
@@ -30,6 +34,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: sea-${{ github.ref }}
+  # A newer push to a branch replaces its run; runs on main all finish, so every merge is built.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   sea:
     name: sea (${{ matrix.target }})
@@ -38,12 +47,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, target: linux-x64 }
-          - { os: ubuntu-24.04-arm, target: linux-arm64 }
-          - { os: windows-latest, target: win-x64 }
-          - { os: macos-latest, target: darwin-arm64 }
-          - { os: macos-15-intel, target: darwin-x64 }
+        # Pull requests: Linux x64 only. Pushes to main and manual runs: every target.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","target":"linux-x64"}]' || '[{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"windows-latest","target":"win-x64"},{"os":"macos-latest","target":"darwin-arm64"},{"os":"macos-15-intel","target":"darwin-x64"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
