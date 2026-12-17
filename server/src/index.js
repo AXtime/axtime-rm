@@ -9,6 +9,7 @@ import { limitsOf } from './auth/rateLimit.js';
 import { sessionStore } from './auth/sessions.js';
 import { ConfigError, loadConfig } from './config.js';
 import { defaultDataDir } from './dataDir.js';
+import { ACTIVITY_DB_FILE_NAME, openActivityDatabase } from './db/activity.js';
 import { changeLogOf } from './db/changeLog.js';
 import {
   schemaVersion as currentSchema,
@@ -33,6 +34,7 @@ import { serviceInstanceName, startMdns } from './mdns.js';
 import { GITHUB_REPO } from './project.js';
 import { createHub } from './realtime/hub.js';
 import { attachRealtime, connectStatusWatcher } from './realtime/index.js';
+import { createActivityLog } from './services/activity.js';
 import { createBackupService } from './services/backup.js';
 import { createCaptureSender } from './services/captureSend.js';
 import { createConnectInfo } from './services/connectInfo.js';
@@ -65,6 +67,8 @@ import { BUILD, VERSION } from './version.js';
  * @property {ReturnType<typeof createSyncSender>} syncSender Live sync (phase 10).
  * @property {ReturnType<typeof createLiveLink>} liveLink Linking clubs to live.axti.me (P10.7a).
  * @property {import('./services/photos.js').PhotoFiles} photoFiles Photo files (phase-13).
+ * @property {ReturnType<typeof createActivityLog> | null} activity The activity log (P17.1); null
+ *   when activity.db could not be opened.
  * @property {() => Promise<void>} stop Graceful shutdown.
  */
 
@@ -129,6 +133,17 @@ export async function startServer({
     throw err;
   }
   const openDb = db;
+
+  // The activity log (phase-17 P17.1) has its own file. RM runs without it if it can't be opened.
+  /** @type {import('./db/sqlite.js').Db | null} */
+  let activityDb = null;
+  try {
+    activityDb = openActivityDatabase(path.join(config.dataDir, ACTIVITY_DB_FILE_NAME));
+  } catch (err) {
+    log.warn('Cannot open the activity log; RM runs without it', { err });
+  }
+  const activity = activityDb ? createActivityLog({ db: activityDb, log }) : null;
+  activity?.start();
 
   // Expired sessions are only removed on use; sweep the rest hourly, with the old change log.
   const sessions = sessionStore(openDb);
@@ -385,6 +400,7 @@ export async function startServer({
       updatesEnabled: config.updatesEnabled,
     },
     photoFiles,
+    activity: activity ?? undefined,
   });
   const server = http.createServer(app);
   const io = attachRealtime(server, {
@@ -395,6 +411,7 @@ export async function startServer({
     hub,
     timing,
     connectInfo,
+    activity: activity ?? undefined,
   });
   realtime = io;
   // Devices hear when the live event or its live sync status changes (iOS plan A2).
@@ -416,6 +433,8 @@ export async function startServer({
     clearInterval(purge);
     clearTimeout(firstDaily);
     clearInterval(hourly);
+    activity?.stop();
+    activityDb?.close();
     openDb.close();
     log.close();
     throw err;
@@ -472,6 +491,8 @@ export async function startServer({
       force.unref();
       await closed;
       clearTimeout(force);
+      activity?.stop();
+      activityDb?.close();
       openDb.close();
       log.info('Stopped');
       log.close();
@@ -493,6 +514,7 @@ export async function startServer({
     syncSender,
     liveLink,
     photoFiles,
+    activity,
     stop,
   };
 }

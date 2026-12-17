@@ -2,6 +2,7 @@
 import { io } from 'socket.io-client';
 import { readonly, ref } from 'vue';
 import { EVENTS } from '../../../server/src/realtime/events.js';
+import { CLIENT_NAME } from '../api/clientName.js';
 
 export { EVENTS };
 
@@ -14,6 +15,8 @@ export const socket = io({
   autoConnect: false,
   reconnectionDelay: 500,
   reconnectionDelayMax: 5000,
+  // Which app and version this is, for the server's activity log (phase-17 P17.1).
+  auth: { client: CLIENT_NAME },
 });
 
 /** @type {import('vue').Ref<ConnectionStatus>} */

@@ -70,6 +70,12 @@ export const routes = [
     meta: { layout: 'admin', title: 'Clubs', permission: 'clubs.create' },
   },
   {
+    path: '/server/activity',
+    name: 'server-activity',
+    component: () => import('./views/server/ServerActivityView.vue'),
+    meta: { layout: 'admin', title: 'Activity', permission: 'server.manage' },
+  },
+  {
     path: '/server/computer',
     name: 'server-computer',
     component: () => import('./views/server/ServerComputerView.vue'),

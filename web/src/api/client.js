@@ -2,6 +2,8 @@
 
 // Every network call from the web app goes through here (conventions §7).
 
+import { CLIENT_HEADER, CLIENT_NAME } from './clientName.js';
+
 /** An error response from the API: `{ error: { code, message, fields?, reason? } }`. */
 export class ApiError extends Error {
   name = 'ApiError';
@@ -50,7 +52,7 @@ export async function request(method, path, body, { signal, fetch: doFetch = fet
     method,
     signal,
     credentials: 'same-origin',
-    headers: { accept: 'application/json' },
+    headers: { accept: 'application/json', [CLIENT_HEADER]: CLIENT_NAME },
   };
   // Every write is JSON, even without a body: the server refuses other content types as a CSRF
   // guard (phase-01 "Sessions").
@@ -131,3 +133,36 @@ export const del = (path, options) => request('DELETE', path, undefined, options
  */
 export const upload = (path, file, options) =>
   request('POST', path, undefined, { ...options, file });
+
+/**
+ * Fetches a file from the API for the page to save: the request carries `X-AXTime-Client` like
+ * every other (the activity log names the app), and a refusal throws an ApiError the page can
+ * show instead of a downloaded error page.
+ * @param {string} path Relative to /api/v1.
+ * @param {string} fileName The name to save as when the server gives none.
+ * @param {{ fetch?: typeof fetch }} [options]
+ * @returns {Promise<{ blob: Blob, fileName: string, headers: Headers }>}
+ */
+export async function download(path, fileName, { fetch: doFetch = fetch } = {}) {
+  let res;
+  try {
+    res = await doFetch(`/api/v1${path}`, {
+      credentials: 'same-origin',
+      headers: { [CLIENT_HEADER]: CLIENT_NAME },
+    });
+  } catch (err) {
+    if (isAbort(err)) throw err;
+    throw networkError();
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new ApiError(
+      res.status,
+      body?.error?.code ?? 'internal',
+      body?.error?.message ?? `The download failed (${res.status}).`,
+    );
+  }
+  const blob = await res.blob();
+  const named = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '');
+  return { blob, fileName: named?.[1] ?? fileName, headers: res.headers };
+}

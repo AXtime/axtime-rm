@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  Activity,
   Archive,
   Building2,
   Cable,
@@ -39,6 +40,7 @@ const MAIN = [
   { label: 'Backups', to: '/server/backups', icon: Archive, permission: 'backups.manage' },
   { label: 'Updates', to: '/server/updates', icon: CircleArrowUp, permission: 'server.manage' },
   { label: 'Clubs', to: '/server/clubs', icon: Building2, permission: 'clubs.create' },
+  { label: 'Activity', to: '/server/activity', icon: Activity, permission: 'server.manage' },
   { label: 'This computer', to: '/server/computer', icon: Monitor, permission: 'server.manage' },
 ];
 

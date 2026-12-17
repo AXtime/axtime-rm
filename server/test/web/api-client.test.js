@@ -2,7 +2,7 @@
 // The web app's API client has no browser-only dependencies, so it is tested here with Node.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiError, request } from '../../../web/src/api/client.js';
+import { ApiError, download, request } from '../../../web/src/api/client.js';
 
 /**
  * A fetch stand-in that returns a reply with this body.
@@ -63,4 +63,35 @@ test('request passes an abort while reading the body through', async () => {
     throw new DOMException('aborted', 'AbortError');
   });
   await assert.rejects(request('GET', '/health', undefined, { fetch }), { name: 'AbortError' });
+});
+
+test('download names the app, keeps the server’s file name, and turns a refusal into an ApiError', async () => {
+  /** @type {any} */
+  let sent;
+  const ok = /** @type {any} */ (
+    async (/** @type {string} */ url, /** @type {any} */ init) => {
+      sent = { url, init };
+      return new Response('a,b\r\n', {
+        headers: { 'content-disposition': 'attachment; filename="from-server.csv"' },
+      });
+    }
+  );
+  const file = await download('/activity.csv', 'fallback.csv', { fetch: ok });
+  assert.equal(sent.url, '/api/v1/activity.csv');
+  assert.match(sent.init.headers['x-axtime-client'], /^web\//);
+  assert.equal(file.fileName, 'from-server.csv');
+  assert.equal(await file.blob.text(), 'a,b\r\n');
+
+  const refused = /** @type {any} */ (
+    async () =>
+      new Response(JSON.stringify({ error: { code: 'forbidden', message: 'No' } }), {
+        status: 403,
+      })
+  );
+  await assert.rejects(download('/x', 'x', { fetch: refused }), {
+    name: 'ApiError',
+    status: 403,
+    code: 'forbidden',
+    message: 'No',
+  });
 });
