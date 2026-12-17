@@ -311,7 +311,24 @@ Compared with the 8 December run after the fix, the standings tail is shorter (p
 | Phone Wi-Fi drop-outs | 30 drop-outs, 52 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
 | Dropped / missed / failed | 0 / 0 / 0 | pass |
 
-With a third of the phones, the server's CPU halves (11% against 21%), but the phones get their updates in about the same time. Most of the delay is the finish's own trip (each slow finish's `POST /finish` took as long as its phones' standings), not sending to more phones. Still to run: `--synchronous normal` and `--via timer` (informational).
+With a third of the phones, the server's CPU halves (11% against 21%), but the phones get their updates in about the same time. Most of the delay is the finish's own trip (each slow finish's `POST /finish` took as long as its phones' standings), not sending to more phones.
+
+**3.0.0-alpha.6, 50 phones, `--via timer`** (Chris, 17 December 2026, same bench server as the 50-phone run; starts and finishes from the simulated JaCircuits Chrono timer through the hardware path instead of the Time Keeper's requests): **every target passes.**
+
+| Measure | Result | Target |
+|---|---|---|
+| Finish → phone standings | p50 64 ms, p95 144 ms, p99 172 ms, max 172 ms, 0% over 1 s | 100 / 250 / 500 ms, 0.1%: pass |
+| Finish → phone run list | p50 58 ms, p95 140 ms, max 172 ms | (not a target) |
+| Cone call → phone run list | p50 66 ms, p95 235 ms, max 238 ms | (not a target) |
+| Timer finish / timer start (frame sent → handled) / `POST /queue` | p50 60 / 21 / 47 ms, p95 143 / 97 / 104 ms | (not a target) |
+| Stream join (with snapshot) | p50 87 ms, p95 148 ms, max 169 ms | (not a target) |
+| Timing save / of which disk wait | p50 8 / 7 ms, p99 55 / 19 ms, max 76 / 49 ms | (not a target) |
+| HTTP p95, all routes | 80 ms | 200 ms: pass |
+| Server CPU / RSS / event loop | 10% average (40% peak) of one core, 166 MB, p99 66 ms (max 99 ms) | pass |
+| Phone Wi-Fi drop-outs | 36 drop-outs, 56 snapshots sent, 0 resyncs, 0 join or connection errors | (not a target) |
+| Dropped / missed / failed | 0 / 0 / 0 | pass |
+
+The timer path costs the same as the Time Keeper's requests, or a little less: standings p95 144 ms against 180, max 172 ms against 276. A timer finish has no login or HTTP route in front of the timing service. Still to run: `--synchronous normal` (informational).
 
 What changed: the timing service keeps the event in memory instead of reading it on every operation, and rescores only the drivers a change touched before placing everyone again ([phase 4B, P4B.2](phase-04b-run-queue-timing.md) "Speed").
 
