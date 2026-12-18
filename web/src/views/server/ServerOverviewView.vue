@@ -4,6 +4,7 @@
      the same APIs as the pages it links to, and asks GitHub nothing. -->
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import * as backupComputerApi from '../../api/backupComputer.js';
 import * as backupsApi from '../../api/backups.js';
 import { ApiError } from '../../api/client.js';
 import * as hardwareApi from '../../api/hardware.js';
@@ -12,6 +13,7 @@ import * as usbApi from '../../api/usbBackup.js';
 import PageHeader from '../../components/PageHeader.vue';
 import ServerShell from '../../components/ServerShell.vue';
 import {
+  backupComputerTile,
   backupTile,
   clubsTile,
   diskTile,
@@ -37,6 +39,8 @@ const backups = ref(null);
 const backupsUnread = ref(false);
 /** @type {import('vue').Ref<import('../../api/usbBackup.js').UsbBackupStatus | null>} */
 const usb = ref(null);
+/** @type {import('vue').Ref<import('../../api/backupComputer.js').BackupComputerStatus | null>} */
+const backupComputer = ref(null);
 const making = ref(false);
 const now = ref(Date.now());
 
@@ -81,6 +85,13 @@ const tiles = computed(() => {
         to: '/server/backups#usb-backup',
         action: usb.value?.enabled ? 'USB backup' : 'Set up USB backup',
       },
+      {
+        key: 'backup-computer',
+        title: 'Backup computer',
+        tile: backupComputerTile(backupComputer.value),
+        to: '/server/backups#backup-computer',
+        action: backupComputer.value?.peer ? 'Backup computer' : 'Pair a backup computer',
+      },
     );
   }
   list.push(
@@ -123,11 +134,16 @@ async function loadHardware() {
 
 async function loadBackups() {
   if (!owner.value) return;
-  const [list, status] = await Promise.allSettled([backupsApi.listBackups(), usbApi.getUsbBackup()]);
+  const [list, status, pair] = await Promise.allSettled([
+    backupsApi.listBackups(),
+    usbApi.getUsbBackup(),
+    backupComputerApi.getBackupComputer(),
+  ]);
   // A failed read must not look like "No backups yet".
   backupsUnread.value = list.status === 'rejected';
   if (list.status === 'fulfilled') backups.value = list.value.items;
   usb.value = status.status === 'fulfilled' ? status.value.status : null;
+  backupComputer.value = pair.status === 'fulfilled' ? pair.value.status : null;
 }
 
 async function load() {

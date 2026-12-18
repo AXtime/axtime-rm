@@ -17,6 +17,7 @@ import {
   MigrationError,
   migrate,
 } from './db/migrate.js';
+import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
 import { machineSettingsRepo } from './db/repos/settings.js';
 import { usersRepo } from './db/repos/users.js';
@@ -44,12 +45,14 @@ import { createLiveLink } from './services/liveLink.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
 import { createRecordingService } from './services/recording.js';
+import { createStandbyService } from './services/standby.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
 import { createTimingService } from './services/timing.js';
 import { createUpdates, describeInstall } from './services/updates.js';
 import { createUsbBackupService } from './services/usbBackup.js';
+import { installTag } from './standby/crypto.js';
 import { listDrives } from './usb/drives.js';
 import { BUILD, VERSION } from './version.js';
 
@@ -242,6 +245,28 @@ export async function startServer({
     listDrives: () => listDrives({ env }),
   });
   usbBackup = usb;
+  // A backup computer (phase 12, P12.6): pairing, kept in node.json in the data folder.
+  /** @type {import('node:net').AddressInfo | null} */
+  let listening = null;
+  const standby = createStandbyService({
+    dataDir: config.dataDir,
+    install,
+    version: VERSION,
+    log,
+    secretKey: () => loadSecretKey(config.dataDir),
+    ownPort: () => listening?.port ?? config.port,
+    // Only an install with no accounts may become a backup computer (its data is replaced).
+    canStandby: () => usersRepo(openDb).count() === 0,
+    describe: () => {
+      const live = eventsRepo(openDb).getLive();
+      return {
+        clubs: clubsRepo(openDb)
+          .list()
+          .map((c) => c.name),
+        liveEvent: live ? live.name : null,
+      };
+    },
+  });
   const syncSender = createSyncSender({
     sync,
     client: live,
@@ -433,6 +458,8 @@ export async function startServer({
     msrEnabled: config.msrEnabled,
     msr,
     usbBackup: usb,
+    standby,
+    listenPort: () => listening?.port ?? config.port,
     limits,
     publicDemo: config.publicDemo,
     trustProxy: config.trustProxy,
@@ -478,6 +505,7 @@ export async function startServer({
     throw err;
   }
   const address = /** @type {import('node:net').AddressInfo} */ (server.address());
+  listening = address;
 
   // Hardware connects last in the boot order (after listening): the app works without it, so a
   // timer problem only shows up on the Hardware page and in the log.
@@ -498,7 +526,10 @@ export async function startServer({
   const service = {
     instance: serviceInstanceName(os.hostname()),
     port: address.port,
-    txt: [`v=${VERSION}`, 'api=/api/v1'],
+    // `iid` lets a backup computer find its partner again after an address change (P12.6). The
+    // role isn't advertised yet: the record is built once, and pairing changes the role; P12.9
+    // announces it again on a change.
+    txt: [`v=${VERSION}`, 'api=/api/v1', `iid=${installTag(install.id)}`],
   };
   responder = mdnsWanted ? await startMdns({ name: config.mdnsName, log, service }) : null;
 

@@ -10,6 +10,7 @@ import { ApiError } from '../api/client.js';
 import * as cloudApi from '../api/cloudBackups.js';
 import * as usbApi from '../api/usbBackup.js';
 import { CONFIRM_WORD, confirmed, KIND_LABELS, sizeText } from '../backups.js';
+import BackupComputerCard from '../components/BackupComputerCard.vue';
 import CloudBackupsCard from '../components/CloudBackupsCard.vue';
 import EmptyState from '../components/EmptyState.vue';
 import FormField from '../components/FormField.vue';
@@ -256,6 +257,7 @@ async function restore() {
       <p v-if="dir" class="muted small">Kept in {{ dir }}. Copy them to a USB stick now and then.</p>
 
       <UsbBackupCard :reload="usbGen" :page-busy="busy" @restore="chooseUsb" />
+      <BackupComputerCard />
 
       <section class="stack" aria-labelledby="cloud-title">
         <h2 id="cloud-title">Cloud backups on live.axti.me</h2>

@@ -33,6 +33,7 @@ import { rmImportRouter } from './api/rmImport.js';
 import { seasonsRouter } from './api/seasons.js';
 import { serverRouter } from './api/server.js';
 import { setupRouter } from './api/setup.js';
+import { standbyRouter } from './api/standby.js';
 import { standingsRouter } from './api/standings.js';
 import { syncRouter } from './api/sync.js';
 import { timerTestRouter } from './api/timerTest.js';
@@ -127,6 +128,9 @@ const CONTENT_SECURITY_POLICY = [
  * @param {ReturnType<typeof import('./services/usbBackup.js').createUsbBackupService>} [deps.usbBackup]
  *   The USB live backup (phase 12); `index.js` makes and starts it.
  *   Backups (P8.5); the backup API is only mounted with it.
+ * @param {ReturnType<typeof import('./services/standby.js').createStandbyService>} [deps.standby]
+ *   Pairing a backup computer (P12.6).
+ * @param {() => number} [deps.listenPort] The port this server listens on.
  * @param {ReturnType<typeof createDemoService>} [deps.demo] The demo club; made here when not given.
  * @param {ReturnType<typeof createDemoTimer>} [deps.demoTimer] The demo timer; made here when not
  *   given.
@@ -185,6 +189,8 @@ export function createApp({
   importsDir = testTempFolder('imports'),
   backups,
   usbBackup,
+  standby,
+  listenPort,
   demo = db && timing
     ? createDemoService({ db, timing, clock, uploadsDir, photoFiles })
     : undefined,
@@ -362,6 +368,7 @@ export function createApp({
     else api.use(activityUnavailable());
     if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
+    if (standby) api.use(standbyRouter({ db, standby, defaultPort: listenPort }));
     if (sync && syncSender) {
       api.use(
         syncRouter({

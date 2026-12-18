@@ -16,6 +16,18 @@ export const PUBLIC_DEMO_REFUSED = Object.freeze([
     path: /^\/auth\/login$/,
     message: 'Password sign-in is off on this public demo. Sign in with an event PIN.',
   },
+  // A backup computer gets a copy of everything (P12.6): nobody pairs one with the public demo
+  // (no write from either side; the reads say nothing private).
+  {
+    method: '*',
+    path: /^\/(backup-computer|setup\/backup-computer)(\/.*)?$/,
+    message: 'A backup computer can’t be paired with this public demo.',
+  },
+  {
+    method: '*',
+    path: /^\/replica(\/.*)?$/,
+    message: 'A backup computer can’t be paired with this public demo.',
+  },
   {
     method: 'POST',
     path: /^\/setup(\/.*)?$/,

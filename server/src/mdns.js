@@ -277,3 +277,83 @@ async function open(address) {
     });
   });
 }
+
+/**
+ * One AXti.me computer found by browsing `_axtime._tcp` (a backup computer looking for its main
+ * computer, phase 12 P12.6).
+ * @typedef {object} FoundService
+ * @property {string} instance
+ * @property {string} address IPv4 address.
+ * @property {number} port
+ * @property {Record<string, string>} txt
+ */
+
+/**
+ * Picks the AXti.me computers out of mDNS answers: a service's SRV gives host and port, its TXT
+ * the key=value strings, and the host's A record the address. Pure, for tests.
+ * @param {{ type: string, name: string, data: any }[]} records Answers and additionals together.
+ * @returns {FoundService[]}
+ */
+export function servicesIn(records) {
+  const suffix = `.${SERVICE_TYPE}`.toLowerCase();
+  /** @type {Map<string, string>} */
+  const addressOf = new Map();
+  for (const r of records) {
+    if (r.type === 'A' && typeof r.data === 'string') addressOf.set(r.name.toLowerCase(), r.data);
+  }
+  /** @type {Map<string, FoundService>} */
+  const found = new Map();
+  for (const r of records) {
+    if (r.type !== 'SRV' || !r.name.toLowerCase().endsWith(suffix)) continue;
+    const address = addressOf.get(String(r.data?.target ?? '').toLowerCase());
+    if (!address || !Number.isInteger(r.data?.port)) continue;
+    const instance = r.name.slice(0, r.name.length - suffix.length);
+    /** @type {Record<string, string>} */
+    const txt = {};
+    for (const t of records) {
+      if (t.type !== 'TXT' || t.name.toLowerCase() !== r.name.toLowerCase()) continue;
+      for (const part of [t.data].flat()) {
+        const text = Buffer.isBuffer(part) ? part.toString('utf8') : String(part);
+        const eq = text.indexOf('=');
+        if (eq > 0) txt[text.slice(0, eq)] = text.slice(eq + 1);
+      }
+    }
+    found.set(`${address}:${r.data.port}`, { instance, address, port: r.data.port, txt });
+  }
+  return [...found.values()];
+}
+
+/**
+ * Asks the network which AXti.me computers are there and gathers answers for `timeoutMs`.
+ * Nothing found (or multicast blocked) is an empty list, never an error: the screen then offers
+ * to type an address.
+ * @param {{ timeoutMs?: number, log?: import('./log.js').Logger }} [options]
+ * @returns {Promise<FoundService[]>}
+ */
+export async function browseServices({ timeoutMs = 2000, log } = {}) {
+  let mdns;
+  try {
+    const { default: multicastDns } = await import('multicast-dns');
+    mdns = multicastDns();
+  } catch (err) {
+    log?.debug('mDNS browse could not start', { err });
+    return [];
+  }
+  /** @type {{ type: string, name: string, data: any }[]} */
+  const records = [];
+  return new Promise((resolve) => {
+    mdns.on('response', (/** @type {any} */ packet) => {
+      records.push(...(packet.answers ?? []), ...(packet.additionals ?? []));
+    });
+    mdns.on('error', () => {});
+    try {
+      mdns.query({ questions: [{ name: SERVICE_TYPE, type: 'PTR' }] });
+    } catch {
+      // Nothing to send through: no network.
+    }
+    setTimeout(() => {
+      mdns.destroy();
+      resolve(servicesIn(records));
+    }, timeoutMs).unref();
+  });
+}

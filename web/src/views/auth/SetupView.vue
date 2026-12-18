@@ -1,16 +1,19 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- First-run setup: the club and the owner account. A USB live backup plugged in is offered
      first (P12.5): on a computer brought in to replace one that failed, restoring it carries on
-     where the other stopped. -->
+     where the other stopped. A spare can instead pair as the backup computer for the main one
+     (P12.6). -->
 <script setup>
 import { RotateCcw, Usb } from '@lucide/vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import * as backupApi from '../../api/backupComputer.js';
 import { ApiError } from '../../api/client.js';
 import * as usbApi from '../../api/usbBackup.js';
 import AuthCard from '../../components/AuthCard.vue';
 import FormField from '../../components/FormField.vue';
 import LiveConnectCard from '../../components/LiveConnectCard.vue';
+import SetupBackupComputer from '../../components/SetupBackupComputer.vue';
 import { useAuthStore } from '../../stores/auth.js';
 import { usbBackupText } from '../../usbBackup.js';
 
@@ -35,14 +38,43 @@ const usbFound = ref([]);
 const startFresh = ref(false);
 /** @type {import('vue').Ref<import('../../api/usbBackup.js').UsbRestored | null>} */
 const usbRestored = ref(null);
+/** "Be the backup computer" chosen (P12.6). */
+const asBackup = ref(false);
+/** The main computer this one is now the backup computer for. */
+/** @type {import('vue').Ref<string | null>} */
+const backupFor = ref(null);
 
 onMounted(async () => {
+  try {
+    const { status } = await backupApi.getSetupBackup();
+    if (status.role === 'standby') backupFor.value = status.peer?.name ?? '';
+  } catch {
+    // Not paired; setup goes on as usual.
+  }
   try {
     usbFound.value = (await usbApi.listSetupUsbBackups()).backups;
   } catch {
     // Nothing to offer; setup goes on as usual.
   }
 });
+
+/** @param {import('../../api/backupComputer.js').BackupComputerStatus} status */
+function paired(status) {
+  backupFor.value = status.peer?.name ?? '';
+}
+
+async function unpairHere() {
+  busy.value = true;
+  try {
+    await backupApi.unpairFromSetup();
+    backupFor.value = null;
+    asBackup.value = false;
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    busy.value = false;
+  }
+}
 
 /** @param {string} drive */
 async function restoreUsb(drive) {
@@ -138,6 +170,20 @@ function printCard() {
       </div>
     </div>
 
+    <div v-else-if="backupFor !== null" class="card stack" role="status" data-testid="setup-backup-paired">
+      <h2>This is the backup computer</h2>
+      <p>
+        Paired with <strong>{{ backupFor }}</strong>. Leave this computer on and on the same Wi-Fi.
+        It keeps a copy of everything on {{ backupFor }}, and can take over if that one stops.
+      </p>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
+      <div class="form-actions">
+        <button class="btn" type="button" :disabled="busy" @click="unpairHere">Unpair</button>
+      </div>
+    </div>
+
+    <SetupBackupComputer v-else-if="asBackup" @back="asBackup = false" @paired="paired" />
+
     <template v-else>
     <div v-if="usbFound.length && !startFresh && step === 1" class="card stack usb-offer" data-testid="setup-usb">
       <h2><Usb :size="20" aria-hidden="true" /> Found a USB backup</h2>
@@ -187,6 +233,10 @@ function printCard() {
     <p v-if="step === 1" class="muted" data-testid="setup-timer-test">
       Just testing a timer? <RouterLink to="/timer-test">Record a timer test</RouterLink> without
       setting anything up (on this computer).
+    </p>
+    <p v-if="step === 1" class="muted" data-testid="setup-be-backup">
+      A spare for race day? <button class="btn-link" type="button" @click="asBackup = true">Be the backup computer</button>
+      for another AXti.me computer on this Wi-Fi.
     </p>
 
     <form v-else-if="step === 2" class="form" novalidate @submit.prevent="finish">

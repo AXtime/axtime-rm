@@ -54,3 +54,30 @@ test('backups page: make one, download it, and a restore asks for RESTORE and ch
   );
   expect(outsideRequests).toEqual([]);
 });
+
+// Pairing itself needs a second server (server/test/api/standby.test.js pairs two); here the main
+// computer's card opens and closes the pairing window. The phone and desktop runs share one
+// server, so only the desktop run opens it.
+test('backup computer card: pair opens a 10-minute wait with the steps, and stops', async ({
+  page,
+  outsideRequests,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'phone', 'one pairing window per server');
+  await page.goto('/login');
+  await page.getByLabel('Username').fill(ADMIN.username);
+  await page.getByLabel('Password').fill(ADMIN.password);
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
+
+  await page.goto('/server/backups');
+  const card = page.getByTestId('backup-computer');
+  await expect(card.getByRole('heading', { name: 'Backup computer' })).toBeVisible();
+  await card.getByTestId('backup-computer-pair').click();
+  await expect(card.getByTestId('backup-computer-state')).toContainText(
+    'Waiting for a backup computer',
+  );
+  await expect(card).toContainText('Be the backup computer');
+  await card.getByRole('button', { name: 'Stop waiting' }).click();
+  await expect(card.getByTestId('backup-computer-pair')).toBeVisible();
+  expect(outsideRequests).toEqual([]);
+});

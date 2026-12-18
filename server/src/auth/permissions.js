@@ -65,6 +65,10 @@ export const PERMISSIONS = Object.freeze({
   // Server settings: this computer's data folder and version, and checking for and downloading
   // updates. The owner and club admins (Chris, 2026-12-10: "admins only").
   'server.manage': ['club_admin'],
+  // Pairing and unpairing a backup computer (phase 12, P12.6): the live event's club admin,
+  // event admin or Time Keeper, who are at the timing table on race morning (Chris,
+  // 2026-12-18). The owner too.
+  'standby.manage': ['club_admin', 'event_admin', 'time_keeper'],
 });
 
 /** @typedef {keyof typeof PERMISSIONS} Permission */

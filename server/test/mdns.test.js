@@ -2,7 +2,13 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { mdnsAnswer, SERVICE_TYPE, serviceInstanceName, startMdns } from '../src/mdns.js';
+import {
+  mdnsAnswer,
+  SERVICE_TYPE,
+  serviceInstanceName,
+  servicesIn,
+  startMdns,
+} from '../src/mdns.js';
 import { memoryLogger } from './helpers/log.js';
 
 const addresses = [{ address: '192.168.4.20', netmask: '255.255.255.0' }];
@@ -233,4 +239,28 @@ test('startMdns is inactive when nothing can answer, and drops a responder that 
   assert.equal(working.active(), false);
   assert.ok(mdns.destroyed);
   working.stop();
+});
+
+test('servicesIn finds AXti.me computers from browse answers, with their TXT values', () => {
+  const name = `Pi timing.${SERVICE_TYPE}`;
+  const records = [
+    { type: 'PTR', name: SERVICE_TYPE, data: name },
+    { type: 'SRV', name, data: { target: 'pi-timing.local', port: 5181 } },
+    { type: 'TXT', name, data: [Buffer.from('iid=abc123'), Buffer.from('role=single')] },
+    { type: 'A', name: 'PI-Timing.local', data: '192.168.8.20' },
+    // Someone else's service, and a SRV without an address: both left out.
+    { type: 'SRV', name: 'Printer._ipp._tcp.local', data: { target: 'p.local', port: 631 } },
+    { type: 'SRV', name: `Lost.${SERVICE_TYPE}`, data: { target: 'lost.local', port: 5181 } },
+    // The same answer twice counts once.
+    { type: 'SRV', name, data: { target: 'pi-timing.local', port: 5181 } },
+  ];
+  assert.deepEqual(servicesIn(records), [
+    {
+      instance: 'Pi timing',
+      address: '192.168.8.20',
+      port: 5181,
+      txt: { iid: 'abc123', role: 'single' },
+    },
+  ]);
+  assert.deepEqual(servicesIn([]), []);
 });
