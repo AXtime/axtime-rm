@@ -13,11 +13,12 @@ import { removeWhenFree } from './tmp.js';
  * its way out) leaves the folder to be deleted once the test file is done.
  *
  * @param {import('node:test').TestContext} t
- * @param {{ env?: Record<string, string> }} [options] More environment (e.g. AXTIME_LIVE_URL).
+ * @param {{ env?: Record<string, string>, dataDir?: string }} [options] More environment (e.g.
+ *   AXTIME_LIVE_URL), and a data folder to start in again (the caller deletes it).
  * @returns {Promise<{ running: import('../../src/index.js').RunningServer, url: string, dataDir: string }>}
  */
-export async function startTestServer(t, { env = {} } = {}) {
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'axtime-server-'));
+export async function startTestServer(t, { env = {}, dataDir: given } = {}) {
+  const dataDir = given ?? mkdtempSync(path.join(tmpdir(), 'axtime-server-'));
   let running;
   try {
     running = await startServer({
@@ -25,14 +26,14 @@ export async function startTestServer(t, { env = {} } = {}) {
       stdout: null,
     });
   } catch (err) {
-    rmSync(dataDir, { recursive: true, force: true });
+    if (!given) rmSync(dataDir, { recursive: true, force: true });
     throw err;
   }
   const server = running;
   keepIdleConnections(server.server);
   t.after(async () => {
     await server.stop();
-    removeWhenFree(dataDir);
+    if (!given) removeWhenFree(dataDir);
   });
   return { running: server, url: `http://127.0.0.1:${server.port}`, dataDir };
 }

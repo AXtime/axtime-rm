@@ -67,6 +67,21 @@ export function replicaCopyRepo(db) {
       db.exec('DROP TABLE replica_meta');
     },
 
+    /**
+     * Creates the saved triggers again but keeps the copy's tables, so migrations that replace a
+     * trigger find it; `disarmTriggers` takes them out again afterwards (P12.7).
+     */
+    armTriggersForUpgrade() {
+      const triggers = db.prepare('SELECT sql FROM replica_triggers ORDER BY name').all();
+      for (const { sql } of triggers) db.exec(String(sql));
+      db.prepare('DELETE FROM replica_triggers').run();
+    },
+
+    /** The copy's data now has this schema (upgraded in place). @param {number} version */
+    setSchemaVersion(version) {
+      db.prepare('UPDATE replica_meta SET schema_version = ? WHERE id = 1').run(version);
+    },
+
     /** @returns {number} How many trigger definitions are saved. */
     disarmedCount() {
       const row = db.prepare('SELECT COUNT(*) AS n FROM replica_triggers').get();

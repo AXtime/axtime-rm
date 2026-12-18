@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { authOf, requireAuth, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
@@ -8,6 +8,7 @@ import { browseServices } from '../mdns.js';
 import { peerBaseUrl, StandbyError } from '../services/standby.js';
 import { HttpError } from './errors.js';
 import {
+  ChangesSchema,
   ConfirmSchema,
   HelloSchema,
   JoinSchema,
@@ -15,6 +16,7 @@ import {
   PairStatusSchema,
   PeerConfirmSchema,
   RevealSchema,
+  SnapshotSchema,
   UnpairSchema,
 } from './schemas/standby.js';
 import { NoBodySchema } from './schemas/timing.js';
@@ -36,9 +38,19 @@ import { parseBody } from './validate.js';
  * @param {ReturnType<typeof import('../services/standby.js').createStandbyService>} deps.standby
  * @param {() => number} [deps.defaultPort]
  * @param {typeof browseServices} [deps.browse]
+ * @param {() => object | null} [deps.health] How the copy stream is doing (P12.7).
+ * @param {() => boolean} [deps.unpairedByMain] The main computer says it isn't paired with this
+ *   backup computer any more (it was unpaired while this one was off): it may unpair here.
  * @returns {import('express').Router}
  */
-export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = browseServices }) {
+export function standbyRouter({
+  db,
+  standby,
+  defaultPort = () => 5181,
+  browse = browseServices,
+  health = () => null,
+  unpairedByMain = () => false,
+}) {
   const router = Router();
   const audit = auditRepo(db);
   const events = eventsRepo(db);
@@ -68,7 +80,18 @@ export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = 
 
   // --- On the main computer -------------------------------------------------------------
   router.get('/backup-computer', requireAuth, (_req, res) => {
-    res.json({ status: standby.status() });
+    res.json({ status: { ...standby.status(), health: health() } });
+  });
+
+  // For the backup computer's own screen, which opens without sign-in (P12.7): its role, the
+  // partner's name and how the copy is doing; no addresses.
+  // For the backup computer's own screens, which open without sign-in. The main computer
+  // answers only its role here: how its backup is doing is for signed-in staff.
+  router.get('/backup-computer/state', (_req, res) => {
+    const { role, peer } = standby.status();
+    res.set('Cache-Control', 'no-store');
+    if (role !== 'standby') return res.json({ role, peerName: null, health: null });
+    res.json({ role, peerName: peer?.name ?? null, health: health() });
   });
 
   router.post('/backup-computer/window', manage, async (req, res) => {
@@ -109,9 +132,16 @@ export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = 
 
   // --- On the spare, while it has no users ------------------------------------------------
   const emptyOnly = () => {
-    if (users.count() > 0) {
-      throw new HttpError('conflict', 'This computer already has its own data and accounts');
+    if (users.count() === 0) return;
+    // Once the copy has arrived the backup computer has the club's accounts too; until taking
+    // over can check a PIN or password here (P12.8), it is unpaired from the main computer.
+    if (standby.node().role === 'standby') {
+      throw new HttpError(
+        'conflict',
+        'This is the backup computer. Unpair it on the main computer (Server settings → Backup computer).',
+      );
     }
+    throw new HttpError('conflict', 'This computer already has its own data and accounts');
   };
 
   router.get('/setup/backup-computer', (_req, res) => {
@@ -157,10 +187,10 @@ export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = 
     res.json({ status: await standby.cancelJoin() });
   });
 
-  // The spare has no accounts until the copy arrives (P12.7), so it unpairs from here; the main
-  // computer is told when it can be reached.
+  // The spare has no accounts until the copy arrives (P12.7), so until then it unpairs from
+  // here; the main computer is told when it can be reached.
   router.delete('/setup/backup-computer/pair', async (req, res) => {
-    emptyOnly();
+    if (!(standby.node().role === 'standby' && unpairedByMain())) emptyOnly();
     parseBody(NoBodySchema, req.body ?? {});
     res.json({ status: await standby.unpair() });
   });
@@ -208,10 +238,98 @@ export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = 
     res.json(standby.pairStatus(body));
   });
 
+  // The copy stream answers signed requests before the rate limit (`replicaStreamRouter`);
+  // anything that reaches these was not signed by the paired computer.
+  // The main computer's clock goes with the refusal, so a backup computer whose clock jumped
+  // can sign with the right time again; and a backup the main computer was unpaired from
+  // (while it was off) learns that it can unpair itself.
+  /** @type {import('express').RequestHandler} */
+  const notSigned = (_req, res) => {
+    res.set('X-AXTime-Time', String(standby.mainClock()));
+    if (standby.node().role !== 'primary') {
+      throw new HttpError('unauthorized', 'This computer isn’t paired with a backup computer', {
+        reason: 'not_paired',
+      });
+    }
+    throw new HttpError('unauthorized', 'That request isn’t signed by the paired computer', {
+      reason: 'not_signed',
+    });
+  };
+  router.post('/replica/changes', notSigned);
+  router.post('/replica/snapshot', notSigned);
+
   router.post('/replica/unpair', (req, res) => {
     const body = parseBody(UnpairSchema, req.body);
     signed(req, standby.node().keys);
     res.json(standby.peerUnpaired(body));
+  });
+
+  return router;
+}
+
+/**
+ * The copy stream on the main computer (phase 12, P12.7), mounted before the rate limit: a
+ * request whose signature checks out is answered here and never counted (every one comes from
+ * the backup computer's one address); any other goes on to the limit and is refused by
+ * `standbyRouter`. The exemption is decided after the signature check, never by path.
+ * @param {object} deps
+ * @param {ReturnType<typeof import('../services/standby.js').createStandbyService>} deps.standby
+ * @param {ReturnType<typeof import('../services/replica.js').createReplicaSource>} deps.source
+ * @returns {import('express').Router}
+ */
+export function replicaStreamRouter({ standby, source }) {
+  const router = Router();
+  const json = express.json({ limit: '16kb' });
+
+  /** Bodies are parsed only for requests that carry a signature at all. */
+  /** @type {import('express').RequestHandler} */
+  const signedOnly = (req, _res, next) => {
+    if (!req.headers['x-axtime-signature'] || standby.node().role !== 'primary') {
+      return next('route');
+    }
+    json(req, _res, next);
+  };
+
+  /** @param {import('express').Request} req */
+  const pairedRequest = (req) => {
+    const node = standby.node();
+    if (node.role !== 'primary' || !node.keys) return null;
+    const ok = standby.verify(node.keys, {
+      method: req.method,
+      path: req.baseUrl + req.path,
+      body: JSON.stringify(req.body ?? {}),
+      headers: req.headers,
+    });
+    return ok ? node.keys : null;
+  };
+
+  router.post('/replica/changes', signedOnly, async (req, res, next) => {
+    const keys = pairedRequest(req);
+    if (!keys) return next();
+    const body = parseBody(ChangesSchema, req.body);
+    const gone = new AbortController();
+    res.once('close', () => gone.abort());
+    res.json(await source.changes(body, { key: keys.enc, signal: gone.signal }));
+  });
+
+  router.post('/replica/snapshot', signedOnly, (req, res, next) => {
+    const keys = pairedRequest(req);
+    if (!keys) return next();
+    const { schema } = parseBody(SnapshotSchema, req.body);
+    // Checked before the copy is made: a backup on another version keeps asking, and each
+    // copy costs the main computer a moment of timing.
+    const own = source.schemaVersion();
+    if (schema !== own) {
+      throw new HttpError(
+        'conflict',
+        schema < own
+          ? 'The main computer runs a newer version of AXti.me. Update the backup computer to the same version.'
+          : 'The backup computer runs a newer version of AXti.me. Update the main computer to the same version.',
+        { reason: 'version' },
+      );
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(source.snapshot({ key: keys.enc }));
   });
 
   return router;

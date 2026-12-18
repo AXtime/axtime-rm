@@ -13,7 +13,13 @@
 
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { snapshotDatabase } from './backup.js';
-import { chainHash } from './changeLog.js';
+import { chainHash, changeLogOf } from './changeLog.js';
+import {
+  schemaVersion as currentSchema,
+  listMigrations,
+  migrate,
+  resumeChangeLog,
+} from './migrate.js';
 import { replicaCopyRepo } from './repos/replicaCopy.js';
 import { openDatabase } from './sqlite.js';
 
@@ -172,60 +178,8 @@ export function openCopy(file, { clock = Date.now } = {}) {
       return { ...meta };
     },
 
-    apply(entries, { schemaVersion }) {
-      if (schemaVersion !== meta.schemaVersion) {
-        throw new CopyNeedsSnapshot(
-          'schema',
-          `The original is now at schema version ${schemaVersion}, the copy at ${meta.schemaVersion}.`,
-        );
-      }
-      // The entry the copy ends on must be the same one, or the original went another way (a
-      // restore that wrote new changes up to the same number).
-      const current = entries.find((entry) => entry.seq === meta.seq);
-      if (current && !sameBytes(current.hash, meta.hash)) {
-        throw new CopyNeedsSnapshot(
-          'diverged',
-          `Change ${meta.seq} isn't the one the copy has: the original went a different way (a restore?).`,
-        );
-      }
-      const fresh = entries.filter((entry) => entry.seq > meta.seq);
-      if (fresh.length === 0) return meta.seq;
-      meta = copy.transaction(() => {
-        let { seq, hash, term } = meta;
-        for (const entry of fresh) {
-          if (entry.seq !== seq + 1) {
-            throw new CopyNeedsSnapshot(
-              'gap',
-              `The copy is at change ${seq}, and the log no longer has change ${seq + 1}.`,
-            );
-          }
-          const counters = JSON.stringify(entry.counters);
-          if (!sameBytes(chainHash(hash, entry.changeset, counters), entry.hash)) {
-            throw new CopyNeedsSnapshot(
-              'diverged',
-              `Change ${entry.seq} doesn't follow the copy's change ${seq}: the original went a different way (a restore?).`,
-            );
-          }
-          const applied = copy.raw.applyChangeset(entry.changeset, {
-            onConflict: () => {
-              throw new CopyNeedsSnapshot(
-                'conflict',
-                `Change ${entry.seq} doesn't fit the copy: it is damaged or was changed by hand.`,
-              );
-            },
-          });
-          if (!applied) {
-            throw new CopyNeedsSnapshot('conflict', `Change ${entry.seq} was not applied.`);
-          }
-          repo.setCounters(entry.counters);
-          seq = entry.seq;
-          hash = new Uint8Array(entry.hash);
-          term = entry.term;
-        }
-        const updatedAt = copy.clock();
-        repo.updatePosition({ seq, term, hash, updatedAt });
-        return { ...meta, seq, hash, term, updatedAt };
-      });
+    apply(entries, source) {
+      meta = applyEntries(copy, meta, entries, source);
       return meta.seq;
     },
 
@@ -233,6 +187,74 @@ export function openCopy(file, { clock = Date.now } = {}) {
       copy.close();
     },
   };
+}
+
+/**
+ * Applies change log entries (oldest first) to a copy in one transaction: all or none. Entries
+ * the copy already has are skipped, so a batch that overlaps is harmless. Works on any
+ * connection to a copy: a USB stick's (`openCopy`) or a backup computer's own database (P12.7),
+ * which must have foreign keys off and its triggers disarmed, as every copy does.
+ * @param {import('./sqlite.js').Db} copy
+ * @param {CopyMeta} meta Where the copy is now.
+ * @param {import('./repos/replicaLog.js').ReplicaLogEntry[]} entries
+ * @param {{ schemaVersion: number }} source
+ * @returns {CopyMeta} Where it is afterwards. Throws CopyNeedsSnapshot when it can't carry on.
+ */
+export function applyEntries(copy, meta, entries, { schemaVersion }) {
+  const repo = replicaCopyRepo(copy);
+  if (schemaVersion !== meta.schemaVersion) {
+    throw new CopyNeedsSnapshot(
+      'schema',
+      `The original is now at schema version ${schemaVersion}, the copy at ${meta.schemaVersion}.`,
+    );
+  }
+  // The entry the copy ends on must be the same one, or the original went another way (a
+  // restore that wrote new changes up to the same number).
+  const current = entries.find((entry) => entry.seq === meta.seq);
+  if (current && !sameBytes(current.hash, meta.hash)) {
+    throw new CopyNeedsSnapshot(
+      'diverged',
+      `Change ${meta.seq} isn't the one the copy has: the original went a different way (a restore?).`,
+    );
+  }
+  const fresh = entries.filter((entry) => entry.seq > meta.seq);
+  if (fresh.length === 0) return meta;
+  return copy.transaction(() => {
+    let { seq, hash, term } = meta;
+    for (const entry of fresh) {
+      if (entry.seq !== seq + 1) {
+        throw new CopyNeedsSnapshot(
+          'gap',
+          `The copy is at change ${seq}, and the log no longer has change ${seq + 1}.`,
+        );
+      }
+      const counters = JSON.stringify(entry.counters);
+      if (!sameBytes(chainHash(hash, entry.changeset, counters), entry.hash)) {
+        throw new CopyNeedsSnapshot(
+          'diverged',
+          `Change ${entry.seq} doesn't follow the copy's change ${seq}: the original went a different way (a restore?).`,
+        );
+      }
+      const applied = copy.raw.applyChangeset(entry.changeset, {
+        onConflict: () => {
+          throw new CopyNeedsSnapshot(
+            'conflict',
+            `Change ${entry.seq} doesn't fit the copy: it is damaged or was changed by hand.`,
+          );
+        },
+      });
+      if (!applied) {
+        throw new CopyNeedsSnapshot('conflict', `Change ${entry.seq} was not applied.`);
+      }
+      repo.setCounters(entry.counters);
+      seq = entry.seq;
+      hash = new Uint8Array(entry.hash);
+      term = entry.term;
+    }
+    const updatedAt = copy.clock();
+    repo.updatePosition({ seq, term, hash, updatedAt });
+    return { ...meta, seq, hash, term, updatedAt };
+  });
 }
 
 /**
@@ -279,4 +301,54 @@ export function promoteCopy(file) {
   } finally {
     copy.close();
   }
+}
+
+/**
+ * Turns this server's own database into a followed copy (a backup computer, P12.7): it stops
+ * logging its own changes, applies the main computer's with foreign keys off, and refuses every
+ * other write.
+ * @param {import('./sqlite.js').Db} db
+ */
+export function followAsCopy(db) {
+  changeLogOf(db)?.stop();
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.setReadOnly('standby');
+}
+
+/**
+ * Undoes `followAsCopy`: writes allowed, foreign keys on, the change log running again.
+ * @param {import('./sqlite.js').Db} db
+ */
+export function stopFollowing(db) {
+  db.exec('PRAGMA foreign_keys = ON');
+  db.setReadOnly(null);
+  resumeChangeLog(db);
+}
+
+/**
+ * `migrate`, also for a backup computer's own database, which is a copy with its triggers taken
+ * out (P12.7). Migrations drop and make triggers again, so they run with the saved triggers back
+ * in; the copy takes them out again after, now at the new schema, and carries on once the main
+ * computer is upgraded too (until then the copy stream refuses the other version).
+ * @param {import('./sqlite.js').Db} db
+ * @param {Parameters<typeof migrate>[1]} [options]
+ * @returns {ReturnType<typeof migrate>}
+ */
+export function migrateCopyAware(db, options = {}) {
+  const repo = replicaCopyRepo(db);
+  const before = currentSchema(db);
+  const latest = listMigrations(options.dir).at(-1)?.version ?? 0;
+  const upgradingCopy = before > 0 && before < latest && repo.isCopy();
+  if (upgradingCopy) db.transaction(() => repo.armTriggersForUpgrade());
+  const result = migrate(db, options);
+  if (upgradingCopy) {
+    // Nothing of the copy's own goes in its change log.
+    changeLogOf(db)?.stop();
+    db.transaction(() => {
+      repo.disarmTriggers();
+      repo.setSchemaVersion(result.version);
+    });
+    resumeChangeLog(db);
+  }
+  return result;
 }

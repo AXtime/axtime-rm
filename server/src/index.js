@@ -10,15 +10,13 @@ import { sessionStore } from './auth/sessions.js';
 import { ConfigError, loadConfig } from './config.js';
 import { defaultDataDir } from './dataDir.js';
 import { ACTIVITY_DB_FILE_NAME, openActivityDatabase } from './db/activity.js';
+import { replaceDatabase } from './db/backup.js';
 import { changeLogOf } from './db/changeLog.js';
-import {
-  schemaVersion as currentSchema,
-  listMigrations,
-  MigrationError,
-  migrate,
-} from './db/migrate.js';
+import { schemaVersion as currentSchema, listMigrations, MigrationError } from './db/migrate.js';
+import { followAsCopy, migrateCopyAware, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
+import { replicaCopyRepo } from './db/repos/replicaCopy.js';
 import { machineSettingsRepo } from './db/repos/settings.js';
 import { usersRepo } from './db/repos/users.js';
 import { DB_FILE_NAME, openDatabase } from './db/sqlite.js';
@@ -45,6 +43,7 @@ import { createLiveLink } from './services/liveLink.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
 import { createRecordingService } from './services/recording.js';
+import { createReplicaFollower, createReplicaSource, emptyDatabase } from './services/replica.js';
 import { createStandbyService } from './services/standby.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
@@ -131,7 +130,8 @@ export async function startServer({
         'before-upgrade',
       );
     }
-    ({ version: schemaVersion } = migrate(db, { log }));
+    // A backup computer's database is a copy: migrations run with its triggers back in (P12.7).
+    ({ version: schemaVersion } = migrateCopyAware(db, { log }));
   } catch (err) {
     log.error(`Cannot open the database ${dbPath}`, { err });
     db?.close();
@@ -156,14 +156,70 @@ export async function startServer({
   const photoFiles = createPhotoFiles({ dataDir: config.dataDir });
   /** @type {ReturnType<typeof createUsbBackupService> | null} */
   let usbBackup = null;
+  /** @type {ReturnType<typeof createReplicaSource> | null} */
+  let replicaSource = null;
+  // A backup computer (phase 12, P12.6): pairing, kept in node.json in the data folder. Made
+  // first, because a backup computer starts differently (P12.7).
+  const install = loadInstall(config.dataDir);
+  /** @type {import('node:net').AddressInfo | null} */
+  let listening = null;
+  const standby = createStandbyService({
+    dataDir: config.dataDir,
+    install,
+    version: VERSION,
+    log,
+    secretKey: () => loadSecretKey(config.dataDir),
+    ownPort: () => listening?.port ?? config.port,
+    // Only an install with no accounts may become a backup computer (its data is replaced).
+    canStandby: () => usersRepo(openDb).count() === 0,
+    describe: () => {
+      const live = eventsRepo(openDb).getLive();
+      return {
+        clubs: clubsRepo(openDb)
+          .list()
+          .map((c) => c.name),
+        liveEvent: live ? live.name : null,
+      };
+    },
+    onRoleChange: (role, previous) => {
+      roleChanges = roleChanges
+        .then(() => roleChanged(role, previous))
+        .catch((err) => log.error('Could not switch this computer’s backup role', { err }));
+    },
+  });
+  /** Role changes, one at a time. */
+  let roleChanges = Promise.resolve();
+  const startsAsBackup = standby.node().role === 'standby';
+  // The data changes only by the copy stream from now on; nothing else may write.
+  if (startsAsBackup) followAsCopy(openDb);
+  // Still a copy on a computer that is no longer a backup computer: RM stopped half way through
+  // unpairing it. Finish that before anything else uses the database.
+  if (!startsAsBackup && replicaCopyRepo(openDb).isCopy()) {
+    followAsCopy(openDb);
+    try {
+      createBackupService({ db: openDb, dataDir: config.dataDir, version: VERSION, log }).create(
+        'before-unpair',
+      );
+    } catch (err) {
+      log.error('Could not keep the old backup computer copy as a backup', { err });
+    }
+    await emptyDatabase({ db: openDb, dataDir: config.dataDir });
+    stopFollowing(openDb);
+    log.info('Finished unpairing this computer: it is an empty install again');
+  }
   const purge = setInterval(
     () => {
+      // A backup computer changes nothing of its own (P12.7); the main computer purges.
+      if (openDb.readOnly) return;
       const removed = sessions.purgeExpired();
       if (removed > 0) log.debug(`Removed ${removed} expired sessions`);
       // The change log (phase 12) keeps a day, and what the USB drive still needs for a week.
       const pruned =
         changeLogOf(openDb)?.prune({
-          keepFromSeq: usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
+          keepFromSeq: Math.min(
+            usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
+            replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
+          ),
         }) ?? 0;
       if (pruned > 0) log.debug(`Removed ${pruned} old change log entries`);
       // Rejected photos go after a week, uploads that never finished after a day (phase 13).
@@ -183,7 +239,8 @@ export async function startServer({
   // database on first use), so the API and the streams must share it.
   const timing = createTimingService({ db: openDb, hub });
   // Combined results of multi-day events (migration 015) are filled in for days stored before.
-  const recombined = timing.recombineAll();
+  // (A backup computer's copy has them from the main computer.)
+  const recombined = startsAsBackup ? 0 : timing.recombineAll();
   if (recombined > 0) log.info(`Combined results updated for ${recombined} multi-day entries`);
   const demo = createDemoService({
     db: openDb,
@@ -206,7 +263,6 @@ export async function startServer({
   const capturesDir = capturesOverride ?? path.join(config.dataDir, 'captures');
   // Live results sync (phase 10): sends only for clubs with a key and events someone published.
   const sync = createSync({ db: openDb });
-  const install = loadInstall(config.dataDir);
   const live = liveClient({ baseUrl: config.liveUrl, installId: install.id });
   // "Check for updates" (Server settings): asks GitHub only when an admin presses the button.
   const machine = describeInstall({
@@ -245,28 +301,6 @@ export async function startServer({
     listDrives: () => listDrives({ env }),
   });
   usbBackup = usb;
-  // A backup computer (phase 12, P12.6): pairing, kept in node.json in the data folder.
-  /** @type {import('node:net').AddressInfo | null} */
-  let listening = null;
-  const standby = createStandbyService({
-    dataDir: config.dataDir,
-    install,
-    version: VERSION,
-    log,
-    secretKey: () => loadSecretKey(config.dataDir),
-    ownPort: () => listening?.port ?? config.port,
-    // Only an install with no accounts may become a backup computer (its data is replaced).
-    canStandby: () => usersRepo(openDb).count() === 0,
-    describe: () => {
-      const live = eventsRepo(openDb).getLive();
-      return {
-        clubs: clubsRepo(openDb)
-          .list()
-          .map((c) => c.name),
-        liveEvent: live ? live.name : null,
-      };
-    },
-  });
   const syncSender = createSyncSender({
     sync,
     client: live,
@@ -352,6 +386,8 @@ export async function startServer({
   });
   // The daily backup: checked a minute after start and then every hour (P8.5).
   const daily = () => {
+    // A backup computer's copy is the main computer's data; the main computer keeps those.
+    if (openDb.readOnly) return;
     if (usersRepo(openDb).count() > 0) backups.dailyIfDue();
   };
   const firstDaily = setTimeout(daily, 60 * 1000);
@@ -361,7 +397,7 @@ export async function startServer({
   const events = eventsRepo(openDb);
   const machineSettings = machineSettingsRepo(openDb, install.id);
   // Timer settings saved before phase 12 become this computer's own (P12.1).
-  machineSettings.adoptShared();
+  if (!startsAsBackup) machineSettings.adoptShared();
   // Event-day recordings (phase-17 P17.3), on by default; keep limits per computer.
   const recorder = createRecordingService({
     db: openDb,
@@ -428,6 +464,110 @@ export async function startServer({
     hardware,
   });
   const limits = limitsOf(config);
+  // The copy stream (P12.7): the main computer answers its backup computer's requests, and a
+  // backup computer follows its main computer.
+  const source = createReplicaSource({ db: openDb, dataDir: config.dataDir });
+  replicaSource = source;
+  /** Every open screen gets fresh data: their connections close and they reconnect. */
+  const refreshScreens = () => {
+    timing.forgetAll();
+    hub.invalidate();
+    for (const socket of realtime?.sockets.sockets.values() ?? []) socket.conn.close();
+  };
+  const follower = createReplicaFollower({
+    db: openDb,
+    dataDir: config.dataDir,
+    knownSchema: listMigrations().at(-1)?.version ?? 0,
+    post: (route, body) => standby.signedPost(route, body),
+    pair: () => {
+      const node = standby.node();
+      return node.role === 'standby' && node.keys && node.peer
+        ? { key: node.keys.enc, installId: node.peer.installId }
+        : null;
+    },
+    swapIn: async (file) => {
+      await replaceDatabase(openDb, file);
+      refreshScreens();
+    },
+    // The backup computer's own screens follow change by change in P12.7b; until then the
+    // timing service reads the copy again when asked.
+    onApplied: () => timing.forgetAll(),
+    heardMainClock: (time) => standby.heardMainClock(time),
+    log,
+  });
+  const replicaHealth = () => {
+    const role = standby.node().role;
+    if (role === 'primary') return { role, ...source.health() };
+    if (role === 'standby') return { role, ...follower.health() };
+    return null;
+  };
+  /** Starts again what a backup computer doesn't run (the timer, sending, the USB drive). */
+  const startOwnWork = async () => {
+    await hardware.start();
+    usb.start();
+    if (config.liveEnabled) {
+      syncSender.start();
+      standingsSender.start();
+      liveLink.start();
+    }
+  };
+  /**
+   * Pairing or unpairing changed what this computer is. Becoming a backup computer: its own
+   * work stops, its data is refused to everything but the copy stream, and it follows the main
+   * computer. No longer one: its copy is kept as a backup, and it becomes an empty install
+   * again (the club's data is on the main computer).
+   * @param {'single' | 'primary' | 'standby'} role
+   * @param {'single' | 'primary' | 'standby'} previous
+   */
+  async function roleChanged(role, previous) {
+    if (role === 'standby') {
+      // Writes are refused first, so nothing below can leave a backup computer writable.
+      followAsCopy(openDb);
+      demoTimer.stop();
+      for (const quiet of [
+        () => syncSender.stop(),
+        () => standingsSender.stop(),
+        () => liveLink.stop(),
+        () => usb.stop(),
+        () => recorder.pause(),
+        () => hardware.stop(),
+      ]) {
+        await quiet().catch((err) =>
+          log.warn('Could not stop a job on the backup computer', { err }),
+        );
+      }
+      follower.start();
+      log.info('This computer is now the backup computer: it copies the main computer');
+      return;
+    }
+    if (previous === 'standby') {
+      await follower.stop();
+      await leaveCopy();
+      refreshScreens();
+      hardware.forgetTimer();
+      recorder.resume();
+      await startOwnWork();
+      log.info('This computer is no longer a backup computer');
+    }
+    if (role !== 'primary') source.reset();
+  }
+  /**
+   * A backup computer that was unpaired keeps its copy as a backup and becomes an empty install.
+   * The copy is the main computer's data, so a backup that can't be saved (a full disk) doesn't
+   * stop it: a writable copy with the club's accounts and its triggers off would be worse.
+   */
+  async function leaveCopy() {
+    if (usersRepo(openDb).count() > 0) {
+      try {
+        const kept = backups.create('before-unpair');
+        log.info(`Unpaired: this computer's copy is kept as the backup ${kept.name}`);
+      } catch (err) {
+        log.error('Unpaired: could not keep this computer’s copy as a backup', { err });
+      }
+    }
+    await emptyDatabase({ db: openDb, dataDir: config.dataDir });
+    stopFollowing(openDb);
+  }
   const app = createApp({
     connectInfo,
     log,
@@ -459,6 +599,8 @@ export async function startServer({
     msr,
     usbBackup: usb,
     standby,
+    replicaSource: source,
+    replicaHealth,
     listenPort: () => listening?.port ?? config.port,
     limits,
     publicDemo: config.publicDemo,
@@ -509,14 +651,19 @@ export async function startServer({
 
   // Hardware connects last in the boot order (after listening): the app works without it, so a
   // timer problem only shows up on the Hardware page and in the log.
-  await hardware.start();
-  usb.start();
+  if (startsAsBackup) {
+    follower.start();
+    log.info('This is the backup computer: it copies the main computer');
+  } else {
+    await hardware.start();
+    usb.start();
+  }
   if (publicDemo) {
     log.info('Public demo: password sign-in and setup are off, and photos are look-only');
     void publicDemo.start();
   }
   // With live.axti.me turned off in the config, nothing is sent (P10.7).
-  if (config.liveEnabled) {
+  if (config.liveEnabled && !startsAsBackup) {
     syncSender.start();
     standingsSender.start();
     liveLink.start();
@@ -546,6 +693,8 @@ export async function startServer({
       publicDemo?.stop();
       demoTimer.stop();
       updates.stop();
+      await roleChanges;
+      await follower.stop();
       await syncSender.stop();
       await standingsSender.stop();
       await liveLink.stop();
