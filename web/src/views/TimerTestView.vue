@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { CONSOLES, findConsole } from '../../../server/src/domain/captureKit/consoles.js';
 import { ApiError } from '../api/client.js';
 import * as api from '../api/timerTest.js';
+import AppDialog from '../components/AppDialog.vue';
 import FormField from '../components/FormField.vue';
 import GuidedTimerTest from '../components/GuidedTimerTest.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -17,6 +18,7 @@ import {
   DEVICE_OPTIONS,
   entryLine,
   mergeEntries,
+  recordingTitle,
   SPLIT_OPTIONS,
   sizeText,
 } from '../timerTest.js';
@@ -89,6 +91,19 @@ const canSend = ref(false);
 /** The recording being reviewed before it's sent. */
 const reviewing = ref('');
 const reviewed = computed(() => recordings.value.find((r) => r.name === reviewing.value) ?? null);
+const reviewOpen = computed({
+  get: () => !active.value && reviewed.value !== null,
+  set: (open) => {
+    if (!open) reviewing.value = '';
+  },
+});
+/** Newest first, with what the file name says, for the list beside the page. */
+const recordingRows = computed(() =>
+  recordings.value
+    .map((r) => ({ ...r, ...recordingTitle(r.name) }))
+    .sort((a, b) => (b.startedAt ?? b.modifiedAt) - (a.startedAt ?? a.modifiedAt)),
+);
+const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const active = computed(() => status.value?.active ?? false);
 const session = computed(() => status.value?.session ?? null);
@@ -340,14 +355,6 @@ async function addNote() {
           </form>
         </div>
 
-        <TimerTestReview
-          v-if="!active && reviewed"
-          :recording="reviewed"
-          :can-send="canSend"
-          @sent="loadRecordings"
-          @close="reviewing = ''"
-        />
-
         <GuidedTimerTest v-if="active && session && (showGuided || !session.device)" :status="status" @changed="refresh" />
 
         <div class="card stack tt-live">
@@ -371,25 +378,56 @@ async function addNote() {
         </div>
       </div>
 
-      <div class="card stack tt-recordings">
-        <h2>Recordings</h2>
-        <p class="muted">Review one to download it as a zip or send it to the AXti.me developers. They stay here until you delete them.</p>
-        <p v-if="!recordings.length" class="muted">None yet.</p>
+      <aside class="card stack tt-recordings" aria-labelledby="tt-recordings-title">
+        <div class="recs-head">
+          <h2 id="tt-recordings-title">Recordings</h2>
+          <span v-if="recordings.length" class="count">{{ recordings.length }}</span>
+        </div>
+        <p class="muted small">Review one to send it to the AXti.me developers or download it. They stay on this computer until you delete them.</p>
+        <p v-if="!recordings.length" class="muted">None yet. Stop a recording to see it here.</p>
         <ul v-else class="recs">
-          <li v-for="r in recordings" :key="r.name">
-            <a :href="api.recordingUrl(r.name)" download class="mono">{{ r.name }}</a>
-            <span class="muted">{{ sizeText(r.size) }}</span>
-            <span class="side">
-              <button class="btn-link" type="button" :disabled="active" :data-testid="`timer-test-review-${r.name}`" @click="reviewing = r.name">
-                {{ r.sent ? 'Sent' : 'Review and send' }}
-              </button>
-              <a v-if="r.truth" :href="api.recordingUrl(r.truth)" download>draft truth</a>
-              <a v-if="r.report" :href="api.recordingUrl(r.report)" download>report</a>
-            </span>
+          <li v-for="r in recordingRows" :key="r.name" class="rec" :data-testid="`timer-test-rec-${r.name}`">
+            <div class="rec-top">
+              <strong class="rec-timer">{{ r.timer }}</strong>
+              <span v-if="r.sent" class="pill pill-ok">Sent</span>
+            </div>
+            <p class="muted small rec-meta">
+              <time v-if="r.startedAt" :datetime="new Date(r.startedAt).toISOString()">{{ timeFormat.format(r.startedAt) }}</time>
+              <span>{{ sizeText(r.size) }}</span>
+            </p>
+            <button
+              class="btn rec-review"
+              :class="{ 'btn-primary': !r.sent }"
+              type="button"
+              :disabled="active"
+              :title="active ? 'Stop the recording first' : undefined"
+              :data-testid="`timer-test-review-${r.name}`"
+              @click="reviewing = r.name"
+            >
+              {{ r.sent ? 'View' : 'Review and send' }}
+            </button>
+            <details class="rec-files">
+              <summary>Files</summary>
+              <ul>
+                <li><a :href="api.recordingUrl(r.name)" download class="mono">{{ r.name }}</a></li>
+                <li v-if="r.truth"><a :href="api.recordingUrl(r.truth)" download>Draft truth (.json)</a></li>
+                <li v-if="r.report"><a :href="api.recordingUrl(r.report)" download>Report (.json)</a></li>
+              </ul>
+            </details>
           </li>
         </ul>
-      </div>
+      </aside>
     </div>
+
+    <AppDialog v-model:open="reviewOpen" title="Review and send" wide>
+      <TimerTestReview
+        v-if="reviewed"
+        :recording="reviewed"
+        :can-send="canSend"
+        @sent="loadRecordings"
+        @close="reviewing = ''"
+      />
+    </AppDialog>
   </section>
 </template>
 
@@ -503,28 +541,87 @@ async function addNote() {
 .tone-port .what {
   color: var(--color-danger);
 }
+.two-up {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+}
+@media (min-width: 64rem) {
+  .tt-recordings {
+    position: sticky;
+    top: var(--space-4);
+  }
+}
+.recs-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.recs-head h2 {
+  margin: 0;
+}
+.count {
+  min-width: 1.5rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-1);
+  font-weight: 600;
+  text-align: center;
+}
 .recs {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
   gap: var(--space-2);
+  max-height: 70vh;
+  overflow-y: auto;
 }
-.recs .side {
-  display: flex;
-  gap: var(--space-3);
-  flex-basis: 100%;
-  font-size: var(--font-size-1);
-}
-.two-up {
+.rec {
   display: grid;
-  gap: var(--space-3);
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-2);
 }
-.recs li {
+.rec-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.rec-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  justify-content: space-between;
+  gap: 0 var(--space-3);
+  margin: 0;
+}
+.rec-review {
+  width: 100%;
+}
+.pill {
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid currentcolor;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-0);
+  font-weight: 700;
+}
+.pill-ok {
+  color: var(--color-ok);
+}
+.rec-files {
+  font-size: var(--font-size-1);
+}
+.rec-files summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+}
+.rec-files ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
 }
 </style>

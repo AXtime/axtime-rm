@@ -71,6 +71,8 @@ test('timer test: review a recording, download its zip, and send needs the box t
   await page.goto('/timer-test');
   await page.getByTestId(`timer-test-review-${name}`).click();
   const review = page.getByTestId('timer-test-review');
+  // In a dialog, on screen: below the form it was out of sight and the button seemed dead.
+  await expect(review).toBeInViewport();
   await expect(review.getByTestId('timer-test-review-report')).toContainText(
     '2 as expected, 1 not',
   );
