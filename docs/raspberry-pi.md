@@ -302,6 +302,37 @@ Start with the health report: `sudo axtime doctor`. More in [Troubleshooting](tr
 | Random freezes, restarts, or a lightning bolt on a screen | The power supply is too weak. `vcgencmd get_throttled` should print `throttled=0x0`; anything else means use a stronger supply or power bank. |
 | Times of day, or "today's event", are wrong | Set the clock ([The clock](#the-clock)). |
 | Forgot the owner's password | `sudo axtime reset-password <username>` |
+| `cd /var/lib/axtime`: "Permission denied", or `sudo cd`: "command not found" | Only the `axtime` user and root may open the data folder, and `cd` can't go through `sudo`. Use a root shell: [Getting at the data folder](#getting-at-the-data-folder). |
+
+### Getting at the data folder
+If AXti.me won't start, or you want the files themselves, root can always open `/var/lib/axtime`. Start a root shell, because `sudo cd` doesn't work (`cd` belongs to the shell, not a program sudo can run):
+```bash
+sudo systemctl stop axtime     # so the database isn't changing while you copy it
+sudo -i                        # a root shell; the prompt ends in #
+cd /var/lib/axtime
+ls -l
+```
+What's in it:
+
+| File or folder | What it is |
+|---|---|
+| `axtime.db` | The database: clubs, members, events, runs and results. |
+| `backups/` | The daily, manual and before-upgrade backups (`.axtbak`). The newest one restores on any computer. |
+| `activity.db` | The activity log (who did what, when). Never in a backup. |
+| `axtime.config.json` | The port and network name. |
+| `install.id` | This computer's id; its own settings (timer port, USB backup) belong to it. |
+| `logs/` | The log files. |
+| `photos/`, `uploads/` | Photos and course maps. |
+
+To take a copy off the Pi, copy it to your own home folder and make it yours, then `exit` the root shell and copy it off with `scp` or a USB stick:
+```bash
+cp /var/lib/axtime/backups/<newest>.axtbak /home/<you>/
+chown <you>: /home/<you>/<newest>.axtbak
+exit
+```
+A copy of `axtime.db` opens in any SQLite tool (`sudo apt install sqlite3`, then `sqlite3 axtime.db`); copy it together with `axtime.db-wal` if there is one, or stop AXti.me first. Look at copies, not the live file. On another computer, the backup restores with **Server settings → Backups** or `axtime restore <file>` ([Backup and restore](backup-restore.md)).
+
+If you put a file back into `/var/lib/axtime` as root, give it back to the service's user afterwards, or AXti.me can't change it: `chown -R axtime:axtime /var/lib/axtime`. Then `exit` and `sudo systemctl start axtime`.
 
 ## Removing AXti.me
 ```bash
