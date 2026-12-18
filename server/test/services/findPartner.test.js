@@ -94,3 +94,51 @@ test('findPartner: an unpaired computer never looks', async (t) => {
   assert.equal(await standby.findPartner(), false);
   assert.equal(searches, 0);
 });
+
+test('findPartner: a search that ends after a takeover or a new pair changes nothing', async (t) => {
+  const dataDir = tempDir(t);
+  const key = () => randomBytes(32).toString('base64url');
+  const mac = key();
+  saveNode(dataDir, {
+    ...singleNode(),
+    role: 'standby',
+    peer: { installId: MAIN_ID, name: 'Timing laptop', address: 'http://192.168.1.5:5181' },
+    keys: { enc: key(), mac },
+    pairedAt: 1,
+  });
+  /** @type {ReturnType<typeof createStandbyService>} */
+  let standby;
+  standby = createStandbyService({
+    dataDir,
+    install: { id: '00000000-0000-4000-8000-0000000000b1', name: 'Spare' },
+    version: '3.0.0',
+    fetchImpl: /** @type {any} */ (
+      async (/** @type {string} */ url, /** @type {any} */ init) => {
+        if (url.endsWith('/api/v1/replica/prove')) {
+          const { challenge } = JSON.parse(init.body);
+          return {
+            ok: true,
+            headers: new Headers(),
+            json: async () => ({ proof: proofOf(mac, challenge) }),
+          };
+        }
+        return { ok: true, json: async () => ({ installId: MAIN_ID, role: 'primary' }) };
+      }
+    ),
+    browse: async () => {
+      // This computer takes over while the search runs: a new term, another pair state.
+      standby.becomePrimary('took-over', 0);
+      return [
+        {
+          instance: 'Timing laptop',
+          address: '192.168.1.9',
+          port: 5181,
+          txt: { iid: installTag(MAIN_ID) },
+        },
+      ];
+    },
+  });
+  assert.equal(await standby.findPartner(), false);
+  assert.equal(standby.node().peer?.address, 'http://192.168.1.5:5181');
+  assert.equal(standby.node().term, 1);
+});
