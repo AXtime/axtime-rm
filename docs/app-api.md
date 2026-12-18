@@ -22,7 +22,7 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
   "app": "axtime-rm",
   "version": "3.0.0",
   "api": "/api/v1",
-  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos", "queue-check"],
+  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos", "queue-check", "timer-status"],
   "liveEvent": {
     "id": 12,
     "name": "Event 3",
@@ -33,13 +33,15 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
     "currentRunGroup": { "id": 4, "name": "Red", "color": "#d32f2f" },
     "liveSync": { "status": "up_to_date", "liveUrl": "https://live.axti.me/home/event-3" }
   },
-  "publicDemo": false
+  "publicDemo": false,
+  "timer": { "state": "connected", "garbled": false, "battery": { "A": 8, "Z": 6 } }
 }
 ```
 
 - `capabilities` only grows: a name is added when an app-visible feature lands and is never renamed or removed. Hide a feature when its name is missing, since that RM is older.
 - `liveEvent` is `null` when no event is live.
 - `publicDemo` is `true` on a public demo server such as demo.axti.me ([public-demo.md](public-demo.md)): made-up data, sign-in with the event PINs only (password sign-in and photo uploads are refused), and the demo starts over after its last heat and at midnight, which signs everyone out (the event is made again, often with the same id). Show that it's a demo. Older RMs leave it out.
+- `timer` is the timing hardware (capability `timer-status`; older RMs leave it out). `state` is `disabled` (timing hardware is off: show nothing), `stopped` (someone disconnected it), `connecting`, `connected`, `reconnecting` (the port can't be opened; RM keeps trying), `replaying` (a recording plays as if the timer sent it) or `error` (it needs setting up). `garbled` is `true` while a connected timer sends data RM can't read (wrong interface, speed or cable). `battery` holds TLink sensor battery levels, 1 to 9 (3 or less is low), or `null`. It is `null` on an RM with no timing hardware support.
 - `liveSync.status` says whether the event's results go to live.axti.me: `off` (not published, or live.axti.me is turned off on this computer), `paused`, `no_key` (the club isn't connected to live.axti.me yet), `waiting` (changes are queued and going out), `up_to_date`, `offline` (no internet) or `error` (live.axti.me refused them). `liveUrl` is the event's live.axti.me page once it's published, otherwise `null`.
 
 An app following a driver can use `liveSync` to pick where notifications come from: live.axti.me while the event is `up_to_date` or `waiting`, and RM's own `runs` stream otherwise.
@@ -48,7 +50,7 @@ An app following a driver can use `liveSync` to pick where notifications come fr
 Connect with socket.io 4 to the same address. Connections that send an `Origin` header must come from RM's own pages, so a native app sends none.
 
 - `system:hello` arrives on connect: `{ version, serverTime, connect }`, where `connect` is the same object as `GET /api/v1/connect`.
-- `system:status` arrives whenever that object changes (an event goes live, the run group changes, or the live sync status changes), with the new object. RM checks for changes every few seconds.
+- `system:status` arrives whenever that object changes (an event goes live, the run group changes, the live sync status changes, or the timer's state changes), with the new object. RM checks for changes every few seconds.
 - Streams (`queue`, `runs`, `results` and more) are joined with `stream:join` and resynced by `seq`, as described in [conventions §6](../conversion/conventions.md).
 
 ## Signing in as a volunteer

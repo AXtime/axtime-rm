@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { io } from 'socket.io-client';
-import { readonly, ref } from 'vue';
+import { computed, readonly, ref } from 'vue';
 import { EVENTS } from '../../../server/src/realtime/events.js';
 import { CLIENT_NAME } from '../api/clientName.js';
 
@@ -23,6 +23,11 @@ export const socket = io({
 const status = ref('reconnecting');
 /** @type {import('vue').Ref<string | null>} */
 const serverVersion = ref(null);
+/**
+ * The timing hardware as `system:hello` and `system:status` tell it (null: none, or an older RM).
+ * @type {import('vue').Ref<import('../hardware.js').PublicTimer | null>}
+ */
+const timer = ref(null);
 
 function update() {
   // The browser's offline event can arrive before socket.io notices the drop, so check it first.
@@ -36,6 +41,10 @@ socket.on('disconnect', update);
 socket.on('connect_error', update);
 socket.on(EVENTS.SYSTEM_HELLO, (hello) => {
   serverVersion.value = hello?.version ?? null;
+  timer.value = hello?.connect?.timer ?? null;
+});
+socket.on(EVENTS.SYSTEM_STATUS, (connect) => {
+  timer.value = connect?.timer ?? null;
 });
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
@@ -65,4 +74,12 @@ export function reconnectSocket() {
  */
 export function useConnectionStatus() {
   return { status: readonly(status), serverVersion: readonly(serverVersion) };
+}
+
+/**
+ * The timing hardware's last known state, for the header's timer icon. It is only known while
+ * connected, so it reads null while the connection is down.
+ */
+export function useTimerStatus() {
+  return computed(() => (status.value === 'connected' ? timer.value : null));
 }

@@ -4,6 +4,7 @@ import { useCurrentClub } from '../composables/useCurrentClub.js';
 import ConnectionBadge from './ConnectionBadge.vue';
 import RmWordmark from './RmWordmark.vue';
 import ThemeMenu from './ThemeMenu.vue';
+import TimerBadge from './TimerBadge.vue';
 import UserMenu from './UserMenu.vue';
 
 const club = useCurrentClub();
@@ -33,6 +34,7 @@ const club = useCurrentClub();
     </div>
     <div class="app-header-end">
       <slot />
+      <TimerBadge />
       <ConnectionBadge />
       <ThemeMenu />
       <UserMenu />

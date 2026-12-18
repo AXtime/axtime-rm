@@ -252,7 +252,8 @@ export function createApp({
   api.use(healthRouter({ version, clock, startedAt, getDbInfo }));
   api.use(lanRouter({ getLanUrls, getMdnsUrl }));
   const connect =
-    connectInfo ?? (db ? createConnectInfo({ db, version, sync, liveEnabled, publicDemo }) : null);
+    connectInfo ??
+    (db ? createConnectInfo({ db, version, sync, liveEnabled, publicDemo, hardware }) : null);
   if (connect) api.use(connectRouter({ connectInfo: connect }));
   // While a restore swaps the database, everything else waits (health still answers). Requests
   // that change data are counted, so a restore waits for those already running instead of

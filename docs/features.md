@@ -24,6 +24,7 @@ This page lists what RM does, screen by screen, organized around the people who 
 - **Live event.** The event that the timing hardware and the manual timer feed right now.
 - **Race-day screens use the whole window.** An event bar under the header has a tab for each race-day screen your login may open (Time Keeper, Cone Counter, Car Queuer, Manual Timer, Check-in, Workers, Tech, Registration, Results), so one laptop moves between them in a click. Club admin pages show the club menu as tabs under the header. Dialogs open in the middle of the screen.
 - **Everything is live.** Every screen updates within a second when anyone changes something: a car added to the queue on one phone appears on the Time Keeper laptop, the announcer screen and every driver's results page at once. If a device loses Wi-Fi it shows a "reconnecting" notice and catches up when it's back.
+- **Timer status in the header (RM 3).** When timing hardware is turned on, a timer icon sits beside the Wi-Fi status at the top of every screen, so everyone at the event sees when the timer drops out: green when it's connected, amber while it's connecting, replaying a recording or a TLink battery is low, red when it can't be reached, needs setting up or sends data RM can't read, and grey when someone disconnected it. On a laptop it says so in words ("Timer connected"); on a phone only the icon shows. Clubs that time by hand never see it.
 
 ## Event-day roles at a glance
 
