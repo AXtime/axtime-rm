@@ -258,13 +258,26 @@ test('runSteps writes, copies and removes, skips ignorable failures and stops at
   }
 });
 
-test('linux install writes the udev rule that mounts the AXTIME backup stick for the service', () => {
+test('linux install writes the udev rules that mount USB backup drives for the service', () => {
   const steps = planInstall(aMachine(), exe, '/var/lib/axtime');
   const rule = steps.find((s) => s.kind === 'write' && s.path === LINUX_USB_RULE);
   assert.equal(rule?.kind === 'write' && rule.content, usbMountRule());
   const text = usbMountRule();
-  assert.match(text, /ENV\{ID_FS_LABEL\}=="AXTIME"/);
-  assert.match(text, /--owner=axtime \$devnode \/media\/axtime-backup"/);
-  // One rule line plus a comment; udev reads each line as a rule.
+  const lines = text.trim().split('\n');
+  // A comment, then one rule per line (udev reads each line as a rule).
+  assert.equal(lines.length, 3);
+  assert.match(lines[1], /ENV\{ID_FS_LABEL\}=="AXTIME"/);
+  assert.match(lines[1], /--owner=axtime \$devnode \/media\/axtime-backup"/);
+  // Any other USB stick, without renaming it: systemd-mount picks /run/media/system/<name>.
+  assert.match(lines[2], /ENV\{ID_BUS\}=="usb"/);
+  assert.match(lines[2], /ENV\{ID_FS_LABEL\}!="AXTIME"/);
+  assert.match(lines[2], /--owner=axtime \$devnode"$/);
+});
+
+test('with a desktop that mounts drives itself, only the AXTIME stick is mounted for the service', () => {
+  const steps = planInstall(aMachine({ desktopMounts: true }), exe, '/var/lib/axtime');
+  const rule = steps.find((s) => s.kind === 'write' && s.path === LINUX_USB_RULE);
+  const text = rule?.kind === 'write' ? rule.content : '';
   assert.equal(text.trim().split('\n').length, 2);
+  assert.doesNotMatch(text, /ID_BUS/);
 });

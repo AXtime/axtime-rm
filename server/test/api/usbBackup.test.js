@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
@@ -86,18 +86,71 @@ test('USB backup: anyone signed in sees the status; only the owner chooses a dri
   assert.deepEqual(actions, ['usb_backup.choose', 'usb_backup.off', 'usb_backup.remove']);
 });
 
+test('USB backup: a folder named on the drive, or typed in full, owner only', async (t) => {
+  const { stick, loginAs } = await setup(t);
+  const keeper = await loginAs('keeper');
+  assert.equal(
+    (await keeper.put('/usb-backup', { drive: stick, folder: 'Club backup' })).status,
+    403,
+  );
+  const owner = await loginAs('owner');
+  const bad = await owner.put('/usb-backup', { drive: stick, folder: '../../etc' });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.error.fields.folder);
+  assert.equal((await owner.put('/usb-backup', { drive: stick, folder: 5 })).status, 400);
+  const relative = await owner.put('/usb-backup', { folder: 'not/whole' });
+  assert.equal(relative.status, 400);
+  assert.match(relative.body.error.fields.folder, /whole path/);
+
+  const named = await owner.put('/usb-backup', { drive: stick, folder: 'Club backup' });
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  assert.equal(named.body.status.folder, path.join(stick, 'Club backup'));
+  assert.equal(named.body.status.drivePath, stick);
+
+  const elsewhere = path.join(tempDir(t), 'Live');
+  const typed = await owner.put('/usb-backup', { folder: elsewhere });
+  assert.equal(typed.status, 200, JSON.stringify(typed.body));
+  assert.equal(typed.body.status.folder, elsewhere);
+  assert.equal(typed.body.status.drivePath, null);
+  await until(async () => existsSync(path.join(elsewhere, COPY_FILE)), 'the copy there');
+});
+
+test('USB restore finds a backup in a folder someone named, and carries on there', async (t) => {
+  const { url, stick, loginAs } = await setup(t);
+  const { drive, folder } = await aStickWithBackup(t, path.dirname(stick), 'Club/Live');
+  const owner = await loginAs('owner');
+  const listed = await owner.get('/usb-backup/drives');
+  const found = listed.body.drives.find((/** @type {{ path: string }} */ d) => d.path === drive);
+  assert.equal(found.backup.folder, folder);
+  const done = await owner.post('/usb-backup/restore', { drive });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.status.folder, folder);
+  assert.equal(done.body.usbProblem, undefined);
+
+  // Any other backup on the drive in use is older than what this computer writes there now.
+  const older = path.join(drive, BACKUP_FOLDER);
+  mkdirSync(older);
+  writeFileSync(path.join(older, COPY_FILE), '');
+  utimesSync(path.join(older, COPY_FILE), new Date(2099, 0, 1), new Date(2099, 0, 1));
+  const stickOwner = apiClient(url);
+  await stickOwner.post('/auth/login', { username: 'stickowner', password: PASSWORD });
+  const again = await stickOwner.post('/usb-backup/restore', { drive });
+  assert.equal(again.status, 409);
+});
+
 /**
  * Another computer's USB backup on a stick under `root` (P12.5): a club 'stick' and an owner
  * 'stickowner' who signs in after the restore.
  * @param {import('node:test').TestContext} t @param {string} root
+ * @param {string} [folderName] Where on the stick (a folder someone named).
  */
-async function aStickWithBackup(t, root) {
+async function aStickWithBackup(t, root, folderName = BACKUP_FOLDER) {
   const other = testDb(t);
   aClub(other, { name: 'Stick Club', shortName: 'stick' });
   const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
   aUser(other, { clubId: null, username: 'stickowner', role: 'owner', passwordHash });
   const drive = path.join(root, 'OLDSTICK');
-  const folder = path.join(drive, BACKUP_FOLDER);
+  const folder = path.join(drive, folderName);
   mkdirSync(folder, { recursive: true });
   makeCopy({
     source: other,
@@ -109,7 +162,7 @@ async function aStickWithBackup(t, root) {
     path.join(folder, 'manifest.json'),
     JSON.stringify({ installId: 'club-laptop-id', computer: 'club-laptop', clubs: ['stick'] }),
   );
-  return { drive, dbFile: path.join(folder, COPY_FILE) };
+  return { drive, folder, dbFile: path.join(folder, COPY_FILE) };
 }
 
 test('USB restore from the Backups page: owner only, a listed drive with a backup', async (t) => {

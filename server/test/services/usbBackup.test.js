@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { replaceDatabase, snapshotDatabase } from '../../src/db/backup.js';
 import { resumeChangeLog } from '../../src/db/migrate.js';
 import { makeCopy, readCopyMeta } from '../../src/db/replicaCopy.js';
 import { replicaLogRepo } from '../../src/db/repos/replicaLog.js';
-import { settingsRepo } from '../../src/db/repos/settings.js';
+import { machineSettingsRepo, settingsRepo } from '../../src/db/repos/settings.js';
 import { openDatabase } from '../../src/db/sqlite.js';
 import {
   BEHIND_AFTER_MS,
   createUsbBackupService,
   STUCK_AFTER_MS,
+  USB_SETTINGS_KEY,
 } from '../../src/services/usbBackup.js';
 import { BACKUP_FOLDER, COPY_FILE, listDrives } from '../../src/usb/drives.js';
 import { testDb } from '../helpers/db.js';
@@ -75,8 +84,8 @@ test('off until a drive is chosen; only a listed drive can be', async (t) => {
     (await usb.drives()).map((d) => d.label),
     ['SANDISK'],
   );
-  assert.equal(await usb.choose(path.join(root, 'not-a-drive')), false);
-  assert.equal(await usb.choose('/etc'), false);
+  assert.equal((await usb.choose({ drive: path.join(root, 'not-a-drive') })).ok, false);
+  assert.equal((await usb.choose({ drive: '/etc' })).ok, false);
   assert.equal(usb.status().state, 'off');
 });
 
@@ -88,7 +97,7 @@ test('a chosen drive gets a copy that follows every write', async (t) => {
   // Course maps live in a folder per event.
   writeFileSync(path.join(dataDir, 'uploads', 'events', '7', 'course-map-1.png'), 'map');
   usb.start();
-  assert.equal(await usb.choose(stick), true);
+  assert.equal((await usb.choose({ drive: stick })).ok, true);
   await until(upToDate, 'the first copy');
   assert.equal(readCopyMeta(copyFile)?.sourceInstall, INSTALL.id);
   assert.match(readFileSync(path.join(folder, 'README.txt'), 'utf8'), /live copy of AXti\.me/);
@@ -123,7 +132,7 @@ test('photo files follow onto the drive, half-written ones left out (P13.6)', as
   writeFileSync(path.join(photos, '13', `${id(3)}-d.jpg`), 'other event');
   writeFileSync(path.join(photos, 'members', `${id(4)}-t.jpg`), 'saved car');
   usb.start();
-  assert.equal(await usb.choose(stick), true);
+  assert.equal((await usb.choose({ drive: stick })).ok, true);
   await until(upToDate, 'the first copy');
   const onStick = path.join(folder, 'photos');
   assert.equal(readFileSync(path.join(onStick, '12', `${id(1)}-o.jpg`), 'utf8'), 'original');
@@ -154,7 +163,7 @@ test('a pulled drive raises the warning; plugged back in, it catches up', async 
     exists: (/** @type {string} */ dir) => !pulled && existsSync(dir),
   });
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   await until(upToDate, 'the first copy');
 
   pulled = true;
@@ -174,7 +183,7 @@ test('a pulled drive raises the warning; plugged back in, it catches up', async 
 test('removed safely: everything written, then it waits for the drive to come back', async (t) => {
   const { db, usb, stick, copyFile, upToDate } = setup(t);
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   await until(upToDate, 'the first copy');
   settingsRepo(db).set('last', 1);
   await usb.removeSafely();
@@ -196,12 +205,12 @@ test('a backup another computer left on the drive is kept until someone says rep
   mkdirSync(folder);
   makeCopy({ source: other, target: copyFile, sourceInstall: 'another-computer', now: 1 });
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   await until(() => usb.status().problem?.code === 'foreign', 'the refusal');
   assert.equal(readCopyMeta(copyFile)?.sourceInstall, 'another-computer');
   assert.equal(usb.status().warning, true);
 
-  await usb.choose(stick, { replace: true });
+  await usb.choose({ drive: stick }, { replace: true });
   await until(upToDate, 'the replacement');
   assert.equal(readCopyMeta(copyFile)?.sourceInstall, INSTALL.id);
 });
@@ -227,7 +236,7 @@ test('a writer that stops answering is reported and replaced', async (t) => {
     },
   });
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   assert.equal(workers.length, 1);
   now += STUCK_AFTER_MS + 1;
   await usb.check();
@@ -254,7 +263,7 @@ test('falling behind turns the warning on after a while', async (t) => {
     },
   });
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   settingsRepo(db).set('a', 1);
   fake.emit('message', { type: 'status', seq: 0, copiedAt: now, snapshotted: true });
   assert.equal(usb.status().state, 'copying');
@@ -268,7 +277,7 @@ test('falling behind turns the warning on after a while', async (t) => {
 test('turned off, the drive is left as it is', async (t) => {
   const { usb, stick, copyFile, upToDate } = setup(t);
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   await until(upToDate, 'the first copy');
   await usb.turnOff();
   assert.equal(usb.status().state, 'off');
@@ -291,7 +300,7 @@ test('a drive that stops answering is reported, and the server never waits for i
         : Promise.resolve(existsSync(dir)),
   });
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   await until(upToDate, 'the first copy');
   hang = true;
   const first = usb.check(); // asks, and the drive doesn't answer
@@ -320,7 +329,7 @@ test('removing safely is only called safe when everything reached the drive', as
     },
   });
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   settingsRepo(db).set('a', 1);
   assert.equal(await usb.removeSafely(), false);
   assert.notEqual(usb.status().state, 'removed-safely');
@@ -334,7 +343,7 @@ test('a copy ahead of the database (an older backup restored here) starts again'
   const older = path.join(tempDir(t), 'older.db');
   snapshotDatabase(db, older);
   usb.start();
-  await usb.choose(stick);
+  await usb.choose({ drive: stick });
   for (let i = 0; i < 5; i++) settingsRepo(db).set(`later${i}`, i);
   await until(
     () => readCopyMeta(copyFile)?.seq === replicaLogRepo(db).last()?.seq,
@@ -350,4 +359,101 @@ test('a copy ahead of the database (an older backup restored here) starts again'
       return false;
     }
   }, 'a fresh copy of the restored data');
+});
+
+test('a folder named on the drive is used instead of AXtime Backup', async (t) => {
+  const { usb, stick, root, upToDate } = setup(t);
+  usb.start();
+  const chosen = await usb.choose({ drive: stick, folder: 'Club/Live backup' });
+  assert.deepEqual(chosen, { ok: true });
+  const named = path.join(stick, 'Club', 'Live backup');
+  await until(upToDate, 'the first copy');
+  assert.ok(existsSync(path.join(named, COPY_FILE)));
+  assert.ok(!existsSync(path.join(stick, BACKUP_FOLDER)));
+  assert.equal(usb.status().folder, named);
+  assert.equal(usb.status().drive, 'SANDISK');
+  assert.equal(usb.status().drivePath, stick);
+  // Found again in the drive list, for a restore.
+  const [drive] = await usb.drives();
+  assert.equal(drive.backup?.folder, named);
+
+  const refused = await usb.choose({ drive: stick, folder: '../escape' });
+  assert.equal(refused.ok, false);
+  assert.equal('field' in refused && refused.field, 'folder');
+  assert.ok(!existsSync(path.join(root, 'escape')));
+  assert.equal(usb.status().folder, named, 'a refused choice leaves the backup as it was');
+
+  // Inside a backup folder: its uploads and photos are mirrored, and the search would miss it.
+  const nested = await usb.choose({ drive: stick, folder: 'Club/Live backup/2026' });
+  assert.match('problem' in nested ? nested.problem : '', /inside another USB backup/);
+});
+
+test('the backup folder never overlaps the data folder, links resolved', async (t) => {
+  const db = testDb(t);
+  const root = tempDir(t);
+  const stick = path.join(root, 'SSD');
+  const dataDir = path.join(stick, 'data');
+  mkdirSync(path.join(dataDir, 'uploads'), { recursive: true });
+  const usb = createUsbBackupService({
+    db,
+    dataDir,
+    install: INSTALL,
+    listDrives: () => listDrives({ env: {}, extraRoots: [root], systemMounts: false }),
+  });
+  t.after(() => usb.stop());
+  for (const folder of ['data', 'data/uploads/Live']) {
+    const result = await usb.choose({ drive: stick, folder });
+    assert.match('problem' in result ? result.problem : '', /outside/, folder);
+  }
+  // A link to the data folder from elsewhere is the data folder.
+  const elsewhere = tempDir(t);
+  const link = path.join(elsewhere, 'link');
+  symlinkSync(dataDir, link, 'junction');
+  const viaLink = await usb.choose({ folder: path.join(link, 'Live') });
+  assert.match('problem' in viaLink ? viaLink.problem : '', /outside/);
+  // The drive's own top: the drive search only looks in folders on it.
+  const top = await usb.choose({ folder: stick });
+  assert.match('problem' in top ? top.problem : '', /not the whole drive/);
+  assert.ok(!existsSync(path.join(dataDir, 'uploads', 'Live')));
+  assert.equal(usb.status().state, 'off');
+});
+
+test('a folder typed in full is used when the drive is not in the list', async (t) => {
+  const { usb, dataDir, upToDate } = setup(t);
+  const elsewhere = tempDir(t);
+  usb.start();
+  const target = path.join(elsewhere, 'RM live copy');
+  assert.deepEqual(await usb.choose({ folder: target }), { ok: true });
+  await until(upToDate, 'the first copy');
+  assert.ok(existsSync(path.join(target, COPY_FILE)));
+  const status = usb.status();
+  assert.equal(status.folder, target);
+  assert.equal(status.drive, target);
+  assert.equal(status.drivePath, null);
+  // Temp folders share the data's disk: the page says it won't survive that disk failing.
+  assert.equal(status.sameDisk, true);
+
+  /** @param {string} folder */
+  const problemOf = async (folder) => {
+    const result = await usb.choose({ folder });
+    return 'problem' in result ? result.problem : null;
+  };
+  assert.match((await problemOf('relative/folder')) ?? '', /whole path/);
+  assert.match((await problemOf(path.parse(elsewhere).root)) ?? '', /not a whole drive/);
+  assert.match((await problemOf(path.join(dataDir, 'inside'))) ?? '', /outside/);
+  assert.match((await problemOf(path.dirname(dataDir))) ?? '', /outside|whole drive/);
+  assert.match((await problemOf(path.join(elsewhere, 'no', 'such'))) ?? '', /There is no folder/);
+  mkdirSync(path.join(elsewhere, 'Holiday'));
+  writeFileSync(path.join(elsewhere, 'Holiday', 'beach.jpg'), 'jpg');
+  assert.match((await problemOf(path.join(elsewhere, 'Holiday'))) ?? '', /other files/);
+  assert.equal(readFileSync(path.join(elsewhere, 'Holiday', 'beach.jpg'), 'utf8'), 'jpg');
+  assert.equal(usb.status().folder, target);
+});
+
+test('a backup chosen before folders could be named still shows its drive', (t) => {
+  const { db, usb, folder, stick } = setup(t);
+  machineSettingsRepo(db, INSTALL.id).set(USB_SETTINGS_KEY, { folder });
+  assert.equal(usb.status().drive, 'SANDISK');
+  assert.equal(usb.status().drivePath, stick);
+  assert.equal(usb.status().sameDisk, false);
 });

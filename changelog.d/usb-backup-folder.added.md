@@ -1,0 +1,1 @@
+- **USB backup folder:** the USB live backup can go in a folder you name on the drive (`AXtime Backup` unless you type another), or in a folder you type in full for a drive the list misses. A folder that already holds other files is refused, and one on the same disk as the data gets a warning. A restore finds a backup in a named folder too.

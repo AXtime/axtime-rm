@@ -22,7 +22,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { LINUX_SERVICE_MOUNT, USB_LABEL } from '../usb/drives.js';
+import { LINUX_OTHER_MOUNTS, LINUX_SERVICE_MOUNT, USB_LABEL } from '../usb/drives.js';
 
 export const LINUX_USER = 'axtime';
 export const LINUX_UNIT = '/etc/systemd/system/axtime.service';
@@ -52,6 +52,8 @@ export const WIN_TASK = 'AXti.me RM';
  * @property {boolean} systemd Linux only.
  * @property {boolean} userExists Linux only: the `axtime` user.
  * @property {boolean} dialout Linux only: the `dialout` group exists.
+ * @property {boolean} [desktopMounts] Linux only: a desktop mounts USB drives itself (udisks2
+ *   on a computer that starts into a desktop).
  * @property {boolean} installed The service is already installed.
  */
 
@@ -272,15 +274,25 @@ export function refusal(machine) {
 }
 
 /**
- * The udev rule for the USB backup stick. A Pi running the service has no desktop to mount
- * sticks, so a stick labelled AXTIME (exFAT or FAT) mounts at /media/axtime-backup, owned
- * by the axtime user. Desktop automounting is skipped for it so it isn't mounted twice.
+ * The udev rules for the USB backup drive. A Pi running the service has no desktop to mount
+ * drives, so a stick labelled AXTIME (exFAT or FAT) mounts at /media/axtime-backup, owned by
+ * the axtime user, and desktop automounting is skipped for it so it isn't mounted twice.
+ * Without a desktop, any other exFAT or FAT USB drive mounts too, at
+ * /run/media/system/<its name>, so a stick needn't be renamed to be chosen. With a desktop, it
+ * mounts other drives for the person signed in, and those are left to it.
+ * @param {{ desktopMounts?: boolean }} [machine]
  * @returns {string}
  */
-export function usbMountRule() {
+export function usbMountRule({ desktopMounts = false } = {}) {
+  const mount = `/usr/bin/systemd-mount --no-block --automount=yes --collect --owner=${LINUX_USER} $devnode`;
   return [
-    '# AXti.me RM: mount the USB backup stick for the axtime service. Written by `axtime service install`.',
-    `ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="${USB_LABEL}", ENV{ID_FS_TYPE}=="exfat|vfat", ENV{UDISKS_IGNORE}="1", RUN{program}+="/usr/bin/systemd-mount --no-block --automount=yes --collect --owner=${LINUX_USER} $devnode ${LINUX_SERVICE_MOUNT}"`,
+    '# AXti.me RM: mount USB backup drives for the axtime service. Written by `axtime service install`.',
+    `ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="${USB_LABEL}", ENV{ID_FS_TYPE}=="exfat|vfat", ENV{UDISKS_IGNORE}="1", RUN{program}+="${mount} ${LINUX_SERVICE_MOUNT}"`,
+    ...(desktopMounts
+      ? []
+      : [
+          `ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{ID_FS_TYPE}=="exfat|vfat", ENV{ID_FS_LABEL}!="${USB_LABEL}", RUN{program}+="${mount}"`,
+        ]),
     '',
   ].join('\n');
 }
@@ -351,8 +363,10 @@ export function planInstall(machine, program, dataDir) {
     steps.push({
       kind: 'write',
       path: LINUX_USB_RULE,
-      content: usbMountRule(),
-      title: `Wrote ${LINUX_USB_RULE} (a stick labelled ${USB_LABEL} mounts at ${LINUX_SERVICE_MOUNT})`,
+      content: usbMountRule(machine),
+      title: machine.desktopMounts
+        ? `Wrote ${LINUX_USB_RULE} (a stick labelled ${USB_LABEL} mounts at ${LINUX_SERVICE_MOUNT})`
+        : `Wrote ${LINUX_USB_RULE} (a stick labelled ${USB_LABEL} mounts at ${LINUX_SERVICE_MOUNT}, other USB drives under ${LINUX_OTHER_MOUNTS})`,
     });
     // Without a udev daemon (some containers) the rule just waits for the next boot.
     steps.push(run('udevadm', ['control', '--reload-rules'], '', true));
@@ -574,6 +588,26 @@ function defaultExec(cmd, args) {
   execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 }
 
+/**
+ * Whether a desktop mounts USB drives here: udisks2 (which mounts only for a desktop session)
+ * and a computer that starts into a desktop. Servers often have udisks2 but no desktop.
+ */
+function hasDesktopMounts() {
+  const udisks = ['/usr/libexec/udisks2/udisksd', '/usr/lib/udisks2/udisksd'].some((file) =>
+    existsSync(file),
+  );
+  if (!udisks) return false;
+  try {
+    const target = execFileSync('systemctl', ['get-default'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+    });
+    return target.trim() === 'graphical.target';
+  } catch {
+    return false;
+  }
+}
+
 /** @param {string} cmd @param {string[]} args */
 function succeeds(cmd, args) {
   try {
@@ -608,6 +642,7 @@ export function probeMachine({ env, home }) {
     machine.systemd = existsSync('/run/systemd/system');
     machine.userExists = succeeds('id', ['-u', LINUX_USER]);
     machine.dialout = hasGroup('dialout');
+    machine.desktopMounts = hasDesktopMounts();
     machine.installed = existsSync(LINUX_UNIT);
   } else if (platform === 'darwin') {
     machine.installed = existsSync(
