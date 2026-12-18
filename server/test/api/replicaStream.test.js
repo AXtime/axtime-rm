@@ -4,8 +4,11 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { io as connect } from 'socket.io-client';
 import { hashPassword } from '../../src/auth/password.js';
+import { eventsRepo } from '../../src/db/repos/events.js';
 import { replicaLogRepo } from '../../src/db/repos/replicaLog.js';
+import { EVENTS, STREAMS } from '../../src/realtime/events.js';
 import { NODE_FILE } from '../../src/standby/node.js';
 import { aClub, anEvent, aParticipant, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
@@ -40,7 +43,8 @@ async function pairedComputers(t) {
   aUser(db, { clubId: club.id, username: 'admin', role: 'club_admin', passwordHash });
   const season = aSeason(db, club.id);
   const event = anEvent(db, { clubId: club.id, seasonId: season.id });
-  aParticipant(db, event.id);
+  const carNumber = '7';
+  aParticipant(db, event.id, { carNumber });
   const keeper = apiClient(main.url);
   assert.equal(
     (await keeper.post('/auth/login', { username: 'admin', password: PASSWORD })).status,
@@ -64,7 +68,7 @@ async function pairedComputers(t) {
     const state = (await apiClient(spare.url).get('/backup-computer/state')).body;
     return state.health?.state === 'in-sync' && state.health.seq === lastSeq();
   };
-  return { main, spare, spareDir, keeper, event, club, caughtUp };
+  return { main, spare, spareDir, keeper, event, club, carNumber, caughtUp };
 }
 
 test('copy stream: the backup computer copies the main computer and follows each change', async (t) => {
@@ -194,4 +198,44 @@ test('copy stream: a backup computer the main computer unpaired while it was off
   assert.equal(unpaired.body.status.role, 'single');
   await until(() => again.running.db.readOnly === null, 'the backup computer to empty');
   assert.equal(again.running.db.prepare('SELECT COUNT(*) AS n FROM users').get()?.n, 0);
+});
+
+test('copy stream: screens on the backup computer hear each copied change', async (t) => {
+  const { main, spare, event, carNumber, caughtUp } = await pairedComputers(t);
+  eventsRepo(main.running.db).setLive(event.id);
+  await until(caughtUp, 'the first copy');
+
+  const screen = connect(spare.url, { transports: ['websocket'], reconnection: false });
+  t.after(() => screen.close());
+  await new Promise((resolve) => screen.once('connect', () => resolve(undefined)));
+  /** @type {any[]} */
+  const heard = [];
+  for (const name of [
+    EVENTS.RUNS_INIT,
+    EVENTS.RUNS_UPSERT,
+    EVENTS.QUEUE_INIT,
+    EVENTS.RESULTS_INIT,
+  ]) {
+    screen.on(name, (message) => heard.push({ name, message }));
+  }
+  for (const stream of [STREAMS.RUNS, STREAMS.QUEUE, STREAMS.RESULTS]) {
+    const joined = await screen
+      .timeout(2000)
+      .emitWithAck(EVENTS.STREAM_JOIN, { eventId: event.id, stream });
+    assert.equal(joined.ok, true, `joined ${stream}: ${JSON.stringify(joined)}`);
+  }
+
+  // A car queued and finished on the main computer.
+  const { timing } = main.running;
+  const queued = timing.apply(event.id, 'queueAdd', { carNumber, session: 1 }, { actor: 'k' });
+  assert.equal(queued.ok, true, JSON.stringify(queued));
+  assert.equal(timing.apply(event.id, 'finishNext', { rawMs: 45_678 }, { actor: 'k' }).ok, true);
+  await until(
+    () => heard.some((h) => h.name === EVENTS.RUNS_UPSERT && h.message.items[0]?.rawMs === 45_678),
+    'the finish on the backup computer’s screen',
+  );
+  assert.ok(heard.some((h) => h.name === EVENTS.RESULTS_INIT && h.message.eventId === event.id));
+  // Its database still matches, and the screen changed nothing there.
+  await until(caughtUp, 'the copy');
+  assert.deepEqual(dumpTables(spare.running.db), dumpTables(main.running.db));
 });

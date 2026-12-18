@@ -37,6 +37,7 @@ import { createActivityLog } from './services/activity.js';
 import { createBackupService } from './services/backup.js';
 import { createCaptureSender } from './services/captureSend.js';
 import { createConnectInfo } from './services/connectInfo.js';
+import { createCopiedPush } from './services/copiedPush.js';
 import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createLiveLink } from './services/liveLink.js';
@@ -474,6 +475,7 @@ export async function startServer({
     hub.invalidate();
     for (const socket of realtime?.sockets.sockets.values() ?? []) socket.conn.close();
   };
+  const copiedPush = createCopiedPush({ db: openDb, timing, hub, refreshAll: refreshScreens, log });
   const follower = createReplicaFollower({
     db: openDb,
     dataDir: config.dataDir,
@@ -487,11 +489,11 @@ export async function startServer({
     },
     swapIn: async (file) => {
       await replaceDatabase(openDb, file);
+      copiedPush.reset();
       refreshScreens();
     },
-    // The backup computer's own screens follow change by change in P12.7b; until then the
-    // timing service reads the copy again when asked.
-    onApplied: () => timing.forgetAll(),
+    // The backup computer's screens follow each copied change (P12.7b).
+    onApplied: (entries) => copiedPush.applied(entries),
     heardMainClock: (time) => standby.heardMainClock(time),
     log,
   });
@@ -542,6 +544,7 @@ export async function startServer({
     }
     if (previous === 'standby') {
       await follower.stop();
+      copiedPush.reset();
       await leaveCopy();
       refreshScreens();
       hardware.forgetTimer();
