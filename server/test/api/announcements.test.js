@@ -38,6 +38,9 @@ async function setup(t) {
   return { url, db, event, second, loginAs, path: `/events/${event.id}/announcements` };
 }
 
+/** @param {{ id: number, at: number }} a */
+const removePath = (a) => `/announcements/${a.id}?at=${a.at}`;
+
 test('the Time Keeper announces, everyone reads, and it can be removed', async (t) => {
   const { url, db, event, loginAs, path } = await setup(t);
   const [red] = runGroupsRepo(db).list(event.id);
@@ -67,14 +70,28 @@ test('the Time Keeper announces, everyone reads, and it can be removed', async (
     ['To grid', 'Lunch at noon'],
   );
 
-  assert.equal((await keeper.del(`/announcements/${announcement.id}`)).status, 204);
-  assert.equal((await keeper.del(`/announcements/${announcement.id}`)).status, 404);
+  assert.equal((await keeper.del(removePath(announcement))).status, 204);
+  assert.equal((await keeper.del(removePath(announcement))).status, 404);
   assert.equal((await anyone.get(path)).body.items.length, 1);
   const actions = db
     .prepare("SELECT action FROM audit_log WHERE action LIKE 'announcement.%' ORDER BY id")
     .all()
     .map((r) => r.action);
   assert.deepEqual(actions, ['announcement.create', 'announcement.create', 'announcement.delete']);
+});
+
+test('removing needs when it was sent, so a reused id never takes off another message', async (t) => {
+  const { loginAs, path } = await setup(t);
+  const keeper = await loginAs('keeper');
+  const { announcement } = (await keeper.post(path, { text: 'After the restore' })).body;
+
+  const unsaid = await keeper.del(`/announcements/${announcement.id}`);
+  assert.equal(unsaid.status, 400);
+  assert.ok(unsaid.body.error.fields.at);
+  const old = { id: announcement.id, at: announcement.at - 60_000 };
+  assert.equal((await keeper.del(removePath(old))).status, 404);
+  assert.equal((await keeper.get(path)).body.items.length, 1);
+  assert.equal((await keeper.del(removePath(announcement))).status, 204);
 });
 
 test('announcements: bad bodies and other roles are refused', async (t) => {
@@ -97,11 +114,11 @@ test('announcements: bad bodies and other roles are refused', async (t) => {
 
   const { announcement } = (await keeper.post(path, { text: 'Hi' })).body;
   assert.equal((await apiClient(url).post(path, { text: 'Hi' })).status, 401);
-  assert.equal((await apiClient(url).del(`/announcements/${announcement.id}`)).status, 401);
+  assert.equal((await apiClient(url).del(removePath(announcement))).status, 401);
   for (const name of ['reg', 'away']) {
     const api = await loginAs(name);
     assert.equal((await api.post(path, { text: 'Hi' })).status, 403);
-    assert.equal((await api.del(`/announcements/${announcement.id}`)).status, 403);
+    assert.equal((await api.del(removePath(announcement))).status, 403);
   }
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM announcements').get()?.n, 1);
   assert.equal(event.id, announcement.eventId);
@@ -142,7 +159,7 @@ test('the announcements stream is public and sends the whole list on each change
   assert.equal(updates[0].seq, snapshot.seq + 1);
   assert.equal(typeof updates[0].serverTime, 'number');
 
-  await keeper.del(`/announcements/${announcement.id}`);
+  await keeper.del(removePath(announcement));
   assert.deepEqual(await texts(2), ['First']);
 
   const [red] = runGroupsRepo(db).list(event.id);

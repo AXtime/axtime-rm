@@ -7,6 +7,18 @@ export const ANNOUNCEMENT_MAX = 280;
 /** How long screens may show one, in minutes. */
 export const SHOW_MINUTES = /** @type {const} */ ([30, 120, 720]);
 
+/**
+ * Which announcement to remove, beside its id: after a backup is restored, an id can come round
+ * again, so an old page must not take off a newer message.
+ */
+export const RemoveAnnouncementSchema = v.object({
+  at: v.pipe(
+    v.string('Say when it was sent'),
+    v.toNumber('Say when it was sent'),
+    v.integer('Say when it was sent'),
+  ),
+});
+
 export const AnnouncementSchema = v.object({
   text: v.pipe(
     v.string('Write a message'),

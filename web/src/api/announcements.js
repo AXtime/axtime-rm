@@ -10,5 +10,5 @@ import { del, post } from './client.js';
  */
 export const createAnnouncement = (eventId, body) => post(`/events/${eventId}/announcements`, body);
 
-/** @param {number} id */
-export const deleteAnnouncement = (id) => del(`/announcements/${id}`);
+/** @param {Pick<Announcement, 'id' | 'at'>} announcement */
+export const deleteAnnouncement = ({ id, at }) => del(`/announcements/${id}?at=${at}`);

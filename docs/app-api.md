@@ -102,7 +102,7 @@ Short messages from the Time Keeper or an admin, such as "Blue group to grid". T
 
 - **Read:** `GET /api/v1/events/<id>/announcements` (public) answers `{ "items": [{ "id", "eventId", "text", "runGroupId", "runGroup", "at", "showUntil" }], "serverTime" }`, the newest 20, newest first. `runGroupId` is `null` when it's for everyone; otherwise `runGroup` is `{ id, name, color }`. Show one as news until `showUntil`, measured against `serverTime`, not the phone's clock; after that only in a list.
 - **Live:** the public stream `announcements` sends `announcements:init`, then `announcements:update` with the whole list again whenever one is added or removed.
-- **Write** (`timing.manage`: admins and the Time Keeper): `POST /api/v1/events/<id>/announcements` with `{ "text": "…", "runGroupId": null, "showMinutes": 30 }` (`text` up to 280 characters; `showMinutes` is 30, 120 or 720), and `DELETE /api/v1/announcements/<id>`. The public demo refuses both.
+- **Write** (`timing.manage`: admins and the Time Keeper): `POST /api/v1/events/<id>/announcements` with `{ "text": "…", "runGroupId": null, "showMinutes": 30 }` (`text` up to 280 characters; `showMinutes` is 30, 120 or 720), and `DELETE /api/v1/announcements/<id>?at=<its at>` (404 if that id is now another message, which a restored backup can cause). The public demo refuses both.
 
 ## Who can be queued
 An event can refuse cars that aren't ready (Event setup, **Who can be queued**). The capability is `queue-check`.

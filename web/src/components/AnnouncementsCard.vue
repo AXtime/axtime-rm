@@ -71,7 +71,7 @@ async function remove(a) {
   });
   if (!ok) return;
   try {
-    await api.deleteAnnouncement(a.id);
+    await api.deleteAnnouncement(a);
   } catch (err) {
     toasts.error(err);
   }

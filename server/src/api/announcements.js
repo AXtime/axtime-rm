@@ -7,7 +7,7 @@ import { eventsRepo } from '../db/repos/events.js';
 import { runGroupsRepo } from '../db/repos/runGroups.js';
 import { announcementsPublisher } from '../services/announcements.js';
 import { HttpError } from './errors.js';
-import { AnnouncementSchema } from './schemas/announcements.js';
+import { AnnouncementSchema, RemoveAnnouncementSchema } from './schemas/announcements.js';
 import { parseBody } from './validate.js';
 
 /**
@@ -96,8 +96,10 @@ export function announcementsRouter({ db, hub }) {
     '/announcements/:id',
     mayAnnounce((req) => announcementOf(req).eventId),
     (req, res) => {
+      const { at } = parseBody(RemoveAnnouncementSchema, req.query);
       const { eventId } = db.transaction(() => {
         const found = announcementOf(req);
+        if (found.at !== at) throw new HttpError('not_found', 'Announcement not found');
         announcements.remove(found.id);
         audit.record({
           actor: actorOf(req),
