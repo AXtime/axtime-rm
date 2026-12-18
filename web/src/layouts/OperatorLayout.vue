@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Race-day consoles: the event bar instead of the club menu, and the whole window for the work. -->
 <script setup>
+import AnnouncementBanner from '../components/AnnouncementBanner.vue';
 import AppHeader from '../components/AppHeader.vue';
 import DemoBanner from '../components/DemoBanner.vue';
 import EventBar from '../components/EventBar.vue';
@@ -17,6 +18,7 @@ import UsbBackupBar from '../components/UsbBackupBar.vue';
     <SignInEndingBanner />
     <UsbBackupBar />
     <EventBar />
+    <AnnouncementBanner />
     <main id="main" class="layout-main" tabindex="-1">
       <slot />
     </main>

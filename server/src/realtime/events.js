@@ -80,6 +80,15 @@ export const EVENTS = Object.freeze({
   PHOTOS_REMOVE: 'photos:remove',
 
   /**
+   * Announcements stream (`announcements`, iOS plan A6), public: `{ eventId, seq, items:
+   * Announcement[], serverTime }`, the newest first. Show those with `showUntil` after the
+   * server's time.
+   */
+  ANNOUNCEMENTS_INIT: 'announcements:init',
+  /** The same again, whole: an event has a handful, so no deltas. */
+  ANNOUNCEMENTS_UPDATE: 'announcements:update',
+
+  /**
    * Photo review stream (`photo-review`, phase-13), for approvers (`photos.moderate`):
    * `{ eventId, seq, items }`, every finished event photo in any state, with car tags.
    */
@@ -98,5 +107,6 @@ export const STREAMS = Object.freeze({
   RESULTS: 'results',
   CHRONO: 'chrono',
   PHOTOS: 'photos',
+  ANNOUNCEMENTS: 'announcements',
   PHOTO_REVIEW: 'photo-review',
 });

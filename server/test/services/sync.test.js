@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { announcementsRepo } from '../../src/db/repos/announcements.js';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
 import { multiDayRepo } from '../../src/db/repos/multiDay.js';
 import { participantsRepo } from '../../src/db/repos/participants.js';
+import { runGroupsRepo } from '../../src/db/repos/runGroups.js';
 import { runsRepo } from '../../src/db/repos/runs.js';
 import { seasonsRepo } from '../../src/db/repos/seasons.js';
 import { syncRepo } from '../../src/db/repos/sync.js';
@@ -598,4 +600,43 @@ test('multi-day: publishing, pausing and publishing a day again resends the othe
   assert.equal(sundayAsSeenFromSaturday(), null);
   s.sync.publish(sun.id);
   assert.equal(sundayAsSeenFromSaturday(), 'live-2');
+});
+
+test('announcements and the run group on course go to live inside the event (iOS plan A6)', (t) => {
+  const s = published(setup(t));
+  const [red] = runGroupsRepo(s.db).list(s.event.id);
+  const announcements = announcementsRepo(s.db);
+  const sent = () => {
+    const [batch] = s.sync.takeBatches();
+    s.sync.ack(batch, { events: [] });
+    assert.deepEqual(
+      batch.body.events[0].changes.map((c) => c.kind),
+      ['event'],
+    );
+    return /** @type {any} */ (batch.body.events[0].changes[0].data);
+  };
+
+  const made = announcements.insert({
+    eventId: s.event.id,
+    text: 'To grid',
+    runGroupId: red.id,
+    showMs: 1000,
+  });
+  const data = sent();
+  assert.equal(data.currentRunGroupId, null);
+  assert.deepEqual(data.announcements, [
+    { id: made.id, text: 'To grid', runGroupId: red.id, at: made.at, showUntil: made.at + 1000 },
+  ]);
+
+  // The session stays, only the run group moves on.
+  eventsRepo(s.db).setSession(s.event.id, s.event.currentSession, red.id);
+  assert.equal(sent().currentRunGroupId, red.id);
+
+  announcements.remove(made.id);
+  assert.deepEqual(sent().announcements, []);
+
+  // Deleting a run group takes its messages along.
+  announcements.insert({ eventId: s.event.id, text: 'Hi', runGroupId: red.id, showMs: 1000 });
+  runGroupsRepo(s.db).replaceAll(s.event.id, [{ name: 'Blue', color: '#2244cc' }]);
+  assert.deepEqual(announcements.listByEvent(s.event.id), []);
 });

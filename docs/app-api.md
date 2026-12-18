@@ -22,7 +22,7 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
   "app": "axtime-rm",
   "version": "3.0.0",
   "api": "/api/v1",
-  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos", "queue-check", "timer-status"],
+  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos", "queue-check", "timer-status", "announcements"],
   "liveEvent": {
     "id": 12,
     "name": "Event 3",
@@ -96,6 +96,13 @@ Strip the location and other metadata before sending (RM also drops metadata blo
 - **Event photo uploads:** `GET /api/v1/events/<id>/photo-upload` says whether uploads are on (`enabled`), need the Photo PIN (`needsPin`), are open now, need approval, and the limits. Without the PIN setting, `POST /api/v1/events/<id>/photo-sessions` with `{}` gives an upload session; with it, sign in with the Photo PIN as for any role (role `photo_uploader`). `GET /api/v1/events/<id>/photos?mine=1` lists this phone's own uploads.
 - **Approval** (`photos.moderate`: club and event admins, Photographer): `GET /api/v1/events/<id>/photos?status=waiting` (or `approved`, `hidden`, `rejected`, comma separated), `PATCH /api/v1/photos/<id>` with `{ "status": "approved" }` (or `hidden`, `rejected`, and `caption`, `credit`, `participantIds`), and `POST /api/v1/events/<id>/photos/approve` with `{ "photoIds": [1, 2] }`.
 - **Gallery:** `GET /api/v1/events/<id>/photos?public=1`, approved photos 60 at a time as `{ "items", "more" }` (`before=<last id>` for the next page, `car=<entry id>` for one car).
+
+## Announcements
+Short messages from the Time Keeper or an admin, such as "Blue group to grid". The capability is `announcements`.
+
+- **Read:** `GET /api/v1/events/<id>/announcements` (public) answers `{ "items": [{ "id", "eventId", "text", "runGroupId", "runGroup", "at", "showUntil" }], "serverTime" }`, the newest 20, newest first. `runGroupId` is `null` when it's for everyone; otherwise `runGroup` is `{ id, name, color }`. Show one as news until `showUntil`, measured against `serverTime`, not the phone's clock; after that only in a list.
+- **Live:** the public stream `announcements` sends `announcements:init`, then `announcements:update` with the whole list again whenever one is added or removed.
+- **Write** (`timing.manage`: admins and the Time Keeper): `POST /api/v1/events/<id>/announcements` with `{ "text": "…", "runGroupId": null, "showMinutes": 30 }` (`text` up to 280 characters; `showMinutes` is 30, 120 or 720), and `DELETE /api/v1/announcements/<id>`. The public demo refuses both.
 
 ## Who can be queued
 An event can refuse cars that aren't ready (Event setup, **Who can be queued**). The capability is `queue-check`.

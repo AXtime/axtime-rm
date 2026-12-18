@@ -35,6 +35,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ApiError } from '../../api/client.js';
 import * as eventsApi from '../../api/events.js';
+import AnnouncementsCard from '../../components/AnnouncementsCard.vue';
 import AppDialog from '../../components/AppDialog.vue';
 import BackupComputerCard from '../../components/BackupComputerCard.vue';
 import DemoTimerCard from '../../components/DemoTimerCard.vue';
@@ -390,6 +391,11 @@ async function saveNextDay() {
               <RouterLink :to="`${base}/photos/upload`"><ImagePlus :size="16" aria-hidden="true" /> Send photos</RouterLink>
             </li>
           </ul>
+          <AnnouncementsCard
+            :event-id="event.id"
+            :run-groups="event.runGroups ?? []"
+            :can-post="may('timing.manage')"
+          />
           <LiveSyncCard
             v-if="may('results.publish')"
             :event-id="event.id"

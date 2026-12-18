@@ -167,6 +167,7 @@ Status as of 2026-12-06: Phase 0 merged; Phase 1 (#9–#13), Phase 2 (#18–#22)
 | PR-13 | Event leaderboard: class and PAX standings as of event, prev rank, total, with drops; switch events | `event_leaderboard.jade` | P6.5, P7.3 | Done: the event's Leaderboard opens the season standings as of the event (as rm did), which show prior rank, totals with drops and any event of the season (P7.3); the points this event alone earns are on Event points (P6.5, was "Event leaderboard"). Class pills and per-device starred classes added |
 | PR-14 | Leaderboard export: HTML, CSV, TSV | `/event/leaderboard/:id/export/:board/:type` | P7.3 | Changed: CSV download and a printable page; no TSV or HTML file (CSV opens in any spreadsheet) |
 | PR-15 | Course map viewer | `event_home.jade` | P6.5 | Done (P6.5: image with zoom, PDF inline with an open link) |
+| PR-17 | Announcements to everyone or one run group, on every screen of the event and on live.axti.me | — | iOS plan A6 | New in RM 3: done |
 | PR-16 | "My driver" star, PWA, offline cache | — | P6.1, P6.7 | Done (star P6.1; manifest, service worker, last results kept on the device and Install button P6.7) |
 
 ## App-wide

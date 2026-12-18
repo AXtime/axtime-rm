@@ -33,6 +33,8 @@ export const CAPABILITIES = Object.freeze([
   'queue-check',
   // `timer` below: the timing hardware's state, for the timer icon beside Wi-Fi in RM's header.
   'timer-status',
+  // Messages to everyone at the event or one run group (the `announcements` stream).
+  'announcements',
 ]);
 
 /**

@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Club setup: the club menu as a strip under the header, and the full width for tables. -->
 <script setup>
+import AnnouncementBanner from '../components/AnnouncementBanner.vue';
 import AppHeader from '../components/AppHeader.vue';
 import ClubNav from '../components/ClubNav.vue';
 import DemoBanner from '../components/DemoBanner.vue';
@@ -17,6 +18,7 @@ import UsbBackupBar from '../components/UsbBackupBar.vue';
     <SignInEndingBanner />
     <UsbBackupBar />
     <ClubNav />
+    <AnnouncementBanner />
     <main id="main" class="layout-main" tabindex="-1">
       <slot />
     </main>

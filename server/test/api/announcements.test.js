@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { io } from 'socket.io-client';
+import { hashPassword } from '../../src/auth/password.js';
+import { runGroupsRepo } from '../../src/db/repos/runGroups.js';
+import { EVENTS, STREAMS } from '../../src/realtime/events.js';
+import { aClub, anEvent, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
+import { apiClient } from '../helpers/client.js';
+import { startTestServer } from '../helpers/server.js';
+
+const PASSWORD = 'a long test password';
+
+/** @param {import('node:test').TestContext} t */
+async function setup(t) {
+  const { url, running } = await startTestServer(t);
+  const { db } = running;
+  const club = aClub(db, { shortName: 'home' });
+  const other = aClub(db, { shortName: 'away' });
+  const season = aSeason(db, club.id);
+  const event = anEvent(db, { clubId: club.id, seasonId: season.id });
+  const second = anEvent(db, { clubId: club.id, seasonId: season.id });
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  for (const [username, role, clubId] of /** @type {const} */ ([
+    ['keeper', 'time_keeper', club.id],
+    ['reg', 'registrar', club.id],
+    ['away', 'club_admin', other.id],
+  ])) {
+    aUser(db, { clubId, username, role, passwordHash });
+  }
+  /** @param {string} username */
+  const loginAs = async (username) => {
+    const api = apiClient(url);
+    assert.equal((await api.post('/auth/login', { username, password: PASSWORD })).status, 200);
+    return api;
+  };
+  return { url, db, event, second, loginAs, path: `/events/${event.id}/announcements` };
+}
+
+test('the Time Keeper announces, everyone reads, and it can be removed', async (t) => {
+  const { url, db, event, loginAs, path } = await setup(t);
+  const [red] = runGroupsRepo(db).list(event.id);
+  const keeper = await loginAs('keeper');
+  const anyone = apiClient(url);
+
+  const made = await keeper.post(path, { text: '  Lunch\n at  noon ' });
+  assert.equal(made.status, 201);
+  const { announcement } = made.body;
+  assert.equal(announcement.text, 'Lunch at noon');
+  assert.equal(announcement.runGroupId, null);
+  assert.equal(announcement.runGroup, null);
+  assert.equal(announcement.showUntil - announcement.at, 30 * 60_000);
+
+  const forRed = await keeper.post(path, { text: 'To grid', runGroupId: red.id, showMinutes: 120 });
+  assert.deepEqual(forRed.body.announcement.runGroup, {
+    id: red.id,
+    name: red.name,
+    color: red.color,
+  });
+
+  const list = await anyone.get(path);
+  assert.equal(list.status, 200);
+  assert.ok(Math.abs(list.body.serverTime - Date.now()) < 60_000);
+  assert.deepEqual(
+    list.body.items.map((/** @type {any} */ a) => a.text),
+    ['To grid', 'Lunch at noon'],
+  );
+
+  assert.equal((await keeper.del(`/announcements/${announcement.id}`)).status, 204);
+  assert.equal((await keeper.del(`/announcements/${announcement.id}`)).status, 404);
+  assert.equal((await anyone.get(path)).body.items.length, 1);
+  const actions = db
+    .prepare("SELECT action FROM audit_log WHERE action LIKE 'announcement.%' ORDER BY id")
+    .all()
+    .map((r) => r.action);
+  assert.deepEqual(actions, ['announcement.create', 'announcement.create', 'announcement.delete']);
+});
+
+test('announcements: bad bodies and other roles are refused', async (t) => {
+  const { url, db, event, second, loginAs, path } = await setup(t);
+  const keeper = await loginAs('keeper');
+  const [otherEventsGroup] = runGroupsRepo(db).list(second.id);
+  for (const [body, field] of /** @type {const} */ ([
+    [{}, 'text'],
+    [{ text: '   ' }, 'text'],
+    [{ text: 'x'.repeat(281) }, 'text'],
+    [{ text: 'Hi', showMinutes: 5 }, 'showMinutes'],
+    [{ text: 'Hi', runGroupId: otherEventsGroup.id }, 'runGroupId'],
+  ])) {
+    const res = await keeper.post(path, body);
+    assert.equal(res.status, 400);
+    assert.ok(res.body.error.fields[field], field);
+  }
+  assert.equal((await keeper.post('/events/9999/announcements', { text: 'Hi' })).status, 404);
+  assert.equal((await apiClient(url).get('/events/9999/announcements')).status, 404);
+
+  const { announcement } = (await keeper.post(path, { text: 'Hi' })).body;
+  assert.equal((await apiClient(url).post(path, { text: 'Hi' })).status, 401);
+  assert.equal((await apiClient(url).del(`/announcements/${announcement.id}`)).status, 401);
+  for (const name of ['reg', 'away']) {
+    const api = await loginAs(name);
+    assert.equal((await api.post(path, { text: 'Hi' })).status, 403);
+    assert.equal((await api.del(`/announcements/${announcement.id}`)).status, 403);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM announcements').get()?.n, 1);
+  assert.equal(event.id, announcement.eventId);
+});
+
+test('the announcements stream is public and sends the whole list on each change', async (t) => {
+  const { url, event, loginAs, path } = await setup(t);
+  const keeper = await loginAs('keeper');
+  await keeper.post(path, { text: 'First' });
+  const phone = io(url, { transports: ['websocket'], reconnection: false });
+  t.after(() => phone.disconnect());
+  /** @param {string} name @returns {Promise<any>} */
+  const next = (name) => new Promise((resolve) => phone.once(name, resolve));
+
+  const init = next(EVENTS.ANNOUNCEMENTS_INIT);
+  const joined = await phone.timeout(2000).emitWithAck(EVENTS.STREAM_JOIN, {
+    eventId: event.id,
+    stream: STREAMS.ANNOUNCEMENTS,
+  });
+  assert.equal(joined.ok, true);
+  const snapshot = await init;
+  assert.deepEqual(
+    snapshot.items.map((/** @type {any} */ a) => a.text),
+    ['First'],
+  );
+
+  const update = next(EVENTS.ANNOUNCEMENTS_UPDATE);
+  const { announcement } = (await keeper.post(path, { text: 'Second' })).body;
+  const message = await update;
+  assert.equal(message.seq, snapshot.seq + 1);
+  assert.equal(typeof message.serverTime, 'number');
+  assert.equal(message.items.length, 2);
+
+  const removed = next(EVENTS.ANNOUNCEMENTS_UPDATE);
+  await keeper.del(`/announcements/${announcement.id}`);
+  assert.equal((await removed).items.length, 1);
+});
