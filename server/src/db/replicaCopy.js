@@ -372,6 +372,11 @@ export function promoteInPlace(db, { term }) {
   db.replicaWrite(() =>
     db.transaction(() => {
       repo.armTriggersAndForget();
+      // As in promoteCopy: checked before COMMIT, so a damaged copy stays a copy.
+      const broken = repo.foreignKeyProblems();
+      if (broken > 0) {
+        throw new Error(`The copy has ${broken} rows that point at rows that don't exist.`);
+      }
       if (meta.seq > 0) {
         log.appendAt({
           seq: meta.seq,

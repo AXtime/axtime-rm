@@ -36,15 +36,17 @@ export const TRIES_PER_MINUTE = 5;
  * Whether **Take over** is offered, from the backup computer's copy health.
  * @param {string} role
  * @param {ReturnType<ReturnType<typeof import('./replica.js').createReplicaFollower>['health']> | null} health
+ * @param {boolean} [hasCopy] A whole copy is here. Not the change number: a copy taken before
+ *   the main computer's first logged change is whole at change 0.
  * @returns {Offer}
  */
-export function takeOverOffer(role, health) {
+export function takeOverOffer(role, health, hasCopy = (health?.seq ?? 0) > 0) {
   const behindBy = health?.behindBy ?? 0;
   const heardAt = health?.heardAt ?? null;
   /** @param {NotOffered | null} reason */
   const result = (reason) => ({ offered: reason === null, reason, behindBy, heardAt });
   if (role !== 'standby' || !health) return result('not-backup');
-  if (health.seq === 0) return result('no-copy');
+  if (!hasCopy) return result('no-copy');
   if (health.state === 'problem') return result('problem');
   if (health.state === 'waiting') return result('never-heard');
   if (health.state !== 'lost-contact') return result('talking');
