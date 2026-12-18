@@ -51,9 +51,10 @@ function mainComputer(t, { waitMs = 50 } = {}) {
  * A backup computer following `main` in this process: requests go straight to the source.
  * @param {import('node:test').TestContext} t
  * @param {ReturnType<typeof mainComputer>} main
- * @param {{ fail?: () => Error | null }} [options] Makes a request fail when it returns an error.
+ * @param {{ fail?: () => Error | null, answer?: (a: { sealed: string }) => { sealed: string } }} [options]
+ *   `fail` makes a request fail when it returns an error; `answer` changes a `changes` answer.
  */
-function backupComputer(t, main, { fail = () => null, answer = (/** @type {any} */ a) => a } = {}) {
+function backupComputer(t, main, { fail = () => null, answer = (a) => a } = {}) {
   const db = testDb(t);
   /** @type {number[]} */
   const sleeps = [];
