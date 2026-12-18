@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { changeLogOf } from '../../src/db/changeLog.js';
-import { migrate } from '../../src/db/migrate.js';
+import { listMigrations, migrate } from '../../src/db/migrate.js';
 import {
   CopyNeedsSnapshot,
   makeCopy,
+  migrateCopyAware,
   openCopy,
   promoteCopy,
   readCopyMeta,
@@ -298,4 +299,41 @@ test("a new copy in place of an old one never picks up the old one's journal", (
   assert.ok(!existsSync(`${file}-journal`));
   assert.ok(!existsSync(`${file}.old`));
   assert.equal(readCopyMeta(file)?.seq, 2);
+});
+
+test('a backup computer’s copy upgrades to a newer schema with its triggers still taken out', (t) => {
+  const dir = tempDir(t);
+  // Migrations up to 021: the ones after it replace triggers a copy has taken out.
+  const older = path.join(dir, 'migrations');
+  mkdirSync(older);
+  const all = path.dirname(listMigrations()[0].file);
+  for (const name of readdirSync(all)) {
+    if (/^\d{3}_/.test(name) && Number(name.slice(0, 3)) <= 21) {
+      copyFileSync(path.join(all, name), path.join(older, name));
+    }
+  }
+  const source = openDatabase(path.join(dir, 'main.db'), { clock: () => NOW });
+  t.after(() => source.close());
+  migrate(source, { dir: older });
+  const files = ['a.db', 'b.db'].map((name) => path.join(dir, name));
+  for (const target of files) makeCopy({ source, target, sourceInstall: 'main', now: NOW });
+
+  // Plain migrations fail on a copy: the trigger they drop isn't there.
+  const plain = openDatabase(files[0]);
+  t.after(() => plain.close());
+  assert.throws(() => migrate(plain));
+
+  const copy = openDatabase(files[1]);
+  t.after(() => copy.close());
+  const { version } = migrateCopyAware(copy);
+  assert.equal(version, listMigrations().at(-1)?.version);
+  const fresh = testDb(t);
+  const triggers = (/** @type {import('../../src/db/sqlite.js').Db} */ db) =>
+    Number(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'").get()?.n);
+  assert.equal(triggers(copy), 0, 'still disarmed');
+  const saved = Number(copy.prepare('SELECT COUNT(*) AS n FROM replica_triggers').get()?.n);
+  assert.equal(saved, triggers(fresh), 'every trigger of the new schema saved');
+  const meta = copy.prepare('SELECT schema_version FROM replica_meta').get();
+  assert.equal(Number(meta?.schema_version), version);
+  assert.equal(replicaLogRepo(copy).last(), null, 'nothing of its own in the change log');
 });
