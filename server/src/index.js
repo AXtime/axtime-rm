@@ -255,6 +255,8 @@ export async function startServer({
     log,
     secretKey: () => loadSecretKey(config.dataDir),
     ownPort: () => listening?.port ?? config.port,
+    // Only an install with no accounts may become a backup computer (its data is replaced).
+    canStandby: () => usersRepo(openDb).count() === 0,
     describe: () => {
       const live = eventsRepo(openDb).getLive();
       return {

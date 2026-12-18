@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { peerBaseUrl } from '../../src/services/standby.js';
+import { isLocalAddress, isLocalTarget, peerBaseUrl } from '../../src/services/standby.js';
 import { loadNode, NODE_FILE, saveNode, singleNode } from '../../src/standby/node.js';
 import { tempDir } from '../helpers/tmp.js';
 
@@ -35,6 +35,19 @@ test('a damaged or half-filled node.json is a single computer', (t) => {
   assert.equal(loadNode(dir).role, 'single');
   writeFileSync(path.join(dir, NODE_FILE), JSON.stringify({ role: 'standby' }));
   assert.equal(loadNode(dir).role, 'single');
+  // Parseable but cut short or edited: never a pair with keys like "undefined".
+  writeFileSync(path.join(dir, NODE_FILE), JSON.stringify({ role: 'standby', peer: {}, keys: {} }));
+  assert.equal(loadNode(dir).role, 'single');
+  const peer = {
+    installId: '6f1c2a7d-3b8e-4f6a-9c5d-7e9b1a3c5e7f',
+    name: 'A',
+    address: 'http://a:1',
+  };
+  writeFileSync(
+    path.join(dir, NODE_FILE),
+    JSON.stringify({ role: 'primary', peer, keys: { enc: 'short', mac: 'short' } }),
+  );
+  assert.equal(loadNode(dir).role, 'single');
 });
 
 test('peerBaseUrl keeps a typed port, :80 included, and adds the default otherwise', () => {
@@ -46,4 +59,48 @@ test('peerBaseUrl keeps a typed port, :80 included, and adds the default otherwi
   assert.equal(peerBaseUrl('[fe80::1]:8080', 5181), 'http://[fe80::1]:8080');
   assert.equal(peerBaseUrl('https://x.example', 5181), null);
   assert.equal(peerBaseUrl('', 5181), null);
+});
+
+test('isLocalAddress: private, link-local, loopback and CGNAT only', () => {
+  for (const ip of [
+    '10.1.2.3',
+    '172.16.0.1',
+    '172.31.255.1',
+    '192.168.8.20',
+    '169.254.1.1',
+    '127.0.0.1',
+    '100.64.0.1',
+    '::1',
+    'fe80::1',
+    'fd00::5',
+    '::ffff:192.168.1.2',
+  ]) {
+    assert.equal(isLocalAddress(ip), true, ip);
+  }
+  for (const ip of ['8.8.8.8', '172.32.0.1', '1.1.1.1', '2001:4860::8888', 'not-an-ip']) {
+    assert.equal(isLocalAddress(ip), false, ip);
+  }
+});
+
+test('isLocalTarget refuses internet addresses and names that resolve outside the network', async () => {
+  /** @param {Record<string, string[]>} table */
+  const resolver = (table) => async (/** @type {string} */ host) => {
+    if (!table[host]) throw new Error('ENOTFOUND');
+    return table[host].map((address) => ({ address }));
+  };
+  const dns = resolver({
+    'pi-timing.local': ['192.168.8.20'],
+    'evil.example': ['203.0.113.5'],
+    'mixed.example': ['192.168.1.2', '203.0.113.5'],
+    'lan.example': ['10.0.0.9'],
+  });
+  assert.equal(await isLocalTarget('http://192.168.8.20:5181', dns), true);
+  assert.equal(await isLocalTarget('http://8.8.8.8:5181', dns), false);
+  assert.equal(await isLocalTarget('http://[fe80::1]:5181', dns), true);
+  assert.equal(await isLocalTarget('http://pi-timing.local:5181', dns), true);
+  assert.equal(await isLocalTarget('http://unknown.local:5181', dns), true);
+  assert.equal(await isLocalTarget('http://evil.example:5181', dns), false);
+  assert.equal(await isLocalTarget('http://mixed.example:5181', dns), false);
+  assert.equal(await isLocalTarget('http://lan.example:5181', dns), true);
+  assert.equal(await isLocalTarget('http://nobody.example:5181', dns), false);
 });

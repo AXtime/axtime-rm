@@ -10,6 +10,11 @@ import path from 'node:path';
 
 export const NODE_FILE = 'node.json';
 
+const KEY = /^[\w-]{43}$/;
+const INSTALL_ID = /^[0-9a-f-]{36}$/;
+/** @param {unknown} v */
+const text = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
+
 /**
  * @typedef {object} Peer
  * @property {string} installId
@@ -42,7 +47,19 @@ export function singleNode() {
 export function loadNode(dataDir) {
   try {
     const raw = JSON.parse(readFileSync(path.join(dataDir, NODE_FILE), 'utf8'));
-    if (raw && (raw.role === 'primary' || raw.role === 'standby') && raw.peer && raw.keys) {
+    if (
+      raw &&
+      (raw.role === 'primary' || raw.role === 'standby') &&
+      typeof raw.peer?.installId === 'string' &&
+      INSTALL_ID.test(raw.peer.installId) &&
+      text(raw.peer.name) &&
+      text(raw.peer.address) &&
+      /^http:\/\//.test(raw.peer.address) &&
+      typeof raw.keys?.enc === 'string' &&
+      KEY.test(raw.keys.enc) &&
+      typeof raw.keys?.mac === 'string' &&
+      KEY.test(raw.keys.mac)
+    ) {
       return {
         role: raw.role,
         peer: {

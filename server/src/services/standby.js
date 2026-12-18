@@ -15,7 +15,9 @@
 // middle can't choose keys that make the two check numbers agree.
 
 import { randomBytes } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { SECRET_KEY_FILE } from '../integrations/secretBox.js';
 import {
@@ -84,6 +86,60 @@ export function peerBaseUrl(typed, defaultPort) {
 }
 
 /**
+ * Whether an IP address is on a local network: private, link-local, loopback or carrier-grade
+ * NAT (some event routers), never one on the internet.
+ * @param {string} ip
+ */
+export function isLocalAddress(ip) {
+  const v4 = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+  if (isIP(v4) === 4) {
+    const [a, b] = v4.split('.').map(Number);
+    return (
+      a === 10 ||
+      a === 127 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  if (isIP(ip) === 6) {
+    const lower = ip.toLowerCase();
+    return lower === '::1' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower);
+  }
+  return false;
+}
+
+/**
+ * Whether `http://host:port` points at a computer on the local network, so a typed address can't
+ * make this server call out to the internet (the app is offline, and the setup routes need no
+ * sign-in). `.local` names are mDNS names on this network; other names must resolve only to
+ * local addresses.
+ * @param {string} baseUrl
+ * @param {(host: string) => Promise<{ address: string }[]>} [resolve]
+ */
+export async function isLocalTarget(
+  baseUrl,
+  resolve = (host) => lookup(host, { all: true, verbatim: true }),
+) {
+  let host;
+  try {
+    host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  if (isIP(host)) return isLocalAddress(host);
+  if (/\.local$/i.test(host) || !host.includes('.')) {
+    // An mDNS name, or a bare computer name the router's DNS knows: check what it resolves to
+    // when it does, and let a name nobody answers for fail at the request instead.
+    const found = await resolve(host).catch(() => []);
+    return found.every((a) => isLocalAddress(a.address));
+  }
+  const found = await resolve(host).catch(() => []);
+  return found.length > 0 && found.every((a) => isLocalAddress(a.address));
+}
+
+/**
  * @typedef {object} PairInfo What a spare learns about a computer before choosing it.
  * @property {string} name
  * @property {string} installId
@@ -106,6 +162,10 @@ export function peerBaseUrl(typed, defaultPort) {
  * @param {() => number} [deps.ownPort] The port this server listens on (sent to the main).
  * @param {typeof fetch} [deps.fetchImpl]
  * @param {(fn: () => void, ms: number) => unknown} [deps.setTimer]
+ * @param {() => boolean} [deps.canStandby] Whether this computer may still become a backup
+ *   computer (it has no accounts of its own); checked again when the pair is saved.
+ * @param {(baseUrl: string) => Promise<boolean>} [deps.allowTarget] Whether a typed address
+ *   may be contacted (local network only).
  */
 export function createStandbyService({
   dataDir,
@@ -118,6 +178,8 @@ export function createStandbyService({
   ownPort = () => 5181,
   fetchImpl = fetch,
   setTimer = (fn, ms) => setTimeout(fn, ms).unref(),
+  canStandby = () => true,
+  allowTarget = (baseUrl) => isLocalTarget(baseUrl),
 }) {
   let node = loadNode(dataDir);
   /** @type {Map<string, number>} nonce → expires at, for signed requests. */
@@ -550,6 +612,13 @@ export function createStandbyService({
     if (outgoing && (outgoing.state === 'comparing' || outgoing.state === 'waiting')) {
       throw new StandbyError('conflict', `This computer is already pairing with ${outgoing.name}`);
     }
+    if (!(await allowTarget(baseUrl))) {
+      throw new StandbyError(
+        'validation',
+        'That address isn’t on this network. Type the main computer’s address on the event Wi-Fi.',
+        'not_local',
+      );
+    }
     const pair = newKeyPair();
     const nonce = newNonce();
     const hi = await peerPost(baseUrl, '/replica/pair/hello', {
@@ -645,6 +714,11 @@ export function createStandbyService({
    * @param {string | null} sealedKey
    */
   function finishJoin(out, sealedKey) {
+    // Someone may have finished this computer's setup while it paired (another tab): a computer
+    // with accounts of its own never becomes a backup, since the copy would replace its data.
+    if (!canStandby()) {
+      return undoJoin(out, 'This computer has its own accounts now, so it can’t be a backup.');
+    }
     if (sealedKey) {
       try {
         const key = open(out.keys.enc, Buffer.from(sealedKey, 'base64url'));
@@ -656,6 +730,10 @@ export function createStandbyService({
       } catch (err) {
         log?.warn(
           `Couldn't keep the main computer's secret.key: ${err instanceof Error ? err.message : err}`,
+        );
+        return undoJoin(
+          out,
+          `Couldn’t save ${out.name}’s key on this computer. Check the data folder can be written, then start again.`,
         );
       }
     }
@@ -670,6 +748,24 @@ export function createStandbyService({
     saveNode(dataDir, node);
     out.state = 'paired';
     log?.info(`Paired as the backup computer for ${out.name}`);
+  }
+
+  /**
+   * The main computer saved the pair but this spare can't keep it: say why here and unpair the
+   * main computer (signed with the pair's keys), so neither side is paired alone.
+   * @param {Outgoing} out
+   * @param {string} problem
+   */
+  function undoJoin(out, problem) {
+    out.state = 'failed';
+    out.problem = problem;
+    void peerPost(
+      out.baseUrl,
+      '/replica/unpair',
+      { installId: install.id },
+      out.keys,
+      out.clockOffset,
+    ).catch(() => {});
   }
 
   /**

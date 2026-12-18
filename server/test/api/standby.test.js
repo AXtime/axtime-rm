@@ -327,3 +327,37 @@ test('backup computer: the spare giving up after confirming stops the main compu
   assert.equal(late.status, 404);
   assert.equal((await keeper.get('/backup-computer')).body.status.role, 'single');
 });
+
+test('backup computer: the spare only contacts addresses on the local network', async (t) => {
+  const { spareApi } = await twoComputers(t);
+  const res = await spareApi.post('/setup/backup-computer', { address: '8.8.8.8' });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error.reason, 'not_local');
+});
+
+test('backup computer: a spare that got accounts while pairing doesn’t pair, and unpairs the main computer', async (t) => {
+  const { main, mainAddress, loginAs } = await twoComputers(t);
+  const keeper = await loginAs('keeper');
+  await keeper.post('/backup-computer/window');
+  let empty = true;
+  const spare = createStandbyService({
+    dataDir: tempDir(t),
+    install: { id: '00000000-0000-4000-8000-0000000000bb', name: 'Spare' },
+    version: (await apiClient(main.url).get('/replica/pair/info')).body.version,
+    canStandby: () => empty,
+  });
+  const joined = await spare.join(`http://${mainAddress}`);
+  await keeper.post('/backup-computer/confirm', {
+    match: true,
+    check: /** @type {any} */ (joined.joining).check,
+  });
+  empty = false; // Someone finished setup in another tab.
+  const done = await spare.confirmJoin(true);
+  assert.equal(done.role, 'single');
+  assert.equal(done.joining?.state, 'failed');
+  assert.match(String(done.joining?.problem), /own accounts/);
+  await until(
+    async () => (await keeper.get('/backup-computer')).body.status.role === 'single',
+    'the main computer to be unpaired',
+  );
+});
