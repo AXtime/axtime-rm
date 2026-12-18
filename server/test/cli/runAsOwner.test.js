@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
-import { cannotOpenNote, fileProblem, planForRoot } from '../../src/cli/runAsOwner.js';
+import { cannotOpenNote, canReadFile, fileProblem, planForRoot } from '../../src/cli/runAsOwner.js';
 
 const axtime = { uid: 999, gid: 998 };
 const root = { uid: 0, gid: 0 };
@@ -13,6 +16,7 @@ const base = {
   uid: 0,
   command: 'doctor',
   folderGiven: false,
+  packaged: true,
   installedDir: '/var/lib/axtime',
   defaultDir: '/root/.local/share/axtime',
   ownerOf: ownersOf({ '/var/lib/axtime': axtime, '/root/.local/share/axtime': root }),
@@ -52,6 +56,8 @@ test('other users, systems and commands are left alone', () => {
   const unchanged = { dataDir: base.defaultDir, switchTo: null };
   assert.deepEqual(planForRoot({ ...base, uid: 1000 }), unchanged);
   assert.deepEqual(planForRoot({ ...base, platform: 'darwin' }), unchanged);
+  // A source checkout reads its code from disk, maybe under a home folder axtime can't open.
+  assert.deepEqual(planForRoot({ ...base, packaged: false }), unchanged);
   for (const command of ['start', 'install-service', 'uninstall-service', 'upgrade', 'replay']) {
     assert.deepEqual(planForRoot({ ...base, command }), unchanged, command);
   }
@@ -75,6 +81,18 @@ test('a user who cannot open the folder is told to use sudo', () => {
   assert.equal(cannotOpenNote({ ...input, uid: 0 }), null);
   assert.equal(cannotOpenNote({ ...input, command: 'start' }), null);
   assert.equal(cannotOpenNote({ ...input, platform: 'darwin' }), null);
+});
+
+test('a folder is readable only when every file in it is', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'axtime-owner-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'backup'));
+  writeFileSync(path.join(dir, 'backup', 'members.json'), '[]');
+  assert.equal(canReadFile(path.join(dir, 'backup')), true);
+  assert.equal(canReadFile(path.join(dir, 'missing.zip')), true, 'the command says it is missing');
+  if (process.getuid?.() === 0) return; // root reads anything
+  chmodSync(path.join(dir, 'backup', 'members.json'), 0o000);
+  assert.equal(canReadFile(path.join(dir, 'backup')), false);
 });
 
 test('a file the owner cannot reach is named, with how to copy it', () => {

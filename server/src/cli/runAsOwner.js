@@ -8,7 +8,8 @@
 // (the database's -wal file, logs, backups) ends up belonging to root, which the service could
 // then no longer change.
 
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { LINUX_UNIT } from './service.js';
 
@@ -26,8 +27,11 @@ const DATA_COMMANDS = new Set([
  * What a data command run by root on Linux does: which folder it uses when none was given, and
  * whose user and group it switches to. Commands run by anyone else, elsewhere, or other
  * commands (start, install-service, upgrade) are left as they are.
+ * Only the packaged program does this: it carries all its code inside the executable, so it
+ * keeps working as another user wherever it was unpacked. A source checkout reads its modules
+ * and migrations from disk, often under a home folder that user can't open.
  * @param {{ platform: NodeJS.Platform, uid: number, command: string, folderGiven: boolean,
- *   installedDir: string | null, defaultDir: string,
+ *   packaged: boolean, installedDir: string | null, defaultDir: string,
  *   ownerOf: (dir: string) => { uid: number, gid: number } | null }} input
  * @returns {{ dataDir: string, switchTo: { uid: number, gid: number } | null }}
  */
@@ -36,11 +40,12 @@ export function planForRoot({
   uid,
   command,
   folderGiven,
+  packaged,
   installedDir,
   defaultDir,
   ownerOf,
 }) {
-  if (platform !== 'linux' || uid !== 0 || !DATA_COMMANDS.has(command)) {
+  if (platform !== 'linux' || uid !== 0 || !packaged || !DATA_COMMANDS.has(command)) {
     return { dataDir: defaultDir, switchTo: null };
   }
   // root's own folder (/root/.local/share/axtime) is never the one anybody means.
@@ -79,9 +84,19 @@ export function ownerOf(dir) {
  * @param {{ uid: number, gid: number }} owner
  */
 export function becomeOwner({ uid, gid }) {
-  process.initgroups?.(uid, gid);
+  try {
+    process.initgroups?.(uid, gid);
+  } catch {
+    // A folder whose owner has no account any more: just its group.
+    process.setgroups?.([gid]);
+  }
   process.setgid?.(gid);
   process.setuid?.(uid);
+  // Root's HOME, USER and LOGNAME would still be in the environment.
+  const me = userInfo();
+  process.env.HOME = me.homedir;
+  process.env.USER = me.username;
+  process.env.LOGNAME = me.username;
 }
 
 /**
@@ -139,10 +154,18 @@ export function fileProblem({ command, rest, argv, out, cwd, user, canRead, canW
   return null;
 }
 
-/** @param {string} file True when it can be read, or isn't there (the command says so). */
+/**
+ * @param {string} file True when it can be read, every file inside it too for a folder (an RM
+ * 2.x backup unzipped), or when it isn't there (the command says so).
+ */
 export function canReadFile(file) {
   try {
     accessSync(file, constants.R_OK);
+    if (!statSync(file).isDirectory()) return true;
+    accessSync(file, constants.X_OK);
+    for (const name of readdirSync(file, { recursive: true })) {
+      accessSync(path.join(file, String(name)), constants.R_OK);
+    }
     return true;
   } catch (err) {
     return /** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT';

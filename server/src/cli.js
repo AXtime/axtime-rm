@@ -159,6 +159,8 @@ export async function runCli(argv, io) {
       }),
   );
   let dataDir = chosenDir;
+  /** @type {Record<string, string | undefined>} */
+  let ownerEnv = {};
   // Linux, under sudo: the installed service's folder, as its owner (cli/runAsOwner.js).
   if (process.platform === 'linux' && DATA_COMMANDS.includes(command)) {
     const {
@@ -178,6 +180,7 @@ export async function runCli(argv, io) {
       uid,
       command,
       folderGiven,
+      packaged: BUILD !== null,
       installedDir: uid === 0 ? installedServiceDir() : null,
       defaultDir: chosenDir,
       ownerOf,
@@ -185,6 +188,8 @@ export async function runCli(argv, io) {
     dataDir = plan.dataDir;
     if (plan.switchTo) {
       becomeOwner(plan.switchTo);
+      const { HOME, USER, LOGNAME } = process.env;
+      ownerEnv = { HOME, USER, LOGNAME };
       const problem = fileProblem({
         command,
         rest,
@@ -213,7 +218,7 @@ export async function runCli(argv, io) {
       return 1;
     }
   }
-  const env = { ...io.env, AXTIME_DATA_DIR: dataDir };
+  const env = { ...io.env, ...ownerEnv, AXTIME_DATA_DIR: dataDir };
 
   switch (command) {
     // Not in the help: the USB backup's helper process (usb/writerProcess.js), started by the
