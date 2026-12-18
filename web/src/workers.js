@@ -64,6 +64,22 @@ export function pinLoginUrl({ origin, lanUrls, clubShort, eventId, role, pin }) 
 }
 
 /**
+ * The same link under the server's `axtime.local` name, for the line beside the address on PIN
+ * cards and the upload sign (phase 12, open question 9): the name follows the main computer to the
+ * backup computer after a takeover, the address doesn't.
+ * @param {string} url A card's link (pinLoginUrl or uploadPageUrl), without its `#` part.
+ * @param {string | null | undefined} mdnsUrl `http://axtime.local:<port>` from `/api/v1/lan`.
+ * @returns {string | null} Null when the server has no name or the link already uses it.
+ */
+export function namedUrl(url, mdnsUrl) {
+  if (!mdnsUrl) return null;
+  const link = new URL(url);
+  const name = new URL(mdnsUrl);
+  if (link.origin === name.origin) return null;
+  return `${name.origin}${link.pathname}${link.search}`;
+}
+
+/**
  * Role and PIN from a card's link (see pinLoginUrl).
  * @param {string} hash `location.hash`, with or without the leading `#`.
  * @returns {{ role: string, pin: string }}

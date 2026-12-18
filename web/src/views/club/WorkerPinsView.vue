@@ -9,6 +9,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ApiError } from '../../api/client.js';
 import * as eventsApi from '../../api/events.js';
+import { fetchLan } from '../../api/lan.js';
 import * as photosApi from '../../api/photos.js';
 import * as workersApi from '../../api/workers.js';
 import EmptyState from '../../components/EmptyState.vue';
@@ -19,7 +20,7 @@ import { uploadPageUrl } from '../../photoUploads.js';
 import { useClubsStore } from '../../stores/clubs.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
-import { pinLoginUrl } from '../../workers.js';
+import { namedUrl, pinLoginUrl } from '../../workers.js';
 
 /** PIN roles that only make sense while the club takes photos (phase-13). */
 const PHOTO_ROLES = ['photographer', 'photo_uploader'];
@@ -40,6 +41,8 @@ const roles = ref([]);
 const pins = ref([]);
 /** @type {import('vue').Ref<string[]>} */
 const lanUrls = ref([]);
+/** `http://axtime.local:<port>` when the server answers for it. @type {import('vue').Ref<string | null>} */
+const mdnsUrl = ref(null);
 /** The cards just made: the only time the PINs are known. */
 /** @type {import('vue').Ref<Required<import('../../api/workers.js').WorkerPin>[]>} */
 const cards = ref([]);
@@ -60,9 +63,11 @@ async function load() {
     await clubs.load();
     const { event: found } = await eventsApi.getEvent(Number(route.params.id));
     if (mine !== loadCount || found.clubId !== club.value?.id) return;
-    const [list, upload] = await Promise.all([
+    const [list, upload, lan] = await Promise.all([
       workersApi.listPins(found.id),
       club.value?.photosEnabled ? photosApi.photoUploadInfo(found.id) : Promise.resolve(null),
+      // The name is a nicety: a card still works without it.
+      fetchLan().catch(() => null),
     ]);
     if (mine !== loadCount) return;
     event.value = found;
@@ -70,6 +75,7 @@ async function load() {
     roles.value = list.roles.filter((r) => photoInfo.value || !PHOTO_ROLES.includes(r.role));
     pins.value = list.items;
     lanUrls.value = list.lanUrls;
+    mdnsUrl.value = lan?.mdnsUrl ?? null;
     for (const r of list.roles) chosen[r.role] ??= false;
   } catch (err) {
     if (mine !== loadCount) return;
@@ -260,6 +266,7 @@ function printSign() {
               <div class="qr" aria-hidden="true" v-html="qrSvg(cardUrl(card))" />
               <p v-if="card.role === 'photo_uploader'" class="small">Scan to send photos of the event, or open <span class="url">{{ cardUrl(card).split('#')[0] }}</span> and enter the PIN.</p>
               <p v-else class="small">Scan to log in, or open <span class="url">{{ cardUrl(card).split('#')[0] }}</span> and enter the PIN.</p>
+              <p v-if="namedUrl(cardUrl(card).split('#')[0], mdnsUrl)" class="small">Also at <span class="url">{{ namedUrl(cardUrl(card).split('#')[0], mdnsUrl) }}</span></p>
               <p class="small">Works until {{ formatTime(card.expiresAt) }}.</p>
             </li>
             </ul>
@@ -282,6 +289,7 @@ function printSign() {
               <h2><Camera :size="22" aria-hidden="true" /> Send us your photos</h2>
               <div class="qr" aria-hidden="true" v-html="qrSvg(signUrl)" />
               <p class="small">Scan to send photos of today’s event, or open <span class="url">{{ signUrl }}</span>.</p>
+              <p v-if="namedUrl(signUrl, mdnsUrl)" class="small">Also at <span class="url">{{ namedUrl(signUrl, mdnsUrl) }}</span></p>
               <p v-if="photoInfo.needsApproval" class="small">An organizer checks each photo before it is shown.</p>
             </div>
           </section>
