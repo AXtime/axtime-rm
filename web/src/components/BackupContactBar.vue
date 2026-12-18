@@ -14,7 +14,9 @@ const backup = useBackupComputerStore();
 /** @type {(() => void) | undefined} */
 let stop;
 watch(
-  () => auth.loggedIn && backup.role === 'primary',
+  // Every signed-in screen checks, not only a paired one: pairing in another tab or on
+  // another screen must bring the bar without a reload.
+  () => auth.loggedIn,
   (on) => {
     if (on && !stop) stop = backup.watch();
     if (!on && stop) {

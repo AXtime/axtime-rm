@@ -25,7 +25,7 @@ export const useBackupComputerStore = defineStore('backupComputer', () => {
   /** @type {Promise<void> | null} */
   let first = null;
   let watchers = 0;
-  /** @type {ReturnType<typeof setInterval> | undefined} */
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
 
   async function loadState() {
@@ -69,15 +69,18 @@ export const useBackupComputerStore = defineStore('backupComputer', () => {
   function watch() {
     watchers++;
     if (watchers === 1) {
-      load();
-      const tick = () => {
-        if (document.visibilityState === 'visible') load();
+      // Each wait is chosen after the check, so a pairing made meanwhile changes the pace.
+      const tick = async () => {
+        if (document.visibilityState === 'visible') await load();
+        if (watchers > 0) {
+          timer = setTimeout(tick, role.value === 'standby' ? STANDBY_POLL_MS : MAIN_POLL_MS);
+        }
       };
-      timer = setInterval(tick, role.value === 'standby' ? STANDBY_POLL_MS : MAIN_POLL_MS);
+      tick();
     }
     return () => {
       watchers--;
-      if (watchers === 0) clearInterval(timer);
+      if (watchers === 0) clearTimeout(timer);
     };
   }
 
