@@ -1,1 +1,0 @@
-- **Timer status in the header:** when timing hardware is on, a timer icon beside the Wi-Fi status shows on every screen whether the timer is connected, reconnecting, needs setup, sends unreadable data or has a low TLink battery, so everyone at the event sees when it drops out. `GET /api/v1/connect` and `system:status` carry it as `timer` (capability `timer-status`).

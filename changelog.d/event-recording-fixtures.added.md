@@ -1,1 +1,0 @@
-- **Recorded event days as tests:** anonymized recordings in `server/test/fixtures/recordings/` are replayed on every test run and must reach the same results. `scripts/import-recording.js` adds one (it refuses a recording that isn't anonymized or doesn't replay the same), and `scripts/make-demo-recording.js` records the demo club day that is the first fixture.
