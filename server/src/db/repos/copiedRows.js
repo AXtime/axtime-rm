@@ -62,6 +62,14 @@ export function copiedRowsRepo(db) {
       return row ? Number(row.event_id) : null;
     },
 
+    /** The days of a multi-day event. @param {number} multiDayId @returns {number[]} */
+    daysOf(multiDayId) {
+      return db
+        .prepare('SELECT id FROM events WHERE multi_day_id = ?')
+        .all(multiDayId)
+        .map((row) => Number(row.id));
+    },
+
     /** Forget the tables and columns (the database was swapped for another copy). */
     reset() {
       columns.clear();

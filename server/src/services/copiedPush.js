@@ -9,6 +9,7 @@
 import { readChangeset } from '../db/changeset.js';
 import { copiedRowsRepo } from '../db/repos/copiedRows.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { SCORED_COLUMNS } from '../db/repos/participants.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
 import { regSnapshotOf } from '../realtime/snapshots.js';
 
@@ -34,6 +35,24 @@ const REG_TABLES = new Set(['participants', 'worker_checkins']);
 /**
  * @typedef {{ runIds: Set<number>, removedRunIds: Set<number>, reg: boolean }} EventChanges
  */
+
+/**
+ * Whether a change shows on the registration stream: an added or removed row, or an update to
+ * more than the cached results the timing service writes back after every finish.
+ * @param {string} table
+ * @param {import('../db/changeset.js').RowChange} change
+ * @param {string[]} columns
+ */
+function changesRegistration(table, change, columns) {
+  if (change.op !== 'update' || table !== 'participants') return true;
+  return columns.some(
+    (name, i) =>
+      change.new?.[i] !== undefined &&
+      name !== 'id' &&
+      name !== 'updated_at' &&
+      !SCORED_COLUMNS.has(name),
+  );
+}
 
 /**
  * Which events and runs a batch of change log entries touched. Read after the batch is applied
@@ -84,11 +103,17 @@ export function changedEvents(db, rows, entries) {
           eventId = rows.eventOf(table, id);
         }
         const entry = of(eventId);
-        if (entry && REG_TABLES.has(table)) entry.reg = true;
+        if (entry && REG_TABLES.has(table) && changesRegistration(table, change, columns)) {
+          entry.reg = true;
+        }
         if (entry && table === 'runs' && id !== undefined) {
           if (change.op === 'delete') entry.removedRunIds.add(id);
           else entry.runIds.add(id);
         }
+      } else if (table === 'multi_day_events') {
+        // Its rules decide every day's combined results, whichever event is live.
+        const id = columnValue('id');
+        if (id !== undefined) for (const day of rows.daysOf(id)) of(day);
       } else {
         broad = true;
       }

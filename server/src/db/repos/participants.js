@@ -166,6 +166,16 @@ export const COMBINED_COLUMNS = Object.freeze([
 ]);
 
 /**
+ * Columns only scoring writes (cached and combined results): a copied change to nothing else
+ * leaves registration screens as they were (phase 12, P12.7b).
+ * @type {ReadonlySet<string>}
+ */
+export const SCORED_COLUMNS = new Set([
+  ...RESULT_COLUMNS.map(([, col]) => col),
+  ...COMBINED_COLUMNS.map(([, col]) => col),
+]);
+
+/**
  * What combining a day needs of each entry (phase-14 P14.4).
  * @typedef {{
  *   id: number, previousDayParticipantId: number | null, carNumber: string, className: string,
