@@ -11,6 +11,8 @@ export const DOWN_BEFORE_ASKING_MS = 10_000;
 export const ASK_EVERY_MS = 5_000;
 /** How often a signed-in page fetches a fresh pass (each works 10 minutes). */
 export const PASS_EVERY_MS = 4 * 60_000;
+/** How long one question to the partner may take before it is asked again. */
+export const ASK_TIMEOUT_MS = 3_000;
 /** Slack for the pass timer, so a refresh a little early still fetches a new one. */
 export const PASS_SLACK_MS = 30_000;
 
@@ -54,7 +56,12 @@ export function shouldMove(peer, own) {
  * @param {string | null} pass
  */
 export function moveUrl(here, peer, pass) {
-  const url = new URL(`${here.pathname}${here.search}${here.hash}`, peer.url);
+  // Built from the partner's address, then the path set on its own: a path that starts with `//`
+  // must never pick another host (it would get the pass).
+  const url = new URL(peer.url);
+  url.pathname = here.pathname;
+  url.search = here.search;
+  url.hash = here.hash;
   url.searchParams.delete('handoff');
   url.searchParams.delete('switched');
   if (pass) url.searchParams.set('handoff', pass);
@@ -77,4 +84,21 @@ export function arrival(href) {
   url.searchParams.delete('handoff');
   url.searchParams.delete('switched');
   return { pass, switched, clean: url.toString() };
+}
+
+/**
+ * The partners' origins, sorted, to notice a pairing made (or changed) after the page loaded:
+ * its Content Security Policy names only the partners known when it was served.
+ * @param {{ url: string }[]} peers
+ */
+export function peerKey(peers) {
+  const origins = [];
+  for (const peer of peers) {
+    try {
+      origins.push(new URL(peer.url).origin);
+    } catch {
+      // Not an address: ignored.
+    }
+  }
+  return origins.sort().join(' ');
 }

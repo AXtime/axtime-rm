@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrival, followsByAddress, moveUrl, shouldMove } from '../../../web/src/follow.js';
+import {
+  arrival,
+  followsByAddress,
+  moveUrl,
+  peerKey,
+  shouldMove,
+} from '../../../web/src/follow.js';
 
 test('shouldMove: only to a partner that says it is the main computer, after a takeover or a hand-over', () => {
   const own = (role, term, wasMain = true) => ({ role, term, wasMain });
@@ -35,6 +41,11 @@ test('moveUrl and arrival: the same page on the partner, with the pass', () => {
     'http://192.168.4.21:5181/c/home/events/3/time-keeper?x=1&handoff=abc.def&switched=Spare+laptop#q',
   );
   assert.ok(!moveUrl(here, peer, null).includes('handoff'));
+  // A path starting with `//` stays on the partner, with the pass.
+  const crafted = new URL(
+    moveUrl({ pathname: '//192.168.4.99:8080/collect', search: '', hash: '' }, peer, 'abc.def'),
+  );
+  assert.equal(crafted.origin, 'http://192.168.4.21:5181');
 
   const came = arrival(url);
   assert.equal(came.pass, 'abc.def');
@@ -45,4 +56,13 @@ test('moveUrl and arrival: the same page on the partner, with the pass', () => {
     switched: null,
     clean: null,
   });
+});
+
+test('peerKey: the same partners give the same key, in any order', () => {
+  const a = { url: 'http://10.0.0.6:5181' };
+  const b = { url: 'http://192.168.4.21:5181/' };
+  assert.equal(peerKey([a, b]), peerKey([b, a]));
+  assert.equal(peerKey([]), '');
+  assert.notEqual(peerKey([a]), peerKey([b]));
+  assert.equal(peerKey([{ url: 'not a url' }]), '');
 });
