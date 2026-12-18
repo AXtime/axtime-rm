@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { isLocalAddress, isLocalTarget, peerBaseUrl } from '../../src/services/standby.js';
+import {
+  isLocalAddress,
+  isLocalTarget,
+  peerBaseUrl,
+  stablePeerAddress,
+} from '../../src/services/standby.js';
 import { loadNode, NODE_FILE, saveNode, singleNode } from '../../src/standby/node.js';
 import { tempDir } from '../helpers/tmp.js';
 
@@ -113,4 +118,26 @@ test('isLocalTarget refuses internet addresses and names that resolve outside th
   assert.equal(await isLocalTarget('http://mixed.example:5181', dns), false);
   assert.equal(await isLocalTarget('http://lan.example:5181', dns), true);
   assert.equal(await isLocalTarget('http://nobody.example:5181', dns), false);
+});
+
+test('stablePeerAddress: a .local address becomes the main computer’s own IP (P12.9)', () => {
+  assert.equal(
+    stablePeerAddress('http://axtime.local:5181', '192.168.4.20'),
+    'http://192.168.4.20:5181',
+  );
+  assert.equal(
+    stablePeerAddress('http://axtime.local:5181', '::ffff:10.0.0.5'),
+    'http://10.0.0.5:5181',
+  );
+  assert.equal(stablePeerAddress('http://axtime.local:5181', 'fe80::1'), 'http://[fe80::1]:5181');
+  // Kept: a typed IP, an address it can't confirm, or one off the local network.
+  assert.equal(
+    stablePeerAddress('http://192.168.4.20:5181', '10.0.0.5'),
+    'http://192.168.4.20:5181',
+  );
+  assert.equal(stablePeerAddress('http://axtime.local:5181', null), 'http://axtime.local:5181');
+  assert.equal(
+    stablePeerAddress('http://axtime.local:5181', '8.8.8.8'),
+    'http://axtime.local:5181',
+  );
 });

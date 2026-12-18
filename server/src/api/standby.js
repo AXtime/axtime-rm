@@ -345,7 +345,10 @@ export function standbyRouter({
 
   router.post('/replica/pair/hello', async (req, res) => {
     const body = parseBody(HelloSchema, req.body);
-    res.json(await answer(() => standby.hello(body, req.socket.remoteAddress ?? '')));
+    const hi = await answer(() => standby.hello(body, req.socket.remoteAddress ?? ''));
+    // This computer's own address as the spare reached it (P12.9): a spare that typed or found
+    // `axtime.local` saves this instead, since the name moves to whichever computer is in charge.
+    res.json({ .../** @type {object} */ (hi), seenAt: req.socket.localAddress ?? null });
   });
 
   router.post('/replica/pair/reveal', async (req, res) => {

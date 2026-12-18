@@ -36,6 +36,15 @@ const ALL_SERVICES = '_services._dns-sd._udp.local';
 export const LONG_TTL = 4500;
 
 /**
+ * The backup computer's name (phase 12, P12.9): the shared name with `-standby`, cut so the
+ * label stays within DNS's 63 characters.
+ * @param {string} name The configured name, without `.local`.
+ */
+export function standbyMdnsName(name) {
+  return `${name.slice(0, 63 - '-standby'.length).replace(/-+$/, '')}-standby`;
+}
+
+/**
  * The service instance's own label for this computer. A DNS label can't hold dots and is at
  * most 63 bytes, so only the first part of the host name is used.
  * @param {string} hostname

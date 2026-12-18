@@ -103,3 +103,44 @@ test('handoff: a pass never outlives its session', (t) => {
   });
   assert.equal(handoff.issue(session)?.expiresAt, NOW + 60_000);
 });
+
+test('handoff: a pass is timed by the pair’s clock, not each computer’s own', (t) => {
+  const db = testDb(t, { clock: () => NOW });
+  const club = aClub(db);
+  const user = aUser(db, { clubId: club.id, role: 'club_admin' });
+  const keys = { enc: MAC, mac: MAC };
+  // The main computer's clock is the pair's.
+  const main = createHandoff({
+    db,
+    standby: /** @type {any} */ ({
+      node: () => ({ role: 'primary', term: 0, keys, clockOffset: 0 }),
+    }),
+    clock: () => NOW,
+  });
+  const { session } = sessionStore(db).create({
+    userId: user.id,
+    role: 'club_admin',
+    clubId: club.id,
+  });
+  const issued = /** @type {any} */ (main.issue(session));
+  const ELEVEN_MIN = 11 * 60_000;
+  // The backup computer runs 11 minutes ahead; it took over a minute later. Fresh pass: accepted.
+  const ahead = createHandoff({
+    db,
+    standby: /** @type {any} */ ({
+      node: () => ({ role: 'primary', term: 1, keys, clockOffset: -ELEVEN_MIN }),
+    }),
+    clock: () => NOW + ELEVEN_MIN + 60_000,
+  });
+  assert.ok(/** @type {any} */ (ahead.redeem(issued.pass)).token);
+  // One running 11 minutes behind still refuses a pass that ran out by the pair's clock.
+  const late = /** @type {any} */ (main.issue(session));
+  const behind = createHandoff({
+    db,
+    standby: /** @type {any} */ ({
+      node: () => ({ role: 'primary', term: 1, keys, clockOffset: ELEVEN_MIN }),
+    }),
+    clock: () => NOW - ELEVEN_MIN + PASS_TTL_MS + 1,
+  });
+  assert.match(String(/** @type {any} */ (behind.redeem(late.pass)).problem), /run out/);
+});

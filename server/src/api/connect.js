@@ -22,6 +22,19 @@ export function connectRouter({ connectInfo, peerOrigins = () => [] }) {
     return partners.includes(origin) || (partners.length > 0 && isLanOrigin(origin));
   };
   const router = Router();
+  // A page that sends the AXti.me client header makes the browser ask first (preflight); the
+  // same origins may.
+  router.options('/connect', (req, res) => {
+    const origin = req.get('origin');
+    res.vary('Origin');
+    if (origin && allowed(origin)) {
+      res.set('Access-Control-Allow-Origin', origin);
+      res.set('Access-Control-Allow-Methods', 'GET');
+      res.set('Access-Control-Allow-Headers', 'X-AXTime-Client');
+      res.set('Access-Control-Max-Age', '600');
+    }
+    res.status(204).end();
+  });
   router.get('/connect', (req, res) => {
     // The live event and its sync status change during the day: never cache.
     res.set('Cache-Control', 'no-store');
