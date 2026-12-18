@@ -917,7 +917,13 @@ export function createStandbyService({
     const answer = await peerPost(
       peer.address,
       '/replica/term',
-      { role: node.role, term: node.term },
+      // A main computer that took over says where its copy ended, so the old one can keep the
+      // changes made after that (take over anyway, while it was still running).
+      {
+        role: node.role,
+        term: node.term,
+        atSeq: node.role === 'primary' ? (node.notice?.atSeq ?? null) : null,
+      },
       keys,
       clockOffset,
     );

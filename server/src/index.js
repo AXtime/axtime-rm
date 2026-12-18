@@ -202,6 +202,12 @@ export async function startServer({
   if (startsAsBackup) followAsCopy(openDb);
   // Still a copy on a computer that is no longer a backup computer: RM stopped half way through
   // unpairing it. Finish that before anything else uses the database.
+  // Saved as the main computer with its data still a copy: RM stopped half way through taking
+  // over (P12.8). Finish that, rather than empty it below.
+  if (standby.node().role === 'primary' && replicaCopyRepo(openDb).isCopy()) {
+    promoteInPlace(openDb, { term: standby.node().term });
+    log.info('Finished taking over: this computer is the main computer');
+  }
   if (!startsAsBackup && replicaCopyRepo(openDb).isCopy()) {
     followAsCopy(openDb);
     try {
@@ -554,7 +560,8 @@ export async function startServer({
       // computer's work from now on.
       await follower.stop();
       copiedPush.reset();
-      promoteInPlace(openDb, { term: standby.node().term });
+      // Already promoted by `becomeMain` (before the role was saved), unless that was cut short.
+      if (replicaCopyRepo(openDb).isCopy()) promoteInPlace(openDb, { term: standby.node().term });
       // Change ids may differ from what live.axti.me last heard: a new epoch, events go whole.
       sync.afterRestore();
       refreshScreens();
@@ -586,11 +593,7 @@ export async function startServer({
    * @param {'took-over' | 'handed-over'} [kind]
    */
   async function takeOver(kind = 'took-over') {
-    const seq = replicaCopyRepo(openDb).getMeta()?.seq ?? null;
-    if (seq === null) {
-      throw new Error('This computer has no copy of the main computer to take over with.');
-    }
-    const term = standby.becomePrimary(kind, seq);
+    const term = await becomeMain(kind);
     await roleSettled();
     if (kind === 'took-over') {
       standby.askTerm().catch(() => {
@@ -598,6 +601,33 @@ export async function startServer({
       });
     }
     return { term };
+  }
+  /**
+   * The first, quick part of a takeover: the copy becomes this computer's own data, then the new
+   * role is saved. In that order, so a power cut in between leaves either a backup computer with
+   * its copy or a main computer whose data needs nothing more (a copy saved as the main computer
+   * is finished at the next start, never emptied).
+   * @param {'took-over' | 'handed-over'} kind
+   */
+  async function becomeMain(kind) {
+    const node = standby.node();
+    if (node.role !== 'standby') throw new Error('This computer is not the backup computer.');
+    if (!replicaCopyRepo(openDb).getMeta()) {
+      throw new Error('This computer has no copy of the main computer to take over with.');
+    }
+    await follower.stop();
+    copiedPush.reset();
+    /** @type {import('./db/repos/replicaCopy.js').CopyMeta} */
+    let meta;
+    try {
+      meta = promoteInPlace(openDb, { term: node.term + 1 });
+    } catch (err) {
+      // Still the backup computer: it follows again.
+      followAsCopy(openDb);
+      follower.start();
+      throw err;
+    }
+    return standby.becomePrimary(kind, meta.seq);
   }
   /**
    * The partner took over (its term is higher): stop being the main computer and become its
@@ -674,7 +704,16 @@ export async function startServer({
       await roleSettled();
       return { term };
     } catch (err) {
-      if (standby.node().role === 'primary') openDb.setReadOnly(null);
+      if (standby.node().role === 'primary') {
+        // The answer may have been lost after the backup computer took over: ask before taking
+        // changes again, so there are never two main computers.
+        const peer = await standby.askTerm().catch(() => null);
+        if (peer && peer.role === 'primary' && peer.term > standby.node().term) {
+          await rejoin(peer);
+          return { term: peer.term };
+        }
+        openDb.setReadOnly(null);
+      }
       throw err;
     }
   }
@@ -751,7 +790,9 @@ export async function startServer({
             `This computer has change ${have} of ${asked.seq}: not every change yet.`,
           );
         }
-        return takeOver('handed-over');
+        // Answered once the role is saved; starting the timer and senders goes on after, so a
+        // slow serial port can't make the main computer give up and carry on as well.
+        return { term: await becomeMain('handed-over') };
       },
     },
     listenPort: () => listening?.port ?? config.port,
