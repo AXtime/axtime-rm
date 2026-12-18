@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import express, { Router } from 'express';
 import { authOf, requireAuth, requirePermission } from '../auth/middleware.js';
+import { limitsOf, replicaFileRateLimit } from '../auth/rateLimit.js';
 import { sessionCookie, sessionStore } from '../auth/sessions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
@@ -529,9 +530,16 @@ export function standbyRouter({
  * @param {ReturnType<typeof import('../services/replica.js').createReplicaSource>} deps.source
  * @param {import('../services/photos.js').PhotoFiles} [deps.photoFiles] Photo files the backup
  *   computer copies (P12.9c).
+ * @param {import('express').RequestHandler} [deps.fileLimit] Limit on photo files read
+ *   (`replicaFileRateLimit`); the default limit when not given.
  * @returns {import('express').Router}
  */
-export function replicaStreamRouter({ standby, source, photoFiles }) {
+export function replicaStreamRouter({
+  standby,
+  source,
+  photoFiles,
+  fileLimit = replicaFileRateLimit(limitsOf()),
+}) {
   const router = Router();
   const json = express.json({ limit: '16kb' });
 
@@ -587,7 +595,7 @@ export function replicaStreamRouter({ standby, source, photoFiles }) {
   });
 
   // Photo files (P12.9c): the list, then one file at a time, sealed with the pair's key.
-  router.post('/replica/photos', signedOnly, (req, res, next) => {
+  router.post('/replica/photos', signedOnly, fileLimit, (req, res, next) => {
     if (!pairedRequest(req)) return next();
     parseBody(NoBodySchema, req.body);
     res.set('Cache-Control', 'no-store');
@@ -595,7 +603,7 @@ export function replicaStreamRouter({ standby, source, photoFiles }) {
     res.json({ files: photoFiles ? listPhotoFiles(photoFiles.root) : null });
   });
 
-  router.post('/replica/photo', signedOnly, (req, res, next) => {
+  router.post('/replica/photo', signedOnly, fileLimit, (req, res, next) => {
     const keys = pairedRequest(req);
     if (!keys) return next();
     const { file } = parseBody(PhotoFileSchema, req.body);

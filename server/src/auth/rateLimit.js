@@ -17,6 +17,7 @@ import { authOf } from './middleware.js';
  * @property {number} socketsPerAddress Realtime connections open at once per address.
  * @property {number} socketConnectsPerMinute New realtime connections a minute per address.
  * @property {number} socketJoinsPerMinute Stream joins a minute one realtime connection may send.
+ * @property {number} replicaFiles Photo files a minute the backup computer may fetch (P12.9c).
  * @property {boolean} [trustProxy] Realtime connections from this computer are counted by their
  *   X-Forwarded-For address (a reverse proxy in front of RM, `config.trustProxy`).
  */
@@ -37,6 +38,13 @@ export const LOGINS_PER_MINUTE = 10;
  * full snapshot of the event's results, which is what a flood would aim at.
  */
 export const SOCKET_JOINS_PER_MINUTE = 120;
+
+/**
+ * Photo files per minute one address may fetch over the copy stream (P12.9c). Only the paired
+ * backup computer can (each request is signed), and it fetches one file at a time, so this is
+ * far above what it asks for; it caps the disk reads a stolen pair key could ask for.
+ */
+export const REPLICA_FILES_PER_MINUTE = 600;
 
 /**
  * The limits for a config. `rateLimit: 0` is the one switch that turns every limit off (the
@@ -61,6 +69,7 @@ export function limitsOf({
     // address can drop and reconnect twice a minute, and one setting covers a shared router.
     socketConnectsPerMinute: on ? socketsPerAddress * 2 : 0,
     socketJoinsPerMinute: on ? SOCKET_JOINS_PER_MINUTE : 0,
+    replicaFiles: on ? REPLICA_FILES_PER_MINUTE : 0,
   };
 }
 
@@ -157,5 +166,21 @@ export function loginRateLimit({ logins }) {
     limit: logins,
     keyGenerator: (req) => ipKeyGenerator(req.ip ?? '', false),
     skip: () => logins === 0,
+  });
+}
+
+/**
+ * Middleware for the copy stream's photo routes (P12.9c): limits files read per address. The copy
+ * stream is mounted before the API limit (its long poll would use it up), so its file reads get
+ * their own. A refused file is fetched on the copier's next pass.
+ * @param {Pick<Limits, 'replicaFiles'>} limits
+ * @returns {import('express').RequestHandler}
+ */
+export function replicaFileRateLimit({ replicaFiles }) {
+  return rateLimit({
+    ...options('Too many photo files asked for. Wait a minute and try again.', 'conflict'),
+    limit: replicaFiles,
+    keyGenerator: (req) => ipKeyGenerator(req.ip ?? '', false),
+    skip: () => replicaFiles === 0,
   });
 }
