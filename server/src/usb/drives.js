@@ -3,17 +3,26 @@
 // Finding USB drives for the live backup (phase 12, P12.3). Only mounted drives that the OS
 // shows as separate volumes are offered; nothing here mounts, formats or writes.
 
-import { access, readdir, readFile, stat, statfs } from 'node:fs/promises';
+import { access, readdir, readFile, realpath, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 
-/** The folder made on a drive chosen for the live backup. */
+/** The folder made on a drive chosen for the live backup, unless another is named. */
 export const BACKUP_FOLDER = 'AXtime Backup';
+/** How deep below a drive's top a backup folder may be, and still be found on it. */
+export const MAX_FOLDER_DEPTH = 3;
+/** How many folders on a drive are looked in for a backup, at most. */
+export const MAX_FOLDERS_LOOKED = 2000;
 /** The copy of the database inside it. */
 export const COPY_FILE = 'axtime-live.db';
 /** Where `axtime install-service` mounts a drive labelled AXTIME on Linux (P12.3). */
 export const LINUX_SERVICE_MOUNT = '/media/axtime-backup';
 /** The volume label that the Linux service's udev rule mounts at LINUX_SERVICE_MOUNT. */
 export const USB_LABEL = 'AXTIME';
+/**
+ * Where `systemd-mount` puts any other USB drive that the Linux service's udev rule mounts
+ * (`/run/media/system/<label>`); `candidateMounts` looks under `/run/media` already.
+ */
+export const LINUX_OTHER_MOUNTS = '/run/media/system';
 
 /**
  * @typedef {object} Drive
@@ -21,14 +30,16 @@ export const USB_LABEL = 'AXTIME';
  * @property {string} label Its name as people see it (the folder name of the mount).
  * @property {number | null} freeBytes
  * @property {number | null} totalBytes
- * @property {boolean} hasBackup Whether it already holds an `AXtime Backup` folder.
- * @property {UsbBackupInfo | null} backup What that backup is, when there is one.
+ * @property {boolean} hasBackup Whether it already holds a USB backup.
+ * @property {UsbBackupInfo | null} backup What that backup is, when there is one: the one in
+ *   `AXtime Backup`, else the newest one found up to MAX_FOLDER_DEPTH folders down.
  */
 
 /**
  * A USB live backup on a drive, as its manifest and files tell, without opening the database
  * (restore copies it off the drive first).
  * @typedef {object} UsbBackupInfo
+ * @property {string} folder The folder holding it.
  * @property {string | null} installId The computer that writes it.
  * @property {string | null} computer That computer's name.
  * @property {string[]} clubs
@@ -65,7 +76,7 @@ async function isDir(dir) {
  * on another device than its parent.
  * @param {string} dir
  */
-async function isMountPoint(dir) {
+export async function isMountPoint(dir) {
   try {
     const [own, parent] = await Promise.all([stat(dir), stat(path.dirname(dir))]);
     return own.isDirectory() && own.dev !== parent.dev;
@@ -164,7 +175,7 @@ export async function listDrives({
       } catch {
         // Some mounts (network shares, odd file systems) don't say; still offered.
       }
-      const backup = await describeUsbBackup(path.join(mount, BACKUP_FOLDER));
+      const backup = await findDriveBackup(mount);
       const hasBackup = backup !== null;
       return {
         path: mount,
@@ -208,6 +219,7 @@ export async function describeUsbBackup(folder) {
   // A journal left by a pulled stick is part of the copy too.
   const journal = await stat(path.join(folder, `${COPY_FILE}-journal`)).catch(() => null);
   return {
+    folder,
     installId: typeof manifest?.installId === 'string' ? manifest.installId : null,
     computer: typeof manifest?.computer === 'string' ? manifest.computer : null,
     clubs: Array.isArray(manifest?.clubs)
@@ -218,17 +230,16 @@ export async function describeUsbBackup(folder) {
 }
 
 /**
- * Where the database of a USB backup is: given the `AXtime Backup` folder, the drive holding
- * it, or the `axtime-live.db` file itself.
+ * Where the database of a USB backup is: given its folder, the drive holding it (in
+ * `AXtime Backup` or a folder found by findDriveBackup), or the `axtime-live.db` file itself.
  * @param {string} location
  * @returns {Promise<{ folder: string, dbFile: string } | { problem: string }>}
  */
 export async function findUsbBackup(location) {
   const info = await stat(location).catch(() => null);
   if (!info) return { problem: `Nothing at ${location}.` };
-  const candidates = info.isDirectory()
-    ? [path.join(location, COPY_FILE), path.join(location, BACKUP_FOLDER, COPY_FILE)]
-    : [location];
+  // A folder is the backup itself, or a drive searched for its newest backup (below).
+  const candidates = info.isDirectory() ? [path.join(location, COPY_FILE)] : [location];
   for (const dbFile of candidates) {
     if (
       await access(dbFile).then(
@@ -240,14 +251,169 @@ export async function findUsbBackup(location) {
       return { folder: path.dirname(dbFile), dbFile };
     }
   }
+  if (info.isDirectory()) {
+    const found = await findDriveBackup(location);
+    if (found) return { folder: found.folder, dbFile: path.join(found.folder, COPY_FILE) };
+  }
   return { problem: `There is no AXti.me USB backup (${COPY_FILE}) at ${location}.` };
 }
 
 /**
- * Whether `folder` is the backup folder on one of the drives listed now.
- * @param {string} folder
- * @param {Drive[]} drives
+ * The newest USB backup on a drive, in `AXtime Backup` or in folders up to MAX_FOLDER_DEPTH
+ * down (a folder someone named on the Backups page). Only folder names are read, at most
+ * MAX_FOLDERS_LOOKED of them, so a full drive still answers quickly.
+ * @param {string} mount
+ * @returns {Promise<UsbBackupInfo | null>}
  */
-export function isOnListedDrive(folder, drives) {
-  return drives.some((drive) => path.join(drive.path, BACKUP_FOLDER) === folder);
+export async function findDriveBackup(mount) {
+  /** @type {UsbBackupInfo | null} */
+  let newest = await describeUsbBackup(path.join(mount, BACKUP_FOLDER));
+  let level = [mount];
+  let looked = 0;
+  for (let depth = 1; depth <= MAX_FOLDER_DEPTH && level.length > 0; depth++) {
+    const next = (await Promise.all(level.map(subfolders)))
+      .flat()
+      // Hidden and system folders (.Trashes, System Volume Information) never hold one: a name
+      // typed on the Backups page can't start with . or $ (checkFolderName).
+      .filter((dir) => !/^[.$]|^System Volume Information$/i.test(path.basename(dir)))
+      .slice(0, MAX_FOLDERS_LOOKED - looked);
+    looked += next.length;
+    const found = await Promise.all(next.map(describeUsbBackup));
+    // The newest wins, `AXtime Backup` too: an old one there must not hide today's elsewhere.
+    for (const info of found) {
+      if (info && (!newest || info.lastWrittenAt > newest.lastWrittenAt)) newest = info;
+    }
+    // A backup folder's own subfolders (uploads, photos) hold no other backup.
+    level = next.filter((_, i) => !found[i]);
+  }
+  return newest;
+}
+
+/**
+ * Checks a folder name typed for a drive (`AXtime Backup`, `Club/Live backup`): a path inside
+ * the drive, never above it or elsewhere, in names every OS can store.
+ * @param {string} name
+ * @returns {{ segments: string[] } | { problem: string }}
+ */
+export function checkFolderName(name) {
+  const segments = name
+    .trim()
+    .split(/[\\/]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) return { problem: 'Type a folder name' };
+  if (segments.length > MAX_FOLDER_DEPTH) {
+    return { problem: `Use at most ${MAX_FOLDER_DEPTH} folders, like Club/Live backup` };
+  }
+  for (const s of segments) {
+    // Windows can't store these, and a folder named like a drive (C:) would leave the drive.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are refused
+    if (/[<>:"|?*\u0000-\u001f]/.test(s)) {
+      return { problem: 'A folder name can’t have any of < > : " | ? *' };
+    }
+    // Hidden (.name) and system ($name) folders are skipped when a drive is searched.
+    if (/^[.$]/.test(s) || /[. ]$/.test(s)) {
+      return { problem: 'A folder name can’t start with . or $, or end with a dot' };
+    }
+    if (s.length > 100) return { problem: 'Use a shorter folder name' };
+  }
+  return { segments };
+}
+
+/**
+ * What a folder holds, before it is used for the live backup: the writer mirrors `photos` and
+ * `uploads` into it (removing files that aren't RM's), so only a new folder, an empty one, or
+ * one that already holds a USB backup may be used.
+ * @param {string} folder
+ * @returns {Promise<'missing' | 'empty' | 'backup' | 'other' | 'not-folder'>}
+ */
+export async function folderState(folder) {
+  const info = await stat(folder).catch(() => null);
+  if (!info) return 'missing';
+  if (!info.isDirectory()) return 'not-folder';
+  const names = await readdir(folder).catch(() => null);
+  if (names === null) return 'other';
+  // Files an OS leaves in any folder it has shown.
+  const real = names.filter((n) => !/^(\.DS_Store|desktop\.ini|Thumbs\.db|\._.*)$/i.test(n));
+  if (real.length === 0) return 'empty';
+  if (real.includes(COPY_FILE)) return 'backup';
+  // A first copy that stopped part way leaves only the writer's own files.
+  const own = ['README.txt', 'manifest.json', 'uploads', 'photos', `${COPY_FILE}-journal`];
+  if (real.every((n) => own.includes(n) || n.startsWith(`${COPY_FILE}.tmp`))) {
+    if (real.some((n) => n.startsWith(COPY_FILE))) return 'backup';
+    const manifest = real.includes('manifest.json') ? await readUsbManifest(folder) : null;
+    if (typeof manifest?.installId === 'string') return 'backup';
+    const readme = real.includes('README.txt')
+      ? await readFile(path.join(folder, 'README.txt'), 'utf8').catch(() => '')
+      : '';
+    if (readme.startsWith('This is a live copy of AXti.me data')) return 'backup';
+  }
+  return 'other';
+}
+
+/**
+ * A folder with symbolic links resolved, as far as it exists (a folder not made yet is resolved
+ * through its nearest existing parent), so two paths can be compared for overlap.
+ * @param {string} dir
+ */
+export async function canonicalPath(dir) {
+  const missing = [];
+  let at = path.resolve(dir);
+  for (;;) {
+    try {
+      return path.join(await realpath(at), ...missing.reverse());
+    } catch {
+      const up = path.dirname(at);
+      if (up === at) return path.resolve(dir);
+      missing.push(path.basename(at));
+      at = up;
+    }
+  }
+}
+
+/**
+ * Whether `a` is `b` or inside it.
+ * @param {string} a
+ * @param {string} b
+ */
+export function isInside(a, b) {
+  const rel = path.relative(b, a);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * A USB backup folder that `dir` would sit inside (its photos and uploads are mirrored, and a
+ * backup inside another is hidden from the drive search), or null.
+ * @param {string} dir
+ * @returns {Promise<string | null>}
+ */
+export async function backupAbove(dir) {
+  let at = path.dirname(path.resolve(dir));
+  for (;;) {
+    if (
+      await stat(path.join(at, COPY_FILE)).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      return at;
+    }
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+/**
+ * Whether two folders are on the same disk (a copy on the computer's own disk is lost with it).
+ * @param {string} a
+ * @param {string} b
+ */
+export async function sameDevice(a, b) {
+  try {
+    const [one, two] = await Promise.all([stat(a), stat(b)]);
+    return one.dev === two.dev;
+  } catch {
+    return false;
+  }
 }

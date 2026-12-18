@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import path from 'node:path';
 import { Router } from 'express';
 import { authOf, requireAuth, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
-import { BACKUP_FOLDER } from '../usb/drives.js';
 import { HttpError } from './errors.js';
 import { NoBodySchema } from './schemas/timing.js';
 import { ChooseDriveSchema, RestoreDriveSchema } from './schemas/usbBackup.js';
@@ -38,16 +36,24 @@ export function usbBackupRouter({ db, usb, backups }) {
 
   router.put('/usb-backup', manage, async (req, res) => {
     const body = parseBody(ChooseDriveSchema, req.body);
-    // Only a drive the server lists itself: a path from the browser is never trusted.
-    if (!(await usb.choose(body.drive, { replace: body.replace }))) {
-      throw new HttpError('validation', 'That drive is not plugged in any more', {
-        fields: { drive: 'Choose one of the drives listed' },
+    if (body.drive === undefined && body.folder === undefined) {
+      throw new HttpError('validation', 'Choose a drive or type a folder', {
+        fields: { drive: 'Choose a drive or type a folder' },
       });
+    }
+    // A drive must be one the server lists itself, and a folder typed in full must be new,
+    // empty or a USB backup already, outside the data folder (the service checks both).
+    const done = await usb.choose(
+      { drive: body.drive, folder: body.folder },
+      { replace: body.replace },
+    );
+    if ('problem' in done) {
+      throw new HttpError('validation', done.problem, { fields: { [done.field]: done.problem } });
     }
     audit.record({
       actor: actorOf(req),
       action: 'usb_backup.choose',
-      detail: { drive: body.drive, replace: body.replace },
+      detail: { drive: body.drive ?? null, folder: usb.status().folder, replace: body.replace },
     });
     res.json({ status: usb.status() });
   });
@@ -102,13 +108,18 @@ export async function restoreFromDrive({ usb, backups, drive, actor, stillAllowe
     });
   }
   // The stick in use holds what is here already; restoring it would only go back a moment.
-  if (usb.status().folder === path.join(listed.path, BACKUP_FOLDER)) {
+  // Any other backup on it is older than what this computer writes there now.
+  const inUse = usb.status();
+  if (
+    inUse.folder === listed.backup.folder ||
+    (inUse.drivePath && inUse.drivePath === listed.path)
+  ) {
     throw new HttpError(
       'conflict',
       'That is the USB backup this computer is writing to now: it already holds this data',
     );
   }
-  const done = await backups.restoreUsb(listed.path, {
+  const done = await backups.restoreUsb(listed.backup.folder, {
     actor,
     source: `USB ${listed.label}`,
     stillAllowed,
@@ -117,9 +128,15 @@ export async function restoreFromDrive({ usb, backups, drive, actor, stillAllowe
     const fields = done.code === 'validation' ? { drive: done.problem } : undefined;
     throw new HttpError(done.code, done.problem, { fields });
   }
-  // The copy on the stick is the restored data's older self: replaced by a fresh one.
-  await usb.choose(listed.path, { replace: true });
+  // The copy on the stick is the restored data's older self: replaced by a fresh one, in the
+  // same folder.
+  const carryOn = await usb.choose(
+    { drive: listed.path, found: listed.backup.folder },
+    { replace: true },
+  );
   return {
+    // The restore stands either way; the page says the live backup didn't start again.
+    ...('problem' in carryOn ? { usbProblem: carryOn.problem } : {}),
     restored: {
       app: done.manifest.app,
       createdAt: done.manifest.createdAt,

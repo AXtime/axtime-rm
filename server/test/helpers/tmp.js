@@ -12,7 +12,10 @@ let sweepQueued = false;
  *
  * `t.after` hooks run in the order they were added, so a database a test opens in the folder
  * and closes in a later hook is still open when this one runs. Windows can't delete an open
- * file (EPERM/EBUSY): such a folder is deleted once the test file has finished instead.
+ * file (EPERM/EBUSY), and a helper process still writing there makes the delete find new files
+ * (ENOTEMPTY): such a folder is deleted once the test file has finished instead. Throwing would
+ * skip the test's later `t.after` hooks, such as the one that stops that helper, and the file
+ * would then never finish.
  * @param {import('node:test').TestContext} t
  * @returns {string}
  */
@@ -23,8 +26,8 @@ export function tempDir(t) {
 }
 
 /**
- * Deletes a temp folder now, or, when Windows still holds a file in it (EPERM/EBUSY), once the
- * test file has finished.
+ * Deletes a temp folder now, or, when Windows still holds a file in it (EPERM/EBUSY) or something
+ * is still writing there (ENOTEMPTY), once the test file has finished.
  * @param {string} dir
  */
 export function removeWhenFree(dir) {
@@ -32,7 +35,7 @@ export function removeWhenFree(dir) {
     rmSync(dir, { recursive: true, force: true });
   } catch (err) {
     const code = /** @type {NodeJS.ErrnoException} */ (err).code ?? '';
-    if (!['EPERM', 'EBUSY'].includes(code)) throw err;
+    if (!['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(code)) throw err;
     leftOver.add(dir);
     if (!sweepQueued) {
       sweepQueued = true;

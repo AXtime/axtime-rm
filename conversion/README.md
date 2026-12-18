@@ -39,6 +39,7 @@ Each phase is broken into **chunks**. A chunk is about one pull request (a few d
 | 13 | [phase-13-photos.md](phase-13-photos.md) | Photos: car photos on entries, event photos with approval, sent to live.axti.me |
 | 14 | [phase-14-multi-day-events.md](phase-14-multi-day-events.md) | Multi-day events: each driver's best per day added up into a combined result |
 | 17 | [phase-17-event-recording.md](phase-17-event-recording.md) | Activity log, and event-day recording and replay for troubleshooting and as test fixtures |
+| 18 | [phase-18-event-season-stats.md](phase-18-event-season-stats.md) | Event stats page (live on the day) and club stats: 12-month trends, retention, seasons compared |
 
 ## Dependency order
 ```

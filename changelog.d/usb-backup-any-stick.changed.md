@@ -1,0 +1,1 @@
+- **USB backup on a Pi:** `axtime install-service` now mounts any exFAT or FAT USB drive for the service on a Pi without a desktop, not only one named AXTIME (run it again after upgrading to get the new rule).

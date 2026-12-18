@@ -43,10 +43,18 @@ test('USB live backup: choose a drive, pull it and see the bar, restore from it'
   await page.goto('/backups');
   const card = page.getByTestId('usb-backup');
   await expect(card.getByRole('heading', { name: 'USB live backup' })).toBeVisible();
+  // A folder name that can't be stored is refused beside the field.
+  const folderName = card.getByLabel('Folder on the drive');
+  await expect(folderName).toHaveValue('AXtime Backup');
+  await folderName.fill('a?b');
+  await card.getByRole('button', { name: 'Use this drive E2ESTICK' }).click();
+  await expect(card.locator('.field-error')).toContainText('can’t have any of');
+  await folderName.fill('AXtime Backup');
   await card.getByRole('button', { name: 'Use this drive E2ESTICK' }).click();
   await expect(card.getByTestId('usb-backup-status')).toContainText('Up to date', {
     timeout: 15_000,
   });
+  await expect(card.getByTestId('usb-backup-folder')).toContainText('AXtime Backup');
 
   await page.goto(base);
   await expect(page.getByTestId('usb-backup-line')).toContainText('Up to date (E2ESTICK');

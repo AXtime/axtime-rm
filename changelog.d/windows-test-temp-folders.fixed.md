@@ -1,0 +1,1 @@
+- **Tests on Windows:** a test whose helper process was still writing into its temporary folder could fail on the folder's clean-up ("Directory not empty") and then hang the whole test run until the job timed out, as it did in the 3.0.0-alpha.7 release build. Such a folder is now deleted once the test file has finished, like one Windows still holds open.
