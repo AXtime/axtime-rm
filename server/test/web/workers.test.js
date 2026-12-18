@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  namedUrl,
   pinLoginUrl,
   readPinHash,
   removeWorker,
@@ -105,4 +106,17 @@ test('role sign-ins warn 30 minutes ahead, the Time Keeper 60', () => {
     assert.deepEqual(got, want === null ? null : { minutesLeft: want }, `${role} ${left}`);
   }
   assert.equal(signInWarning(null, 'time_keeper', end), null, 'user logins never warn');
+});
+
+test('namedUrl puts the axtime.local name in front of a card link (phase 12, question 9)', () => {
+  const link = 'http://192.168.1.20:5181/c/sccbay/events/3/login';
+  assert.equal(
+    namedUrl(link, 'http://axtime.local:5181'),
+    'http://axtime.local:5181/c/sccbay/events/3/login',
+  );
+  assert.equal(namedUrl(link, null), null);
+  assert.equal(
+    namedUrl('http://axtime.local:5181/c/x/events/1/login', 'http://axtime.local:5181'),
+    null,
+  );
 });

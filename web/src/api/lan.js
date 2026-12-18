@@ -5,6 +5,8 @@ import { get } from './client.js';
  * @typedef {object} LanInfo
  * @property {string[]} urls Network addresses of the server, best first for phones.
  * @property {string | null} mdnsUrl `http://axtime.local:<port>` when the server answers for it.
+ * @property {{ name: string, url: string, role: string }[]} [peers] The other computer of a pair
+ *   (phase 12, P12.9).
  */
 
 /** @returns {Promise<LanInfo>} */

@@ -4,6 +4,7 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import { setUnauthorizedHandler } from './api/client.js';
 import { captureInstallPrompt } from './composables/useInstallPrompt.js';
+import { arriveFromPartner, startFollowing } from './realtime/follow.js';
 import { connectSocket } from './realtime/socket.js';
 import { router } from './router.js';
 import { useAuthStore } from './stores/auth.js';
@@ -40,8 +41,12 @@ setUnauthorizedHandler(() => {
   }
 });
 
-app.mount('#app');
-connectSocket();
+// A page that moved here from the other computer of a pair signs in with its pass first (P12.9).
+arriveFromPartner().then((switched) => {
+  app.mount('#app');
+  connectSocket();
+  startFollowing(switched);
+});
 
 // The browser may offer "install this app" on any page; keep the offer for the results page.
 captureInstallPrompt();
