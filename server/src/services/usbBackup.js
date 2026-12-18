@@ -371,11 +371,12 @@ export function createUsbBackupService({
      * unless another name is given), or, with no drive, a folder typed in full (a drive the list
      * misses, or a network share). The folder must be new, empty or a USB backup already,
      * because the writer keeps its `photos` and `uploads` the same as this computer's.
-     * @param {{ drive?: string, folder?: string }} where
+     * @param {{ drive?: string, folder?: string, found?: string }} where `found`: a backup
+     *   folder the server found on the drive itself (a restore), used without checking its name.
      * @param {{ replace?: boolean }} [options] Replace a backup another computer left there.
      * @returns {Promise<{ ok: true } | { ok: false, field: 'drive' | 'folder', problem: string }>}
      */
-    async choose({ drive: drivePath, folder: name }, { replace = false } = {}) {
+    async choose({ drive: drivePath, folder: name, found }, { replace = false } = {}) {
       /** @type {string} */
       let target;
       if (drivePath !== undefined) {
@@ -383,9 +384,17 @@ export function createUsbBackupService({
         if (!drive) {
           return { ok: false, field: 'drive', problem: 'That drive is not plugged in any more' };
         }
-        const checked = checkFolderName(name ?? BACKUP_FOLDER);
-        if ('problem' in checked) return { ok: false, field: 'folder', problem: checked.problem };
-        target = path.join(drive.path, ...checked.segments);
+        if (found !== undefined) {
+          const rel = path.relative(drive.path, found);
+          if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+            return { ok: false, field: 'folder', problem: 'That folder is not on the drive' };
+          }
+          target = found;
+        } else {
+          const checked = checkFolderName(name ?? BACKUP_FOLDER);
+          if ('problem' in checked) return { ok: false, field: 'folder', problem: checked.problem };
+          target = path.join(drive.path, ...checked.segments);
+        }
       } else {
         const typed = (name ?? '').trim();
         if (!path.isAbsolute(typed)) {

@@ -145,6 +145,9 @@ async function restore() {
       const restored = await usbApi.restoreFromUsb(target.drive);
       // The drive carries on as the live backup, with a fresh copy of the restored data.
       usb.set(restored.status);
+      if (restored.usbProblem) {
+        toasts.error(`The USB backup didn’t start again on the drive: ${restored.usbProblem}`);
+      }
       done.value = restored;
       doneWhat.value = `${restored.restored.app}, last written ${new Date(restored.restored.createdAt).toLocaleString()},`;
     } else {

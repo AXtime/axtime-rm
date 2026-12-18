@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
@@ -49,9 +49,16 @@ test('a backup in a folder someone named is found, up to three folders down', as
     dbFile: path.join(named, COPY_FILE),
   });
 
-  // The usual folder wins over any other.
+  // The newest wins: an old one in AXtime Backup must not hide today's.
   mkdirSync(path.join(stick, BACKUP_FOLDER));
   writeFileSync(path.join(stick, BACKUP_FOLDER, COPY_FILE), '');
+  utimesSync(
+    path.join(stick, BACKUP_FOLDER, COPY_FILE),
+    new Date(2025, 5, 1),
+    new Date(2025, 5, 1),
+  );
+  assert.equal((await findDriveBackup(stick))?.folder, named);
+  utimesSync(path.join(named, COPY_FILE), new Date(2024, 5, 1), new Date(2024, 5, 1));
   assert.equal((await findDriveBackup(stick))?.folder, path.join(stick, BACKUP_FOLDER));
 
   const deep = tempDir(t);
@@ -65,7 +72,19 @@ test('folder names typed for a drive stay inside it, in names every OS can store
   assert.deepEqual(checkFolderName('AXtime Backup'), { segments: ['AXtime Backup'] });
   assert.deepEqual(checkFolderName(' Club / Live backup/ '), { segments: ['Club', 'Live backup'] });
   assert.deepEqual(checkFolderName('/Club\\2026'), { segments: ['Club', '2026'] });
-  for (const bad of ['', '  /  ', '..', 'Club/../..', 'C:', 'a?b', 'name.', 'a/b/c/d', 'x\u0001']) {
+  for (const bad of [
+    '',
+    '  /  ',
+    '..',
+    'Club/../..',
+    'C:',
+    'a?b',
+    'name.',
+    '.hidden',
+    '$Backup',
+    'a/b/c/d',
+    'x\u0001',
+  ]) {
     assert.ok('problem' in checkFolderName(bad), bad);
   }
 });
@@ -82,6 +101,17 @@ test('only a new, empty or backup folder may be used (its photos and uploads are
   mkdirSync(path.join(dir, 'starting'));
   writeFileSync(path.join(dir, 'starting', 'manifest.json'), '{"installId":"x"}');
   assert.equal(await folderState(path.join(dir, 'starting')), 'backup');
+  // A first copy that stopped part way: only the writer's own files.
+  mkdirSync(path.join(dir, 'partial'));
+  writeFileSync(path.join(dir, 'partial', 'README.txt'), 'This is a live copy of AXti.me data, …');
+  writeFileSync(path.join(dir, 'partial', `${COPY_FILE}.tmp`), '');
+  assert.equal(await folderState(path.join(dir, 'partial')), 'backup');
+  mkdirSync(path.join(dir, 'readme-only'));
+  writeFileSync(path.join(dir, 'readme-only', 'README.txt'), 'This is a live copy of AXti.me data');
+  assert.equal(await folderState(path.join(dir, 'readme-only')), 'backup');
+  mkdirSync(path.join(dir, 'someone-elses'));
+  writeFileSync(path.join(dir, 'someone-elses', 'README.txt'), 'My notes');
+  assert.equal(await folderState(path.join(dir, 'someone-elses')), 'other');
   mkdirSync(path.join(dir, 'other'));
   writeFileSync(path.join(dir, 'other', 'holiday.jpg'), '');
   assert.equal(await folderState(path.join(dir, 'other')), 'other');

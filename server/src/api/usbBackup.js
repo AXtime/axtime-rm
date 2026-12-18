@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import path from 'node:path';
 import { Router } from 'express';
 import { authOf, requireAuth, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
@@ -109,7 +108,12 @@ export async function restoreFromDrive({ usb, backups, drive, actor, stillAllowe
     });
   }
   // The stick in use holds what is here already; restoring it would only go back a moment.
-  if (usb.status().folder === listed.backup.folder) {
+  // Any other backup on it is older than what this computer writes there now.
+  const inUse = usb.status();
+  if (
+    inUse.folder === listed.backup.folder ||
+    (inUse.drivePath && inUse.drivePath === listed.path)
+  ) {
     throw new HttpError(
       'conflict',
       'That is the USB backup this computer is writing to now: it already holds this data',
@@ -126,11 +130,13 @@ export async function restoreFromDrive({ usb, backups, drive, actor, stillAllowe
   }
   // The copy on the stick is the restored data's older self: replaced by a fresh one, in the
   // same folder.
-  await usb.choose(
-    { drive: listed.path, folder: path.relative(listed.path, listed.backup.folder) },
+  const carryOn = await usb.choose(
+    { drive: listed.path, found: listed.backup.folder },
     { replace: true },
   );
   return {
+    // The restore stands either way; the page says the live backup didn't start again.
+    ...('problem' in carryOn ? { usbProblem: carryOn.problem } : {}),
     restored: {
       app: done.manifest.app,
       createdAt: done.manifest.createdAt,

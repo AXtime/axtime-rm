@@ -52,7 +52,8 @@ export const WIN_TASK = 'AXti.me RM';
  * @property {boolean} systemd Linux only.
  * @property {boolean} userExists Linux only: the `axtime` user.
  * @property {boolean} dialout Linux only: the `dialout` group exists.
- * @property {boolean} [desktopMounts] Linux only: a desktop mounts USB drives itself (udisks).
+ * @property {boolean} [desktopMounts] Linux only: a desktop mounts USB drives itself (udisks2
+ *   on a computer that starts into a desktop).
  * @property {boolean} installed The service is already installed.
  */
 
@@ -587,6 +588,26 @@ function defaultExec(cmd, args) {
   execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 }
 
+/**
+ * Whether a desktop mounts USB drives here: udisks2 (which mounts only for a desktop session)
+ * and a computer that starts into a desktop. Servers often have udisks2 but no desktop.
+ */
+function hasDesktopMounts() {
+  const udisks = ['/usr/libexec/udisks2/udisksd', '/usr/lib/udisks2/udisksd'].some((file) =>
+    existsSync(file),
+  );
+  if (!udisks) return false;
+  try {
+    const target = execFileSync('systemctl', ['get-default'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+    });
+    return target.trim() === 'graphical.target';
+  } catch {
+    return false;
+  }
+}
+
 /** @param {string} cmd @param {string[]} args */
 function succeeds(cmd, args) {
   try {
@@ -621,9 +642,7 @@ export function probeMachine({ env, home }) {
     machine.systemd = existsSync('/run/systemd/system');
     machine.userExists = succeeds('id', ['-u', LINUX_USER]);
     machine.dialout = hasGroup('dialout');
-    machine.desktopMounts = ['/usr/libexec/udisks2/udisksd', '/usr/lib/udisks2/udisksd'].some(
-      (file) => existsSync(file),
-    );
+    machine.desktopMounts = hasDesktopMounts();
     machine.installed = existsSync(LINUX_UNIT);
   } else if (platform === 'darwin') {
     machine.installed = existsSync(

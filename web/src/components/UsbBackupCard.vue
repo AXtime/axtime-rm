@@ -240,7 +240,7 @@ const when = (/** @type {number} */ ms) =>
           <span v-if="d.backup" class="muted small" data-testid="usb-drive-backup">{{ usbBackupText(d.backup) }}</span>
         </span>
         <button
-          v-if="d.backup && d.backup.folder !== status?.folder"
+          v-if="d.backup && inUsePath !== d.path && d.backup.folder !== status?.folder"
           class="btn"
           type="button"
           :disabled="busy || props.pageBusy"

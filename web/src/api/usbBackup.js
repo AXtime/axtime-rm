@@ -38,7 +38,8 @@ import { del, get, post, put } from './client.js';
  */
 
 /**
- * @typedef {import('./backups.js').Restored & { status: UsbBackupStatus }} UsbRestored
+ * @typedef {import('./backups.js').Restored & { status: UsbBackupStatus, usbProblem?: string }} UsbRestored
+ *   `usbProblem`: why the drive didn't carry on as the live backup after the restore.
  */
 
 /** @returns {Promise<{ status: UsbBackupStatus }>} */

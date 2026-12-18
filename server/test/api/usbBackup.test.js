@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
@@ -116,7 +116,7 @@ test('USB backup: a folder named on the drive, or typed in full, owner only', as
 });
 
 test('USB restore finds a backup in a folder someone named, and carries on there', async (t) => {
-  const { stick, loginAs } = await setup(t);
+  const { url, stick, loginAs } = await setup(t);
   const { drive, folder } = await aStickWithBackup(t, path.dirname(stick), 'Club/Live');
   const owner = await loginAs('owner');
   const listed = await owner.get('/usb-backup/drives');
@@ -125,6 +125,17 @@ test('USB restore finds a backup in a folder someone named, and carries on there
   const done = await owner.post('/usb-backup/restore', { drive });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.equal(done.body.status.folder, folder);
+  assert.equal(done.body.usbProblem, undefined);
+
+  // Any other backup on the drive in use is older than what this computer writes there now.
+  const older = path.join(drive, BACKUP_FOLDER);
+  mkdirSync(older);
+  writeFileSync(path.join(older, COPY_FILE), '');
+  utimesSync(path.join(older, COPY_FILE), new Date(2099, 0, 1), new Date(2099, 0, 1));
+  const stickOwner = apiClient(url);
+  await stickOwner.post('/auth/login', { username: 'stickowner', password: PASSWORD });
+  const again = await stickOwner.post('/usb-backup/restore', { drive });
+  assert.equal(again.status, 409);
 });
 
 /**

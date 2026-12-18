@@ -10,6 +10,8 @@ import path from 'node:path';
 export const BACKUP_FOLDER = 'AXtime Backup';
 /** How deep below a drive's top a backup folder may be, and still be found on it. */
 export const MAX_FOLDER_DEPTH = 3;
+/** How many folders on a drive are looked in for a backup, at most. */
+export const MAX_FOLDERS_LOOKED = 2000;
 /** The copy of the database inside it. */
 export const COPY_FILE = 'axtime-live.db';
 /** Where `axtime install-service` mounts a drive labelled AXTIME on Linux (P12.3). */
@@ -258,27 +260,27 @@ export async function findUsbBackup(location) {
 }
 
 /**
- * The USB backup on a drive: the one in `AXtime Backup` if there is one, else the newest found
- * in folders up to MAX_FOLDER_DEPTH down (a folder someone named on the Backups page). Only
- * folder names are read, and at most a few hundred of them, so a full drive answers quickly.
+ * The newest USB backup on a drive, in `AXtime Backup` or in folders up to MAX_FOLDER_DEPTH
+ * down (a folder someone named on the Backups page). Only folder names are read, at most
+ * MAX_FOLDERS_LOOKED of them, so a full drive still answers quickly.
  * @param {string} mount
  * @returns {Promise<UsbBackupInfo | null>}
  */
 export async function findDriveBackup(mount) {
-  const usual = await describeUsbBackup(path.join(mount, BACKUP_FOLDER));
-  if (usual) return usual;
   /** @type {UsbBackupInfo | null} */
-  let newest = null;
+  let newest = await describeUsbBackup(path.join(mount, BACKUP_FOLDER));
   let level = [mount];
   let looked = 0;
   for (let depth = 1; depth <= MAX_FOLDER_DEPTH && level.length > 0; depth++) {
     const next = (await Promise.all(level.map(subfolders)))
       .flat()
-      // Hidden and system folders (.Trashes, System Volume Information) never hold one.
+      // Hidden and system folders (.Trashes, System Volume Information) never hold one: a name
+      // typed on the Backups page can't start with . or $ (checkFolderName).
       .filter((dir) => !/^[.$]|^System Volume Information$/i.test(path.basename(dir)))
-      .slice(0, 200 - looked);
+      .slice(0, MAX_FOLDERS_LOOKED - looked);
     looked += next.length;
     const found = await Promise.all(next.map(describeUsbBackup));
+    // The newest wins, `AXtime Backup` too: an old one there must not hide today's elsewhere.
     for (const info of found) {
       if (info && (!newest || info.lastWrittenAt > newest.lastWrittenAt)) newest = info;
     }
@@ -310,8 +312,9 @@ export function checkFolderName(name) {
     if (/[<>:"|?*\u0000-\u001f]/.test(s)) {
       return { problem: 'A folder name can’t have any of < > : " | ? *' };
     }
-    if (s === '.' || s === '..' || /[. ]$/.test(s)) {
-      return { problem: 'A folder name can’t be . or .. or end with a dot' };
+    // Hidden (.name) and system ($name) folders are skipped when a drive is searched.
+    if (/^[.$]/.test(s) || /[. ]$/.test(s)) {
+      return { problem: 'A folder name can’t start with . or $, or end with a dot' };
     }
     if (s.length > 100) return { problem: 'Use a shorter folder name' };
   }
@@ -335,9 +338,18 @@ export async function folderState(folder) {
   const real = names.filter((n) => !/^(\.DS_Store|desktop\.ini|Thumbs\.db|\._.*)$/i.test(n));
   if (real.length === 0) return 'empty';
   if (real.includes(COPY_FILE)) return 'backup';
-  // A first copy that hasn't got far: the writer's manifest is there already.
-  const manifest = real.includes('manifest.json') ? await readUsbManifest(folder) : null;
-  return typeof manifest?.installId === 'string' ? 'backup' : 'other';
+  // A first copy that stopped part way leaves only the writer's own files.
+  const own = ['README.txt', 'manifest.json', 'uploads', 'photos', `${COPY_FILE}-journal`];
+  if (real.every((n) => own.includes(n) || n.startsWith(`${COPY_FILE}.tmp`))) {
+    if (real.some((n) => n.startsWith(COPY_FILE))) return 'backup';
+    const manifest = real.includes('manifest.json') ? await readUsbManifest(folder) : null;
+    if (typeof manifest?.installId === 'string') return 'backup';
+    const readme = real.includes('README.txt')
+      ? await readFile(path.join(folder, 'README.txt'), 'utf8').catch(() => '')
+      : '';
+    if (readme.startsWith('This is a live copy of AXti.me data')) return 'backup';
+  }
+  return 'other';
 }
 
 /**
