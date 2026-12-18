@@ -2,6 +2,8 @@
 <!-- Club setup: the club menu as a strip under the header, and the full width for tables. -->
 <script setup>
 import AppHeader from '../components/AppHeader.vue';
+import BackupContactBar from '../components/BackupContactBar.vue';
+import BackupStatusStrip from '../components/BackupStatusStrip.vue';
 import ClubNav from '../components/ClubNav.vue';
 import DemoBanner from '../components/DemoBanner.vue';
 import SignInEndingBanner from '../components/SignInEndingBanner.vue';
@@ -13,9 +15,11 @@ import UsbBackupBar from '../components/UsbBackupBar.vue';
   <div class="layout layout-admin">
     <SkipLink />
     <AppHeader />
+    <BackupStatusStrip />
     <DemoBanner />
     <SignInEndingBanner />
     <UsbBackupBar />
+    <BackupContactBar />
     <ClubNav />
     <main id="main" class="layout-main" tabindex="-1">
       <slot />

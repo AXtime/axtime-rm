@@ -2,6 +2,8 @@
 <!-- Race-day consoles: the event bar instead of the club menu, and the whole window for the work. -->
 <script setup>
 import AppHeader from '../components/AppHeader.vue';
+import BackupContactBar from '../components/BackupContactBar.vue';
+import BackupStatusStrip from '../components/BackupStatusStrip.vue';
 import DemoBanner from '../components/DemoBanner.vue';
 import EventBar from '../components/EventBar.vue';
 import SignInEndingBanner from '../components/SignInEndingBanner.vue';
@@ -13,9 +15,11 @@ import UsbBackupBar from '../components/UsbBackupBar.vue';
   <div class="layout layout-operator">
     <SkipLink />
     <AppHeader />
+    <BackupStatusStrip />
     <DemoBanner />
     <SignInEndingBanner />
     <UsbBackupBar />
+    <BackupContactBar />
     <EventBar />
     <main id="main" class="layout-main" tabindex="-1">
       <slot />

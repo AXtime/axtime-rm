@@ -22,10 +22,11 @@ import { removeWorker, removeWorkersOf, upsertWorker } from '../workers.js';
  * the stream hasn't already brought that change or a newer one (see RegistrationView).
  *
  * `withWorkers` also loads the club's worker stations (P3.7); worker check-ins always follow the
- * stream.
- * @param {{ withWorkers?: boolean }} [options]
+ * stream. `entries: false` loads only the event (a read-only page on a backup computer, P12.7,
+ * which nobody signs in to: the page fills `items` itself from a public stream).
+ * @param {{ withWorkers?: boolean, entries?: boolean }} [options]
  */
-export function useEventEntries({ withWorkers = false } = {}) {
+export function useEventEntries({ withWorkers = false, entries = true } = {}) {
   const route = useRoute();
   const clubs = useClubsStore();
   const club = computed(() => clubs.byShort(String(route.params.clubShort)));
@@ -73,6 +74,7 @@ export function useEventEntries({ withWorkers = false } = {}) {
       const { event: found } = await eventsApi.getEvent(Number(route.params.id));
       if (mine !== loadCount || found.clubId !== club.value?.id) return;
       event.value = found;
+      if (!entries) return;
       leave = joinStream(found.id, 'reg', EVENTS.REG_INIT, REG_MESSAGES, {
         onInit(snapshot) {
           liveSeq = snapshot.seq;

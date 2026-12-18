@@ -8,6 +8,7 @@
 import { Laptop, LinkOff, MonitorSmartphone } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import * as api from '../api/backupComputer.js';
+import { mainHealthLine } from '../backupComputer.js';
 import { useConfirmStore } from '../stores/confirm.js';
 import { useToastsStore } from '../stores/toasts.js';
 
@@ -40,12 +41,18 @@ onMounted(() => {
   timer = setInterval(() => {
     now.value = Date.now();
     ticks += 1;
-    if (status.value?.window || ticks % 10 === 0) load();
+    if (status.value?.window || ticks % 5 === 0) load();
   }, 1000);
 });
 onBeforeUnmount(() => clearInterval(timer));
 
 const request = computed(() => status.value?.window?.request ?? null);
+/** How the copy is doing (P12.7). */
+const health = computed(() =>
+  status.value?.role === 'primary' && status.value.health
+    ? mainHealthLine(status.value.health)
+    : null,
+);
 const minutesLeft = computed(() => {
   const until = status.value?.window?.until;
   if (!until) return 0;
@@ -119,6 +126,9 @@ const when = (/** @type {number} */ ms) =>
       <p data-testid="backup-computer-state">
         <strong>{{ status.peer.name }}</strong> is the backup computer<span v-if="status.pairedAt" class="muted">, paired {{ when(status.pairedAt) }}</span>.
       </p>
+      <p v-if="health" class="health" :class="`health-${health.tone}`" data-testid="backup-computer-health">
+        {{ health.text }}
+      </p>
       <p class="row">
         <button class="btn" type="button" :disabled="busy" @click="unpair">
           <LinkOff :size="16" aria-hidden="true" /> Unpair
@@ -173,6 +183,22 @@ const when = (/** @type {number} */ ms) =>
 </template>
 
 <style scoped>
+.health {
+  font-weight: 600;
+}
+.health-ok {
+  color: var(--color-ok);
+}
+.health-warn {
+  color: var(--color-warn);
+}
+.health-danger {
+  color: var(--color-danger);
+}
+.health-info,
+.health-muted {
+  color: var(--color-text-muted);
+}
 .backup {
   max-width: 48rem;
 }

@@ -11,7 +11,22 @@ import { del, get, post } from './client.js';
  *   The main computer is waiting for a backup computer until `until`.
  * @property {{ name: string, address: string, check: string, state: 'comparing' | 'waiting' | 'paired' | 'refused' | 'failed', problem: string | null } | null} joining
  *   This computer is pairing as a backup computer.
+ * @property {import('../backupComputer.js').BackupHealth | null} [health] How the copy is doing
+ *   (P12.7).
  */
+
+/**
+ * What this computer is, for anyone (the backup computer's own screens open without sign-in).
+ * @typedef {object} BackupState
+ * @property {'single' | 'primary' | 'standby'} role
+ * @property {string | null} peerName The main computer's name, on a backup computer.
+ * @property {import('../backupComputer.js').BackupHealth | null} health On a backup computer.
+ * @property {{ id: number, name: string, clubShort: string } | null} liveEvent On a backup
+ *   computer: the event its screen follows.
+ */
+
+/** @returns {Promise<BackupState>} */
+export const getBackupState = () => get('/backup-computer/state');
 
 /**
  * An AXti.me computer found on the Wi-Fi.
