@@ -5,6 +5,7 @@ import {
   BAUD_OPTIONS,
   batteryRows,
   DISPLAY_OPTIONS,
+  headerTimer,
   INTERFACE_OPTIONS,
   portOptions,
   sizeText,
@@ -137,4 +138,47 @@ test('the state in plain words, and the setup steps until the timer works', asyn
   );
   assert.equal(steps[3].detail, 'COM3');
   assert.equal(steps[2].detail, 'RA TLink, direct to Z');
+});
+
+test('the header timer icon: hidden when off, a sentence otherwise, working only when it is', () => {
+  const t = (state, more = {}) => ({ state, garbled: false, battery: null, ...more });
+  assert.equal(headerTimer(null), null);
+  assert.equal(headerTimer(t('disabled')), null);
+  assert.deepEqual(headerTimer(t('connected')), {
+    label: 'Timer connected',
+    tone: 'ok',
+    working: true,
+  });
+  assert.deepEqual(headerTimer(t('replaying')), {
+    label: 'Timer replaying',
+    tone: 'warn',
+    working: true,
+  });
+  assert.deepEqual(headerTimer(t('stopped')), {
+    label: 'Timer disconnected',
+    tone: 'muted',
+    working: false,
+  });
+  assert.deepEqual(headerTimer(t('reconnecting')), {
+    label: 'Timer reconnecting…',
+    tone: 'bad',
+    working: false,
+  });
+  assert.deepEqual(headerTimer(t('error')), {
+    label: 'Timer needs setup',
+    tone: 'bad',
+    working: false,
+  });
+  // Plugged in but sending what can't be read: not working, whatever the port says.
+  assert.deepEqual(headerTimer(t('connected', { garbled: true })), {
+    label: 'Timer: unreadable data',
+    tone: 'bad',
+    working: false,
+  });
+  // A low TLink battery shows, still working.
+  assert.deepEqual(headerTimer(t('connected', { battery: { A: 9, B: 2 } })), {
+    label: 'Timer connected, battery B low (2)',
+    tone: 'warn',
+    working: true,
+  });
 });

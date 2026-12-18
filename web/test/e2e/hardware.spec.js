@@ -43,6 +43,9 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   await page.getByRole('button', { name: 'Save and connect' }).click();
   await expect(page.getByTestId('hardware-state')).toHaveText('Reconnecting…');
   await expect(page.getByRole('alert')).toContainText('/dev/axtime-e2e-none');
+  // The header's timer icon, beside Wi-Fi, says the timer isn't working.
+  await expect(page.getByTestId('timer-status')).toHaveAttribute('data-state', 'reconnecting');
+  await expect(page.getByTestId('timer-status')).toHaveText('Timer reconnecting…');
 
   await page.getByRole('button', { name: 'Clear all on course' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Clear' }).click();
@@ -62,6 +65,8 @@ test('hardware page: connect to a port, see why it fails, use the timer buttons'
   await expect(page.getByTestId('hardware-off-note')).toBeVisible();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByTestId('hardware-state')).toHaveText('Off');
+  // Off: no timer icon in the header, as for clubs that time by hand.
+  await expect(page.getByTestId('timer-status')).toBeHidden();
 
   // The same settings are on Server settings (this computer's), with the port's speed.
   await page.goto('/server/timer');

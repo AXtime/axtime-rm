@@ -5,7 +5,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { io as connect } from 'socket.io-client';
 import { listMigrations, MigrationError, migrate } from '../src/db/migrate.js';
+import { eventsRepo } from '../src/db/repos/events.js';
 import { openDatabase } from '../src/db/sqlite.js';
+import { parseCapture } from '../src/hardware/capture.js';
 import { lanUrls, startServer } from '../src/index.js';
 import { EVENTS, STREAMS } from '../src/realtime/events.js';
 import { aClub, anEvent, aSeason } from './builders.js';
@@ -125,4 +127,35 @@ test('after a restore, open screens reconnect by themselves and get the restored
   });
   assert.equal(again.upToDate, false);
   await init;
+});
+
+test('devices hear the timer change at once, for the header timer icon', async (t) => {
+  const { running, url } = await startTestServer(t);
+  const club = aClub(running.db);
+  const event = anEvent(running.db, { clubId: club.id, seasonId: aSeason(running.db, club.id).id });
+  eventsRepo(running.db).setLive(event.id);
+
+  const socket = connect(url, { transports: ['websocket'] });
+  t.after(() => socket.close());
+  const [hello] = await once(socket, EVENTS.SYSTEM_HELLO);
+  assert.equal(hello.connect.timer.state, 'disabled');
+
+  // Well inside the 5 s status check: the hardware's own change sends it.
+  const status = new Promise((resolve) =>
+    socket.on(EVENTS.SYSTEM_STATUS, (info) => info.timer.state === 'replaying' && resolve(info)),
+  );
+  const file = path.join(
+    import.meta.dirname,
+    'fixtures/hardware/tlink-direct/derived-ten-runs-and-battery.axtcap',
+  );
+  const replay = running.hardware.replay(parseCapture(readFileSync(file, 'utf8')), {
+    name: 'x',
+    speed: 1,
+  });
+  const started = Date.now();
+  const info = /** @type {any} */ (await status);
+  assert.ok(Date.now() - started < 2000);
+  assert.deepEqual(Object.keys(info.timer).sort(), ['battery', 'garbled', 'state']);
+  await running.hardware.stop();
+  await replay;
 });

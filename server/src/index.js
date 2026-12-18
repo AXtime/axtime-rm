@@ -271,6 +271,18 @@ export async function startServer({
   });
   /** @type {import('socket.io').Server | undefined} */
   let realtime;
+  /** Tells devices when the live event, its live sync or the timer changes (iOS plan A2). */
+  /** @type {{ check: () => boolean } | undefined} */
+  let statusWatcher;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timerCheck = null;
+  const checkStatus = () => {
+    try {
+      statusWatcher?.check();
+    } catch (err) {
+      log.warn('Could not check the live event status', { err });
+    }
+  };
   const backups = createBackupService({
     db: openDb,
     dataDir: config.dataDir,
@@ -346,6 +358,16 @@ export async function startServer({
     ...(openPort ? { openPort } : {}),
     createRecorder: ({ device, splits, baud }) =>
       createRecorder({ dir: capturesDir, device, splits, baud }),
+    // The header's timer icon hears a change at once instead of at the next status check
+    // (gathered, since a fast replay changes the status many times a second).
+    onStatus: () => {
+      if (timerCheck) return;
+      timerCheck = setTimeout(() => {
+        timerCheck = null;
+        checkStatus();
+      }, 250);
+      timerCheck.unref();
+    },
   });
   // The timer test's live view and guided test (P5.9) borrow the timer's port when they need it.
   const captureSessions = createCaptureSessions({
@@ -378,6 +400,7 @@ export async function startServer({
     sync,
     liveEnabled: config.liveEnabled,
     publicDemo: config.publicDemo,
+    hardware,
   });
   const limits = limitsOf(config);
   const app = createApp({
@@ -435,15 +458,8 @@ export async function startServer({
     activity: activity ?? undefined,
   });
   realtime = io;
-  // Devices hear when the live event or its live sync status changes (iOS plan A2).
-  const statusWatcher = connectStatusWatcher({ io, connectInfo });
-  const statusTimer = setInterval(() => {
-    try {
-      statusWatcher.check();
-    } catch (err) {
-      log.warn('Could not check the live event status', { err });
-    }
-  }, 5000);
+  statusWatcher = connectStatusWatcher({ io, connectInfo });
+  const statusTimer = setInterval(checkStatus, 5000);
   statusTimer.unref();
   server.listen(config.port, config.host);
   try {
@@ -494,6 +510,7 @@ export async function startServer({
       clearTimeout(firstDaily);
       clearInterval(hourly);
       clearInterval(statusTimer);
+      if (timerCheck) clearTimeout(timerCheck);
       responder?.stop();
       publicDemo?.stop();
       demoTimer.stop();

@@ -118,6 +118,27 @@ export function timerBadge(status) {
   };
 }
 
+/**
+ * The timer as `GET /connect` and `system:status` tell everyone (the server's `PublicTimer`).
+ * @typedef {{ state: HardwareState, garbled: boolean, battery: Record<string, number> | null }} PublicTimer
+ */
+
+/**
+ * The timer icon beside Wi-Fi in RM's header: the Time Keeper's badge, said as a sentence for
+ * people who never open the Hardware page, and whether the timer is working at all. Null when
+ * timing hardware is off or unknown, so clubs that time by hand see nothing.
+ * @param {PublicTimer | null} timer
+ * @returns {{ label: string, tone: 'ok' | 'warn' | 'bad' | 'muted', working: boolean } | null}
+ */
+export function headerTimer(timer) {
+  if (!timer) return null;
+  const badge = timerBadge(/** @type {HardwareStatus} */ (/** @type {unknown} */ (timer)));
+  if (!badge) return null;
+  const working = !timer.garbled && (timer.state === 'connected' || timer.state === 'replaying');
+  const said = badge.label.charAt(0).toLowerCase() + badge.label.slice(1);
+  return { label: timer.garbled ? `Timer: ${said}` : `Timer ${said}`, tone: badge.tone, working };
+}
+
 /** @param {number} at @param {number} [now] */
 export function logTime(at, now = Date.now()) {
   const d = new Date(at);

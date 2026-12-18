@@ -26,7 +26,10 @@ test('GET /connect is public and names this RM, what it can do and the live even
   assert.ok(none.body.capabilities.includes('entry-codes'));
   assert.ok(none.body.capabilities.includes('car-photos'));
   assert.ok(none.body.capabilities.includes('event-photos'));
+  assert.ok(none.body.capabilities.includes('timer-status'));
   assert.equal(none.body.liveEvent, null);
+  // The test server's timer is off: its state, and nothing about its port or settings.
+  assert.deepEqual(none.body.timer, { state: 'disabled', garbled: false, battery: null });
 
   const club = aClub(db, { name: 'Home Club', shortName: 'home' });
   const season = aSeason(db, club.id);
@@ -72,4 +75,26 @@ test('the live sync status shows the word and, once published, the live page onl
   // live.axti.me turned off on this computer: nothing goes out, so it reads as off.
   const offline = createConnectInfo({ db, version: '3.0.0', sync, liveEnabled: false });
   assert.deepEqual(offline().liveEvent?.liveSync, { status: 'off', liveUrl: null });
+});
+
+test('the timer shows its state, unreadable data and batteries, never its settings or log', (t) => {
+  const db = testDb(t);
+  /** @type {any} */
+  let status = {
+    settings: { enabled: true, port: '/dev/ttyUSB0', interface: 'tlink-direct' },
+    state: 'connected',
+    error: 'secret detail',
+    battery: { A: 7, Z: 3 },
+    onCourse: 1,
+    replay: null,
+    log: [{ at: 1, level: 'info', text: 'Opened /dev/ttyUSB0' }],
+    garbled: false,
+  };
+  const info = createConnectInfo({ db, version: '3.0.0', hardware: { status: () => status } });
+  assert.deepEqual(info().timer, { state: 'connected', garbled: false, battery: { A: 7, Z: 3 } });
+  status = { ...status, state: 'reconnecting', garbled: true, battery: null };
+  assert.deepEqual(info().timer, { state: 'reconnecting', garbled: true, battery: null });
+
+  // No hardware manager at all (an app built without one): no timer.
+  assert.equal(createConnectInfo({ db, version: '3.0.0' })().timer, null);
 });

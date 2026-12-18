@@ -4,7 +4,8 @@
 // it can do, and the live event with whether its results go to live.axti.me. The AXti.me app
 // uses it to hide features an older RM doesn't have, and to decide whether a followed car's
 // notifications come from live.axti.me or straight from RM's own streams. Public: everything in
-// it is on the event home page or the public results anyway.
+// it is on the event home page or the public results anyway, except the timer's state, which
+// says only whether timing hardware is working (RM's header shows it to everyone).
 
 import { syncStatusOf } from '../api/sync.js';
 import { clubsRepo } from '../db/repos/clubs.js';
@@ -30,6 +31,8 @@ export const CAPABILITIES = Object.freeze([
   'event-photos',
   // Who may be queued: refusals carry `error.reason`, and `override: true` queues anyway.
   'queue-check',
+  // `timer` below: the timing hardware's state, for the timer icon beside Wi-Fi in RM's header.
+  'timer-status',
 ]);
 
 /**
@@ -53,6 +56,15 @@ export const CAPABILITIES = Object.freeze([
  */
 
 /**
+ * The timing hardware as anyone may see it: its state word, whether its data can't be read, and
+ * TLink battery levels. Never its port, interface or log, which stay on the Hardware page.
+ * @typedef {object} PublicTimer
+ * @property {import('../hardware/manager.js').HardwareStatus['state']} state
+ * @property {boolean} garbled
+ * @property {Record<string, number> | null} battery
+ */
+
+/**
  * @typedef {object} ConnectInfo
  * @property {'axtime-rm'} app
  * @property {string} version
@@ -60,6 +72,7 @@ export const CAPABILITIES = Object.freeze([
  * @property {readonly string[]} capabilities
  * @property {ConnectEvent | null} liveEvent
  * @property {boolean} publicDemo True on a public demo (demo.axti.me): made-up data, PINs only.
+ * @property {PublicTimer | null} timer The timing hardware; null when this RM has none to run.
  */
 
 /**
@@ -69,9 +82,17 @@ export const CAPABILITIES = Object.freeze([
  * @param {ReturnType<typeof import('./sync.js').createSync>} [deps.sync]
  * @param {boolean} [deps.liveEnabled] False when live.axti.me is turned off on this computer.
  * @param {boolean} [deps.publicDemo] A public demo (`config.publicDemo`).
+ * @param {{ status: () => import('../hardware/manager.js').HardwareStatus }} [deps.hardware]
  * @returns {() => ConnectInfo}
  */
-export function createConnectInfo({ db, version, sync, liveEnabled = true, publicDemo = false }) {
+export function createConnectInfo({
+  db,
+  version,
+  sync,
+  liveEnabled = true,
+  publicDemo = false,
+  hardware,
+}) {
   const events = eventsRepo(db);
   const clubs = clubsRepo(db);
   const runGroups = runGroupsRepo(db);
@@ -88,6 +109,13 @@ export function createConnectInfo({ db, version, sync, liveEnabled = true, publi
       status: /** @type {PublicLiveSync['status']} */ (status),
       liveUrl: published ? liveUrl : null,
     };
+  }
+
+  /** @returns {PublicTimer | null} */
+  function timerOf() {
+    if (!hardware) return null;
+    const { state, garbled, battery } = hardware.status();
+    return { state, garbled: garbled === true, battery: battery ? { ...battery } : null };
   }
 
   return () => {
@@ -117,6 +145,7 @@ export function createConnectInfo({ db, version, sync, liveEnabled = true, publi
       capabilities: CAPABILITIES,
       liveEvent,
       publicDemo,
+      timer: timerOf(),
     };
   };
 }
