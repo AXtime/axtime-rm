@@ -40,6 +40,8 @@ export const PAIRING_WINDOW_MS = 10 * 60_000;
 const REQUEST_TTL_MS = 3 * 60_000;
 /** Each request to the other computer gives up after this. */
 const PEER_TIMEOUT_MS = 5_000;
+/** A clock offset that moved less than this isn't saved again. */
+const CLOCK_SAVE_MS = 2000;
 /** A copy-stream request waits up to 2 s for a change; a snapshot can be large. */
 const CHANGES_TIMEOUT_MS = 10_000;
 const SNAPSHOT_TIMEOUT_MS = 120_000;
@@ -58,6 +60,8 @@ export class StandbyError extends Error {
     super(message);
     this.code = code;
     this.reason = reason;
+    /** @type {number | null} The other computer's clock, when its answer gave it. */
+    this.peerTime = null;
   }
 }
 
@@ -605,11 +609,14 @@ export function createStandbyService({
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       const message = json?.error?.message ?? `The other computer answered ${res.status}`;
-      throw new StandbyError(
+      const err = new StandbyError(
         res.status === 404 ? 'not_found' : res.status === 403 ? 'forbidden' : 'conflict',
         message,
         json?.error?.reason,
       );
+      const peerTime = Number(res.headers.get('x-axtime-time'));
+      if (Number.isSafeInteger(peerTime)) err.peerTime = peerTime;
+      throw err;
     }
     return json;
   }
@@ -877,6 +884,20 @@ export function createStandbyService({
     peerUnpaired,
     /** The pair as saved (role, partner, keys). */
     node: () => node,
+    /** This computer's idea of the main computer's clock (its own, on the main computer). */
+    mainClock: () => clock() + node.clockOffset,
+    /**
+     * The main computer's clock as the backup computer last heard it (the copy stream, P12.7):
+     * a Pi with no clock battery that starts offline, or a clock set right once the internet
+     * is back, would otherwise sign every request outside the window. Saved only when it moved.
+     * @param {number} mainTime The main computer's clock, epoch ms.
+     */
+    heardMainClock(mainTime) {
+      if (node.role !== 'standby' || !Number.isSafeInteger(mainTime)) return;
+      const offset = mainTime - clock();
+      if (Math.abs(offset - node.clockOffset) < CLOCK_SAVE_MS) return;
+      setNode({ ...node, clockOffset: offset });
+    },
     /**
      * A signed request to the paired computer (the copy stream, P12.7).
      * @param {string} route Under /api/v1.

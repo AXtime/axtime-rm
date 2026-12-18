@@ -18,7 +18,7 @@ import {
   LOST_CONTACT_MS,
 } from '../../src/services/replica.js';
 import { StandbyError } from '../../src/services/standby.js';
-import { open } from '../../src/standby/crypto.js';
+import { open, seal } from '../../src/standby/crypto.js';
 import { aClub, aUser } from '../builders.js';
 import { testDb } from '../helpers/db.js';
 import { dumpTables } from '../helpers/replica.js';
@@ -53,11 +53,13 @@ function mainComputer(t, { waitMs = 50 } = {}) {
  * @param {ReturnType<typeof mainComputer>} main
  * @param {{ fail?: () => Error | null }} [options] Makes a request fail when it returns an error.
  */
-function backupComputer(t, main, { fail = () => null } = {}) {
+function backupComputer(t, main, { fail = () => null, answer = (/** @type {any} */ a) => a } = {}) {
   const db = testDb(t);
   /** @type {number[]} */
   const sleeps = [];
   const swaps = { count: 0 };
+  /** @type {number[]} */
+  const clocks = [];
   const follower = createReplicaFollower({
     db,
     dataDir: tempDir(t),
@@ -67,8 +69,11 @@ function backupComputer(t, main, { fail = () => null } = {}) {
       const err = fail();
       if (err) throw err;
       if (route === '/replica/snapshot') return main.source.snapshot({ key: KEY });
-      return main.source.changes(/** @type {{ after: number }} */ (body), { key: KEY });
+      return answer(
+        await main.source.changes(/** @type {{ after: number }} */ (body), { key: KEY }),
+      );
     },
+    heardMainClock: (time) => clocks.push(time),
     swapIn: async (file) => {
       swaps.count += 1;
       await replaceDatabase(db, file);
@@ -80,7 +85,7 @@ function backupComputer(t, main, { fail = () => null } = {}) {
   });
   followAsCopy(db);
   t.after(() => follower.stop());
-  return { db, follower, sleeps, swaps };
+  return { db, follower, sleeps, swaps, clocks };
 }
 
 /** @param {() => boolean} ready @param {string} what */
@@ -107,9 +112,17 @@ test('replica source: answers entries after the ack, and a snapshot when the cop
   const none = unseal((await main.source.changes({ after: last }, { key: KEY })).sealed);
   assert.deepEqual(none.entries, []);
 
-  // Ahead of the log (the main computer was restored to something older): start over.
+  assert.equal(first.now, main.clock());
+
+  // Ahead of the log (the main computer was restored to something older): start over. That's
+  // no acknowledgement, so the main computer doesn't show it in sync while it copies again.
   const ahead = unseal((await main.source.changes({ after: last + 5 }, { key: KEY })).sealed);
   assert.equal(ahead.snapshot, true);
+  assert.equal(main.source.health().state, 'catching-up');
+  main.source.snapshot({ key: KEY });
+  assert.equal(main.source.health().state, 'catching-up');
+  await main.source.changes({ after: last }, { key: KEY });
+  assert.equal(main.source.health().state, 'in-sync');
 
   // Sealed with the pair's key: another key can't open it.
   const { sealed } = await main.source.changes({ after: 0 }, { key: KEY });
@@ -136,6 +149,9 @@ test('replica source: a waiting request answers as soon as a change commits, or 
 test('replica source: health from the backup’s acks (not connected, in sync, catching up, behind, lost contact)', async (t) => {
   const main = mainComputer(t, { waitMs: 1 });
   assert.equal(main.source.health().state, 'not-connected');
+  assert.equal(main.source.keepFromSeq(), Number.POSITIVE_INFINITY);
+  // A whole copy is no acknowledgement: the log isn't held back for it.
+  main.source.snapshot({ key: KEY });
   assert.equal(main.source.keepFromSeq(), Number.POSITIVE_INFINITY);
 
   const last = replicaLogRepo(main.db).last()?.seq ?? 0;
@@ -250,4 +266,55 @@ test('emptyDatabase: an unpaired backup computer becomes an empty install', asyn
     Number(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v),
     KNOWN,
   );
+});
+
+test('replica follower: an answer from another database version is a problem, not applied', async (t) => {
+  const main = mainComputer(t);
+  let older = false;
+  const backup = backupComputer(t, main, {
+    answer: (a) => {
+      if (!older) return a;
+      const data = unseal(a.sealed);
+      return {
+        sealed: seal(
+          KEY,
+          Buffer.from(JSON.stringify({ ...data, schemaVersion: KNOWN - 1 })),
+        ).toString('base64'),
+      };
+    },
+  });
+  backup.follower.start();
+  await until(() => backup.clocks.length > 0, 'the first answer to changes');
+  assert.equal(backup.clocks[0], main.clock());
+  older = true;
+  const seq = backup.follower.health().seq;
+  aClub(main.db);
+  await until(() => backup.follower.health().state === 'problem', 'the problem');
+  assert.match(String(backup.follower.health().problem), /newer version of AXti\.me than the main/);
+  assert.equal(backup.follower.health().seq, seq);
+  assert.ok(backup.sleeps.includes(30_000));
+});
+
+test('replica follower: told it isn’t paired, or refused with the main computer’s time', async (t) => {
+  const main = mainComputer(t);
+  /** @type {Error | null} */
+  let refusal = null;
+  const backup = backupComputer(t, main, { fail: () => refusal });
+  backup.follower.start();
+  await until(() => backup.follower.health().state === 'in-sync', 'the first copy');
+
+  // A refused signature (a clock that jumped): the main computer's time is used, and it isn't a
+  // problem until it keeps happening.
+  const notSigned = new StandbyError('conflict', 'not signed', 'not_signed');
+  notSigned.peerTime = 1_800_000_000_000;
+  refusal = notSigned;
+  await until(() => backup.clocks.includes(1_800_000_000_000), 'the main computer’s time');
+  await until(() => backup.follower.health().unpaired, 'giving up after a few');
+  assert.match(String(backup.follower.health().problem), /Pair the two computers again/);
+
+  refusal = null;
+  await until(() => !backup.follower.health().unpaired, 'carrying on');
+  refusal = new StandbyError('conflict', 'not paired', 'not_paired');
+  await until(() => backup.follower.health().unpaired, 'the unpaired state');
+  assert.equal(backup.follower.health().state, 'problem');
 });

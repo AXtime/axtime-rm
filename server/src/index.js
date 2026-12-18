@@ -21,6 +21,7 @@ import {
 import { followAsCopy, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
+import { replicaCopyRepo } from './db/repos/replicaCopy.js';
 import { machineSettingsRepo } from './db/repos/settings.js';
 import { usersRepo } from './db/repos/users.js';
 import { DB_FILE_NAME, openDatabase } from './db/sqlite.js';
@@ -195,6 +196,21 @@ export async function startServer({
   const startsAsBackup = standby.node().role === 'standby';
   // The data changes only by the copy stream from now on; nothing else may write.
   if (startsAsBackup) followAsCopy(openDb);
+  // Still a copy on a computer that is no longer a backup computer: RM stopped half way through
+  // unpairing it. Finish that before anything else uses the database.
+  if (!startsAsBackup && replicaCopyRepo(openDb).isCopy()) {
+    followAsCopy(openDb);
+    try {
+      createBackupService({ db: openDb, dataDir: config.dataDir, version: VERSION, log }).create(
+        'before-unpair',
+      );
+    } catch (err) {
+      log.error('Could not keep the old backup computer copy as a backup', { err });
+    }
+    await emptyDatabase({ db: openDb, dataDir: config.dataDir });
+    stopFollowing(openDb);
+    log.info('Finished unpairing this computer: it is an empty install again');
+  }
   const purge = setInterval(
     () => {
       // A backup computer changes nothing of its own (P12.7); the main computer purges.
@@ -480,6 +496,7 @@ export async function startServer({
     // The backup computer's own screens follow change by change in P12.7b; until then the
     // timing service reads the copy again when asked.
     onApplied: () => timing.forgetAll(),
+    heardMainClock: (time) => standby.heardMainClock(time),
     log,
   });
   const replicaHealth = () => {
@@ -508,26 +525,28 @@ export async function startServer({
    */
   async function roleChanged(role, previous) {
     if (role === 'standby') {
-      demoTimer.stop();
-      await syncSender.stop();
-      await standingsSender.stop();
-      await liveLink.stop();
-      await usb.stop();
-      await recorder.pause();
-      await hardware.stop();
+      // Writes are refused first, so nothing below can leave a backup computer writable.
       followAsCopy(openDb);
+      demoTimer.stop();
+      for (const quiet of [
+        () => syncSender.stop(),
+        () => standingsSender.stop(),
+        () => liveLink.stop(),
+        () => usb.stop(),
+        () => recorder.pause(),
+        () => hardware.stop(),
+      ]) {
+        await quiet().catch((err) =>
+          log.warn('Could not stop a job on the backup computer', { err }),
+        );
+      }
       follower.start();
       log.info('This computer is now the backup computer: it copies the main computer');
       return;
     }
     if (previous === 'standby') {
       await follower.stop();
-      if (usersRepo(openDb).count() > 0) {
-        const kept = backups.create('before-unpair');
-        log.info(`Unpaired: this computer's copy is kept as the backup ${kept.name}`);
-      }
-      await emptyDatabase({ db: openDb, dataDir: config.dataDir });
-      stopFollowing(openDb);
+      await leaveCopy();
       refreshScreens();
       hardware.forgetTimer();
       recorder.resume();
@@ -535,6 +554,23 @@ export async function startServer({
       log.info('This computer is no longer a backup computer');
     }
     if (role !== 'primary') source.reset();
+  }
+  /**
+   * A backup computer that was unpaired keeps its copy as a backup and becomes an empty install.
+   * The copy is the main computer's data, so a backup that can't be saved (a full disk) doesn't
+   * stop it: a writable copy with the club's accounts and its triggers off would be worse.
+   */
+  async function leaveCopy() {
+    if (usersRepo(openDb).count() > 0) {
+      try {
+        const kept = backups.create('before-unpair');
+        log.info(`Unpaired: this computer's copy is kept as the backup ${kept.name}`);
+      } catch (err) {
+        log.error('Unpaired: could not keep this computer’s copy as a backup', { err });
+      }
+    }
+    await emptyDatabase({ db: openDb, dataDir: config.dataDir });
+    stopFollowing(openDb);
   }
   const app = createApp({
     connectInfo,

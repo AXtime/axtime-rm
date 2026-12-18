@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
 import { replicaLogRepo } from '../../src/db/repos/replicaLog.js';
+import { NODE_FILE } from '../../src/standby/node.js';
 import { aClub, anEvent, aParticipant, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { dumpTables } from '../helpers/replica.js';
@@ -80,10 +81,12 @@ test('copy stream: the backup computer copies the main computer and follows each
   const copied = spare.running.db.prepare('SELECT name FROM events WHERE id = ?').get(event.id);
   assert.equal(copied?.name, 'Renamed on the main');
 
-  // Both computers show how it's going.
+  // Both computers show how it's going; the main computer only to its staff.
   const mainHealth = (await keeper.get('/backup-computer')).body.status.health;
   assert.equal(mainHealth.role, 'primary');
   assert.equal(mainHealth.state, 'in-sync');
+  const mainPublic = (await apiClient(main.url).get('/backup-computer/state')).body;
+  assert.deepEqual(mainPublic, { role: 'primary', peerName: null, health: null });
   const spareState = (await apiClient(spare.url).get('/backup-computer/state')).body;
   assert.equal(spareState.health.role, 'standby');
   assert.ok(spareState.peerName);
@@ -101,6 +104,10 @@ test('copy stream: the backup computer refuses changes of its own, and its reads
   assert.match(login.body.error.message, /backup computer/);
   // Its own backups, restores and setup are refused too.
   assert.equal((await api.post('/setup', {})).status, 503);
+  // With the club's accounts on it, it is unpaired from the main computer.
+  const unpair = await api.del('/setup/backup-computer/pair');
+  assert.equal(unpair.status, 409);
+  assert.match(unpair.body.error.message, /on the main computer/);
 
   const before = dumpTables(spare.running.db);
   for (const route of ['/health', '/connect', '/backup-computer/state', '/clubs']) {
@@ -122,10 +129,14 @@ test('copy stream: a backup computer starts again as one, and unpairing empties 
   const { main, spare, spareDir, keeper, event, caughtUp } = await pairedComputers(t);
   await until(caughtUp, 'the first copy');
 
-  // Restarted (a power cut): it carries on from its copy.
+  // Restarted (a power cut) with its clock an hour out (a Pi with no clock battery): it carries
+  // on from its copy, signing with the main computer's time again after the first refusal.
   // Same port: the main computer tells it about the unpair at the address it paired with.
   const port = String(spare.running.port);
   await spare.running.stop();
+  const nodeFile = path.join(spareDir, NODE_FILE);
+  const saved = JSON.parse(readFileSync(nodeFile, 'utf8'));
+  writeFileSync(nodeFile, JSON.stringify({ ...saved, clockOffset: saved.clockOffset + 3_600_000 }));
   const again = await startTestServer(t, { env: { ...ENV, AXTIME_PORT: port }, dataDir: spareDir });
   t.after(() => removeWhenFree(spareDir));
   assert.equal(again.running.db.readOnly, 'standby');
@@ -157,4 +168,30 @@ test('copy stream: a backup computer starts again as one, and unpairing empties 
   const seq = replicaLogRepo(db).last()?.seq ?? 0;
   aClub(db);
   assert.ok((replicaLogRepo(db).last()?.seq ?? 0) > seq);
+});
+
+test('copy stream: a backup computer the main computer unpaired while it was off can unpair itself', async (t) => {
+  const { spare, spareDir, keeper, caughtUp } = await pairedComputers(t);
+  await until(caughtUp, 'the first copy');
+  const port = String(spare.running.port);
+  await spare.running.stop();
+  // The main computer can't tell it: it is off.
+  assert.equal((await keeper.del('/backup-computer')).body.status.role, 'single');
+
+  const again = await startTestServer(t, { env: { ...ENV, AXTIME_PORT: port }, dataDir: spareDir });
+  t.after(() => removeWhenFree(spareDir));
+  const api = apiClient(again.url);
+  // With the copy (and the club's accounts) on it, it unpairs here only once the main computer
+  // has said it isn't paired any more.
+  await until(
+    async () => (await api.get('/backup-computer/state')).body.health?.unpaired === true,
+    'the main computer to say it is not paired',
+  );
+  const state = (await api.get('/backup-computer/state')).body;
+  assert.equal(state.health.state, 'problem');
+  const unpaired = await api.del('/setup/backup-computer/pair');
+  assert.equal(unpaired.status, 200);
+  assert.equal(unpaired.body.status.role, 'single');
+  await until(() => again.running.db.readOnly === null, 'the backup computer to empty');
+  assert.equal(again.running.db.prepare('SELECT COUNT(*) AS n FROM users').get()?.n, 0);
 });

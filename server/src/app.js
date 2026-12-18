@@ -392,7 +392,16 @@ export function createApp({
     if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
     if (standby) {
-      api.use(standbyRouter({ db, standby, defaultPort: listenPort, health: replicaHealth }));
+      api.use(
+        standbyRouter({
+          db,
+          standby,
+          defaultPort: listenPort,
+          health: replicaHealth,
+          unpairedByMain: () =>
+            Boolean(/** @type {{ unpaired?: boolean } | null} */ (replicaHealth?.())?.unpaired),
+        }),
+      );
     }
     if (sync && syncSender) {
       api.use(
