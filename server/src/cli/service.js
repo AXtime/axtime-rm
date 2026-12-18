@@ -22,6 +22,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { defaultDataDir } from '../dataDir.js';
+import { DB_FILE_NAME } from '../db/sqlite.js';
 import { LINUX_OTHER_MOUNTS, LINUX_SERVICE_MOUNT, USB_LABEL } from '../usb/drives.js';
 
 export const LINUX_USER = 'axtime';
@@ -248,6 +250,64 @@ export function windowsTask({ command, dataDir }) {
   </Actions>
 </Task>
 `;
+}
+
+/**
+ * Where AXti.me started by hand (`./axtime`) keeps its data on Linux, for the person who runs
+ * install-service. The service uses another folder, so a club set up by hand before installing
+ * it seems to be gone (docs/raspberry-pi.md). Under sudo that is the folder of the user who typed
+ * sudo, not root's. Null on other systems: a Mac service uses the same folder, and a Windows
+ * move needs steps the note can't give in a few lines.
+ * @param {{ platform: NodeJS.Platform, env: Record<string, string | undefined>, home: string,
+ *   cwd: string, packaged: boolean, homeOf: (user: string) => string | null }} input
+ * @returns {string | null}
+ */
+export function handStartedDataDir({ platform, env, home, cwd, packaged, homeOf }) {
+  if (platform !== 'linux') return null;
+  const sudoUser = env.SUDO_USER && env.SUDO_USER !== 'root' ? env.SUDO_USER : null;
+  const userHome = sudoUser ? homeOf(sudoUser) : home;
+  if (!userHome) return null;
+  // sudo resets the environment, so XDG_DATA_HOME there is root's, not the user's.
+  const userEnv = sudoUser ? {} : env;
+  return defaultDataDir({ platform, env: userEnv, home: userHome, cwd, packaged, service: false });
+}
+
+/**
+ * The note install-service prints when AXti.me started by hand already has a database and the
+ * service's folder has none yet, or null.
+ * @param {{ handStarted: string | null, dataDir: string, exists: (file: string) => boolean }} input
+ * @returns {string | null}
+ */
+export function earlierDataNote({ handStarted, dataDir, exists }) {
+  if (!handStarted || path.resolve(handStarted) === path.resolve(dataDir)) return null;
+  if (!exists(path.join(handStarted, DB_FILE_NAME))) return null;
+  if (exists(path.join(dataDir, DB_FILE_NAME))) return null;
+  return [
+    `Note: AXti.me started by hand already has data in ${handStarted}`,
+    `(a club set up before installing the service, for example). The service keeps its data in`,
+    `${dataDir} instead, so it starts with the setup wizard. To move that data into the service:`,
+    `${MOVE_GUIDE}`,
+  ].join('\n');
+}
+
+const MOVE_GUIDE =
+  'https://docs.axti.me/raspberry-pi#moving-data-from-a-hand-started-copy-into-the-service';
+
+/**
+ * A user's home folder from /etc/passwd, or null.
+ * @param {string} user
+ * @returns {string | null}
+ */
+export function homeOfUser(user) {
+  try {
+    for (const line of readFileSync('/etc/passwd', 'utf8').split('\n')) {
+      const fields = line.split(':');
+      if (fields[0] === user && fields[5]) return fields[5];
+    }
+  } catch {
+    // No /etc/passwd: no note.
+  }
+  return null;
 }
 
 /**

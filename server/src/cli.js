@@ -19,6 +19,7 @@
 // Options for every command: --data-dir <folder> (or AXTIME_DATA_DIR), and --service, which the
 // service installers (P8.3) pass so a service uses the machine-wide data folder.
 
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -304,6 +305,22 @@ export async function runCli(argv, io) {
         path: process.execPath,
         args: BUILD !== null ? [] : [fileURLToPath(import.meta.url)],
       };
+      // Looked at before the install, which starts the service and so makes its database.
+      const earlierNote =
+        command === 'install-service'
+          ? service.earlierDataNote({
+              handStarted: service.handStartedDataDir({
+                platform: process.platform,
+                env: io.env,
+                home: os.homedir(),
+                cwd: io.cwd,
+                packaged: BUILD !== null,
+                homeOf: service.homeOfUser,
+              }),
+              dataDir,
+              exists: existsSync,
+            })
+          : null;
       const steps =
         command === 'install-service'
           ? service.planInstall(machine, program, dataDir)
@@ -318,6 +335,7 @@ export async function runCli(argv, io) {
           ? `AXti.me is installed and running. Data folder: ${dataDir}\nCheck it with: axtime doctor${machine.platform === 'darwin' ? '' : ' --service'}`
           : 'AXti.me no longer starts by itself. Your data folder was left as it was.',
       );
+      if (earlierNote) io.out(`\n${earlierNote}`);
       return 0;
     }
     case 'upgrade': {
