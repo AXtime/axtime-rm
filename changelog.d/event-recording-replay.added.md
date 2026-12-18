@@ -1,1 +1,0 @@
-- **Replay an event-day recording:** `axtime replay <file.axtrec>` replays a recorded day on a throwaway copy and says whether this RM gets the same results, naming the first input that differs and what changed for which drivers. `--until` stops at an input or a time of day, `--serve` keeps the replayed day running to look at, and `--report` writes the result as JSON.
