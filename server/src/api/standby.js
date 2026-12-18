@@ -13,7 +13,7 @@ import { listPhotoFiles } from '../services/photoCopy.js';
 import { isStoredPhotoName } from '../services/photos.js';
 import { peerBaseUrl, StandbyError } from '../services/standby.js';
 import { createTakeOverCheck } from '../services/takeover.js';
-import { seal } from '../standby/crypto.js';
+import { proofOf, seal } from '../standby/crypto.js';
 import { HttpError } from './errors.js';
 import { meFor } from './me.js';
 import {
@@ -26,6 +26,7 @@ import {
   PairStatusSchema,
   PeerConfirmSchema,
   PhotoFileSchema,
+  ProveSchema,
   ReplaceJoinSchema,
   RevealSchema,
   SnapshotSchema,
@@ -444,6 +445,16 @@ export function standbyRouter({
     res.json(await answer(() => standby.spareConfirmed(body)));
   });
 
+  // A partner that looked for this computer at a new address asks it to prove it holds the pair's
+  // key before saving the address (P12.9c). Signed both ways: the question by the asker, the
+  // answer by this one.
+  router.post('/replica/prove', (req, res) => {
+    const { challenge } = parseBody(ProveSchema, req.body);
+    const keys = standby.node().keys;
+    signed(req, keys);
+    res.json({ proof: proofOf(/** @type {{ mac: string }} */ (keys).mac, challenge) });
+  });
+
   router.post('/replica/pair/status', (req, res) => {
     const body = parseBody(PairStatusSchema, req.body);
     signed(req, standby.pairingKeys(body.id));
@@ -580,7 +591,8 @@ export function replicaStreamRouter({ standby, source, photoFiles }) {
     if (!pairedRequest(req)) return next();
     parseBody(NoBodySchema, req.body);
     res.set('Cache-Control', 'no-store');
-    res.json({ files: photoFiles ? listPhotoFiles(photoFiles.root) : [] });
+    // Without photos here, say nothing rather than "none": the backup computer keeps its files.
+    res.json({ files: photoFiles ? listPhotoFiles(photoFiles.root) : null });
   });
 
   router.post('/replica/photo', signedOnly, (req, res, next) => {

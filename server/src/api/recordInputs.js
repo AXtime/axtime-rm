@@ -123,6 +123,7 @@ export const NOT_RECORDED_ROUTES = Object.freeze([
   'POST /replica/photos',
   'POST /replica/photo',
   'POST /replica/term',
+  'POST /replica/prove',
   'POST /replica/take-over',
   'POST /clubs/:clubId/cloud-backups',
   'DELETE /clubs/:clubId/cloud-backups/:id',

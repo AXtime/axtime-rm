@@ -14,7 +14,7 @@
 // The spare's commitment comes before it sees the main computer's key, so a computer in the
 // middle can't choose keys that make the two check numbers agree.
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
@@ -28,6 +28,7 @@ import {
   newKeyPair,
   newNonce,
   open,
+  proofOf,
   SIGNATURE_WINDOW_MS,
   seal,
   signatureMatches,
@@ -202,8 +203,9 @@ export async function isLocalTarget(
  *   Called after this computer's role changed and was saved (P12.7 starts or stops copying).
  * @param {() => Promise<import('../mdns.js').FoundService[]>} [deps.browse] The AXti.me computers
  *   on the network (mDNS), to find a partner that moved to another address (P12.9c).
- * @param {() => void} [deps.beforeReplace] Keeps a backup of this computer's own data before it
- *   becomes a backup computer anyway (P12.9c); throws when it can't.
+ * @param {() => string | void} [deps.beforeReplace] Keeps a backup of this computer's own data
+ *   before it becomes a backup computer anyway (P12.9c), returning the backup's name without
+ *   its extension; throws when it can't.
  */
 export function createStandbyService({
   dataDir,
@@ -796,10 +798,12 @@ export function createStandbyService({
   function finishJoin(out, sealedKey) {
     // Someone may have finished this computer's setup while it paired (another tab): a computer
     // with accounts of its own never becomes a backup, since the copy would replace its data.
+    /** The `before-replace` backup's name, which the old key and photos are kept under. */
+    let keptAs = 'before-replace';
     if (out.replace) {
       // Its own data goes when the copy arrives: kept first, or it doesn't pair.
       try {
-        beforeReplace();
+        keptAs = beforeReplace() || keptAs;
       } catch (err) {
         log?.warn(`Couldn't keep a backup before becoming a backup computer: ${err}`);
         return undoJoin(
@@ -815,10 +819,11 @@ export function createStandbyService({
         const key = open(out.keys.enc, Buffer.from(sealedKey, 'base64url'));
         // The spare's own data is replaced by the copy (P12.7), so its key goes too: the main
         // computer's saved passwords (MotorsportReg) must still open after a takeover.
-        // A computer that had data of its own keeps its old key beside the `before-replace`
-        // backup, which needs it to open its saved passwords if it is ever restored.
+        // A computer that had data of its own keeps its old key under the `before-replace`
+        // backup's name: restoring that backup needs it to open its saved passwords (put back by
+        // hand, as the guide says; backups never hold the key).
         const own = path.join(dataDir, SECRET_KEY_FILE);
-        if (out.replace && existsSync(own)) copyFileSync(own, `${own}.before-replace`);
+        if (out.replace && existsSync(own)) copyFileSync(own, `${own}.${keptAs}`);
         writeFileSync(path.join(dataDir, SECRET_KEY_FILE), `${key.toString('base64')}\n`, {
           mode: 0o600,
         });
@@ -999,6 +1004,24 @@ export function createStandbyService({
    * answer it.
    * @returns {Promise<boolean>} Whether a new address was saved.
    */
+  /**
+   * Whether the computer at `url` holds this pair's signing key.
+   * @param {string} url
+   */
+  async function proves(url) {
+    const keys = node.keys;
+    if (!keys) return false;
+    const challenge = newNonce();
+    try {
+      const answer = await peerPost(url, '/replica/prove', { challenge }, keys);
+      const expected = Buffer.from(proofOf(keys.mac, challenge));
+      const got = Buffer.from(String(answer?.proof ?? ''));
+      return got.length === expected.length && timingSafeEqual(got, expected);
+    } catch {
+      return false;
+    }
+  }
+
   function findPartner() {
     const peer = node.peer;
     if (!peer || node.role === 'single') return Promise.resolve(false);
@@ -1015,6 +1038,8 @@ export function createStandbyService({
         if (url === peer.address) continue;
         const there = await probe(url);
         if (there?.installId !== peer.installId || there.role !== other) continue;
+        // The install id and its tag are public: only the pair's key proves it is the partner.
+        if (!(await proves(url))) continue;
         // Unpaired or paired again meanwhile: leave the new pair alone.
         if (node.peer?.installId !== peer.installId) return false;
         setNode({ ...node, peer: { ...node.peer, address: url } });
@@ -1074,7 +1099,11 @@ export function createStandbyService({
     signedPost(route, body) {
       const { peer, keys, clockOffset } = node;
       if (!peer || !keys) return Promise.reject(new StandbyError('conflict', 'Not paired'));
-      const timeout = route === '/replica/snapshot' ? SNAPSHOT_TIMEOUT_MS : CHANGES_TIMEOUT_MS;
+      // A snapshot, or a photo original (several MB), can take a while on weak Wi-Fi.
+      const timeout =
+        route === '/replica/snapshot' || route === '/replica/photo'
+          ? SNAPSHOT_TIMEOUT_MS
+          : CHANGES_TIMEOUT_MS;
       return peerPost(peer.address, route, body, keys, clockOffset, timeout);
     },
   };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { once } from 'node:events';
+import { existsSync, renameSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -39,7 +40,7 @@ import { GITHUB_REPO } from './project.js';
 import { createHub } from './realtime/hub.js';
 import { attachRealtime, connectStatusWatcher } from './realtime/index.js';
 import { createActivityLog } from './services/activity.js';
-import { createBackupService } from './services/backup.js';
+import { BACKUP_EXT, createBackupService } from './services/backup.js';
 import { createCaptureSender } from './services/captureSend.js';
 import { createConnectInfo } from './services/connectInfo.js';
 import { createCopiedPush } from './services/copiedPush.js';
@@ -190,7 +191,12 @@ export async function startServer({
     browse: () => browseServices({ log }),
     // "Make this the backup computer" on a computer with data (P12.9c): kept before the copy.
     beforeReplace: () => {
-      backups.create('before-replace');
+      const kept = backups.create('before-replace');
+      // Backups hold no photos (phase 13): this computer's own move aside, under the backup's
+      // name, before the copier makes the folder match the main computer's.
+      const stamp = path.basename(kept.name, BACKUP_EXT);
+      if (existsSync(photoFiles.root)) renameSync(photoFiles.root, `${photoFiles.root}-${stamp}`);
+      return stamp;
     },
     secretKey: () => loadSecretKey(config.dataDir),
     ownPort: () => listening?.port ?? config.port,

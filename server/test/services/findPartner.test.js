@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { createStandbyService } from '../../src/services/standby.js';
-import { installTag } from '../../src/standby/crypto.js';
+import { installTag, proofOf } from '../../src/standby/crypto.js';
 import { saveNode, singleNode } from '../../src/standby/node.js';
 import { tempDir } from '../helpers/tmp.js';
 
@@ -13,11 +13,12 @@ const OTHER_ID = '00000000-0000-4000-8000-0000000000a2';
 test('findPartner: a partner that moved is found by its Bonjour install tag and checked first (P12.9c)', async (t) => {
   const dataDir = tempDir(t);
   const key = () => randomBytes(32).toString('base64url');
+  const mac = key();
   saveNode(dataDir, {
     ...singleNode(),
     role: 'standby',
     peer: { installId: MAIN_ID, name: 'Timing laptop', address: 'http://192.168.1.5:5181' },
-    keys: { enc: key(), mac: key() },
+    keys: { enc: key(), mac },
     pairedAt: 1,
   });
   let now = 1_000_000;
@@ -26,6 +27,8 @@ test('findPartner: a partner that moved is found by its Bonjour install tag and 
   const answers = {
     // Claims the tag but isn't the partner.
     'http://192.168.1.7:5181': { installId: OTHER_ID, role: 'primary' },
+    // Claims the tag and the install id (both public), but holds no key.
+    'http://192.168.1.6:5181': { installId: MAIN_ID, role: 'primary' },
     'http://192.168.1.9:5181': { installId: MAIN_ID, role: 'primary' },
   };
   const standby = createStandbyService({
@@ -34,7 +37,13 @@ test('findPartner: a partner that moved is found by its Bonjour install tag and 
     version: '3.0.0',
     clock: () => now,
     fetchImpl: /** @type {any} */ (
-      async (/** @type {string} */ url) => {
+      async (/** @type {string} */ url, /** @type {any} */ init) => {
+        if (url.endsWith('/api/v1/replica/prove')) {
+          const { challenge } = JSON.parse(init.body);
+          const holder = url.startsWith('http://192.168.1.9:5181');
+          const proof = holder ? proofOf(mac, challenge) : proofOf(key(), challenge);
+          return { ok: true, headers: new Headers(), json: async () => ({ proof }) };
+        }
         const base = url.replace('/api/v1/replica/pair/info', '');
         const answer = answers[base];
         if (!answer) throw new Error('unreachable');
@@ -47,6 +56,7 @@ test('findPartner: a partner that moved is found by its Bonjour install tag and 
       return [
         { instance: 'Stranger', address: '192.168.1.8', port: 5181, txt: { iid: 'other' } },
         { instance: 'Impostor', address: '192.168.1.7', port: 5181, txt: { iid } },
+        { instance: 'No key', address: '192.168.1.6', port: 5181, txt: { iid } },
         { instance: 'Internet', address: '8.8.8.8', port: 5181, txt: { iid } },
         { instance: 'Timing laptop', address: '192.168.1.9', port: 5181, txt: { iid } },
       ];

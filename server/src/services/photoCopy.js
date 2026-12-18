@@ -90,26 +90,38 @@ export function createPhotoCopier({ photoFiles, post, key, inSync, clock = Date.
     const sealKey = key();
     if (!sealKey) return { fetched: 0, removed: 0, left: 0 };
     const answer = await post('/replica/photos', {});
-    const theirs = Array.isArray(answer?.files) ? answer.files.map(String) : [];
+    // Not a list (an older or odd answer): change nothing, rather than read it as "no photos".
+    if (!Array.isArray(answer?.files)) return { fetched: 0, removed: 0, left: 0 };
+    const theirs = answer.files.map(String);
     const { fetch, remove } = photoDifference(theirs, listPhotoFiles(photoFiles.root));
     for (const file of remove) rmSync(photoFiles.resolve(file), { force: true });
     const deadline = clock() + PASS_MS;
     let fetched = 0;
+    let failed = 0;
     for (const file of fetch) {
       if (stopping || clock() > deadline) break;
-      const got = await post('/replica/photo', { file });
-      // Gone on the main computer since the list: the next pass drops it.
-      if (!got?.sealed) continue;
-      const bytes = open(sealKey, Buffer.from(String(got.sealed), 'base64'));
-      const target = photoFiles.resolve(file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      const temp = `${target}.partial`;
-      writeFileSync(temp, bytes);
-      renameSync(temp, target);
-      fetched += 1;
+      try {
+        const got = await post('/replica/photo', { file });
+        // Gone on the main computer since the list: the next pass drops it.
+        if (!got?.sealed) continue;
+        const bytes = open(sealKey, Buffer.from(String(got.sealed), 'base64'));
+        const target = photoFiles.resolve(file);
+        mkdirSync(path.dirname(target), { recursive: true });
+        const temp = `${target}.partial`;
+        writeFileSync(temp, bytes);
+        renameSync(temp, target);
+        fetched += 1;
+      } catch (err) {
+        // One file that won't come (too big for the Wi-Fi now, gone mid-way) never holds up the
+        // rest: it is tried again next pass.
+        failed += 1;
+        log?.debug(
+          `Backup computer: photo ${file} not copied (${err instanceof Error ? err.message : err})`,
+        );
+      }
     }
     copied += fetched;
-    return { fetched, removed: remove.length, left: fetch.length - fetched };
+    return { fetched, removed: remove.length, left: fetch.length - fetched - failed };
   }
 
   async function run() {

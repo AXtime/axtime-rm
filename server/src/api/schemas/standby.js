@@ -127,3 +127,8 @@ export const ReplaceJoinSchema = v.strictObject({
   address: JoinSchema.entries.address,
   confirm: v.literal('REPLACE', 'Type REPLACE to replace this computer’s data'),
 });
+
+/** A partner found at a new address proves it holds the pair's key (P12.9c). */
+export const ProveSchema = v.strictObject({
+  challenge: v.pipe(v.string(), v.regex(/^[\w-]{16,64}$/)),
+});

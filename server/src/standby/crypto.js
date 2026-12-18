@@ -167,3 +167,15 @@ export function open(encKey, sealed) {
 export function installTag(installId) {
   return createHash('sha256').update(`axtime-iid\n${installId}`).digest('hex').slice(0, 12);
 }
+
+/**
+ * The answer to a challenge that only a holder of the pair's signing key can give (P12.9c: a
+ * partner found at a new address proves it is the partner).
+ * @param {string} macKey
+ * @param {string} challenge
+ */
+export function proofOf(macKey, challenge) {
+  return createHmac('sha256', Buffer.from(macKey, 'base64url'))
+    .update(`axtime-prove\n${challenge}`)
+    .digest('base64url');
+}

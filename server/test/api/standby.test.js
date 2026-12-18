@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
@@ -368,6 +368,10 @@ test('make this the backup computer: a computer with data of its own, typed REPL
   const own = spare.running.db;
   const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
   const ownClub = aClub(own, { name: 'Spare Club', shortName: 'spare' });
+  const ownPhotos = path.join(spare.running.photoFiles.root, 'members');
+  mkdirSync(ownPhotos, { recursive: true });
+  writeFileSync(path.join(ownPhotos, 'own.txt'), 'mine');
+  loadSecretKey(spareDirOf(spare));
   aUser(own, { clubId: null, username: 'spareowner', role: 'owner', passwordHash });
   aUser(own, { clubId: ownClub.id, username: 'spareadmin', role: 'club_admin', passwordHash });
   /** @param {string} username */
@@ -421,6 +425,13 @@ test('make this the backup computer: a computer with data of its own, typed REPL
   // Its own data was kept first, then replaced by the main computer's copy.
   const kept = spare.running.backups.list().filter((b) => b.kind === 'before-replace');
   assert.equal(kept.length, 1);
+  // Its own photos and key are kept under the backup's name (backups hold neither).
+  const stamp = kept[0].name.replace(/\.axtbak$/, '');
+  assert.equal(
+    readFileSync(path.join(spareDirOf(spare), `photos-${stamp}`, 'members', 'own.txt'), 'utf8'),
+    'mine',
+  );
+  assert.ok(existsSync(path.join(spareDirOf(spare), `${SECRET_KEY_FILE}.${stamp}`)));
   await until(
     async () =>
       (await apiClient(spare.url).get('/backup-computer/state')).body.health?.state === 'in-sync',
@@ -430,3 +441,8 @@ test('make this the backup computer: a computer with data of its own, typed REPL
   assert.ok(!clubs.some((c) => c.shortName === 'spare'), 'its own club was replaced');
   assert.equal(clubsRepo(main.running.db).list().length, clubs.length);
 });
+
+/** @param {{ running: { photoFiles: { root: string } } }} server */
+function spareDirOf(server) {
+  return path.dirname(server.running.photoFiles.root);
+}
