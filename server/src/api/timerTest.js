@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
+import { can } from '../auth/permissions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { runsRepo } from '../db/repos/runs.js';
@@ -80,17 +81,44 @@ export function timerTestRouter({
     /** @type {{ clubId?: number } | undefined} */ (settings.get(DEMO_SETTINGS_KEY))?.clubId;
 
   /**
-   * The club key a timer test recording is sent with (only an RM paired with the club on live
-   * may send, Chris 2026-12-18): the live event's club's, or, with no event live, the only club
-   * on this computer that has one. Never the demo club's. Null when there is none to pick.
-   * @returns {string | null}
+   * The club a timer test recording is sent as (only an RM paired with the club on live may
+   * send, Chris 2026-12-18): the only club on this computer with a key, never the demo club.
+   * A recording doesn't say which club made it, so with two keyed clubs it is emailed instead
+   * of filed under whichever is live.
+   * @returns {{ clubId: number, key: string } | null}
    */
-  function timerTestKey() {
-    const live = events.getLive();
-    if (live && live.clubId !== demoClubId()) return sync.clubKey(live.clubId);
+  function timerTestClub() {
     const keyed = sync.keyedClubs().filter((k) => k.clubId !== demoClubId());
-    return keyed.length === 1 ? (keyed[0]?.key ?? null) : null;
+    return keyed.length === 1 ? (keyed[0] ?? null) : null;
   }
+
+  /**
+   * Why this request can't send a timer test recording, or null when it can. Sending speaks for
+   * the club (live counts it against the club, and can stop the club), so it takes the club's
+   * admins (`events.manage`), as the event-day send does: not a Time Keeper's PIN sign-in.
+   * @param {import('express').Request} req
+   * @returns {{ why: 'off' | 'not-paired' | 'not-allowed' | null, key: string | null }}
+   */
+  function timerTestSend(req) {
+    const club = timerTestClub();
+    const why = sender ? sender.cannotSend(club?.key ?? null) : 'off';
+    if (why || !club) return { why: why ?? 'not-paired', key: null };
+    if (!can(authOf(req), 'events.manage', { clubId: club.clubId })) {
+      return { why: 'not-allowed', key: null };
+    }
+    return { why: null, key: club.key };
+  }
+
+  /** @param {'off' | 'not-paired' | 'not-allowed'} why */
+  const refusedSend = (why) =>
+    new HttpError(
+      why === 'not-allowed' ? 'forbidden' : 'conflict',
+      why === 'not-allowed'
+        ? 'Sending speaks for the club, so only its admins can send. Download the zip and email it instead.'
+        : why === 'off'
+          ? 'Sending to live.axti.me is turned off on this computer. Download the zip and email it instead.'
+          : 'Only an RM connected to the club on live.axti.me can send it. Download the zip and email it to captures@axti.me instead.',
+    );
 
   /**
    * Whether a send can go from here, and the mail to send with the zip instead (also when it's
@@ -223,8 +251,8 @@ export function timerTestRouter({
     res.json(sessions.status());
   });
 
-  router.get('/timer-test/recordings', access, (_req, res) => {
-    const why = sender ? sender.cannotSend(timerTestKey()) : 'off';
+  router.get('/timer-test/recordings', access, (req, res) => {
+    const { why } = timerTestSend(req);
     res.json({ items: recordings(), canSend: why === null, cannotSend: why });
   });
 
@@ -315,6 +343,10 @@ export function timerTestRouter({
   router.post('/events/:eventId/timer-recording/send', manageEvent, async (req, res) => {
     const body = parseBody(SendSchema, req.body);
     if (!sender) throw new HttpError('not_found', 'No such recording');
+    const key = sync.clubKey(eventOf(req).clubId);
+    const why = sender.cannotSend(key);
+    // Refused before the day is gathered and packed.
+    if (why) throw refusedSend(why);
     const day = eventDay(req);
     let receipt;
     try {
@@ -322,7 +354,7 @@ export function timerTestRouter({
         day.event.id,
         day,
         { club: body.club, note: body.note },
-        sync.clubKey(day.event.clubId),
+        key,
       );
     } catch (err) {
       throw new HttpError('conflict', /** @type {Error} */ (err).message);
@@ -364,9 +396,11 @@ export function timerTestRouter({
     if (status.active && status.session?.file === found.name) {
       throw new HttpError('conflict', 'Stop the recording first.');
     }
+    const { why, key } = timerTestSend(req);
+    if (why) throw refusedSend(why);
     let receipt;
     try {
-      receipt = await sender.send(found.name, { club: body.club, note: body.note }, timerTestKey());
+      receipt = await sender.send(found.name, { club: body.club, note: body.note }, key);
     } catch (err) {
       throw new HttpError('conflict', /** @type {Error} */ (err).message);
     }

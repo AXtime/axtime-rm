@@ -33,7 +33,7 @@ export const mark = (marker) => post('/timer-test/mark', marker);
  * The mail to send with a downloaded zip when this RM can't upload it (not connected to the
  * club on live.axti.me, or sending turned off).
  * @typedef {{ to: string, subject: string, body: string }} EmailDraft
- * @typedef {'off' | 'not-paired' | null} CannotSend
+ * @typedef {'off' | 'not-paired' | 'not-allowed' | null} CannotSend
  */
 
 /**

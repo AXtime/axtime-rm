@@ -354,14 +354,40 @@ test('a recording zips, and sends to live.axti.me only with the box ticked', asy
   assert.equal(refused.status, 409);
   assert.match(refused.body.error.message, /captures@axti\.me/);
   assert.equal(received.length, 0);
-  // With no event live, the only club with a key sends; never the demo club.
+  // The only club with a key sends, never the demo club, and only for its admins: sending
+  // speaks for the club, so not a Time Keeper.
   const club = aClub(db);
   const demo = aClub(db);
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(db, { clubId: club.id, username: 'admin', role: 'club_admin', passwordHash });
+  // Club roles reach the timer test while their club's event is live.
+  eventsRepo(db).setLive(anEvent(db, { clubId: club.id, seasonId: aSeason(db, club.id).id }).id);
+  aUser(db, { clubId: club.id, username: 'keeper', role: 'time_keeper', passwordHash });
+  /** @param {string} username */
+  const loginAs = async (username) => {
+    const signedIn = apiClient(url);
+    const res = await signedIn.post('/auth/login', { username, password: PASSWORD });
+    assert.equal(res.status, 200);
+    return signedIn;
+  };
+  const admin = await loginAs('admin');
+  const keeper = await loginAs('keeper');
   syncRepo(db).setClubKey(demo.id, 'demo-key');
   settingsRepo(db).set(DEMO_SETTINGS_KEY, { clubId: demo.id });
-  assert.equal((await api.get('/timer-test/recordings')).body.canSend, false);
+  assert.equal((await admin.get('/timer-test/recordings')).body.cannotSend, 'not-paired');
   syncRepo(db).setClubKey(club.id, 'club-key-1');
-  const sent = await api.post(`/timer-test/recordings/${file}/send`, {
+  assert.equal((await keeper.get('/timer-test/recordings')).body.cannotSend, 'not-allowed');
+  assert.equal(
+    (await keeper.post(`/timer-test/recordings/${file}/send`, { consent: true })).status,
+    403,
+  );
+  // Two clubs with keys: a recording doesn't say whose it is, so it is emailed.
+  const second = aClub(db);
+  syncRepo(db).setClubKey(second.id, 'club-key-2');
+  assert.equal((await admin.get('/timer-test/recordings')).body.cannotSend, 'not-paired');
+  syncRepo(db).setClubKey(second.id, null);
+  assert.equal(received.length, 0);
+  const sent = await admin.post(`/timer-test/recordings/${file}/send`, {
     consent: true,
     club: 'Bay Solo',
   });
@@ -373,7 +399,7 @@ test('a recording zips, and sends to live.axti.me only with the box ticked', asy
   assert.equal(received[0].headers['x-capture-mode'], 'live');
   assert.equal(received[0].headers['x-capture-club'], 'Bay%20Solo');
   assert.equal(received[0].headers['x-capture-timer'], 'tlink-direct');
-  const list = await api.get('/timer-test/recordings');
+  const list = await admin.get('/timer-test/recordings');
   assert.equal(list.body.canSend, true);
   assert.equal(list.body.items[0].sent.id, 'CAP-7K3Q-M9XA');
 });

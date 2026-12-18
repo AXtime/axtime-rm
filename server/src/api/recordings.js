@@ -208,6 +208,14 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
     const body = parseBody(SendRecordingSchema, req.body);
     if (!sender) throw new HttpError('not_found', 'No such recording');
     const event = eventOf(req);
+    const key = sync.clubKey(event.clubId);
+    // Refused before the recording is anonymized, which takes a while.
+    if (sender.cannotSend(key)) {
+      throw new HttpError(
+        'conflict',
+        'Only an RM connected to the club on live.axti.me can send it. Download the anonymized copy and email it to captures@axti.me instead.',
+      );
+    }
     const rec = await recordingOf(req);
     if (rec.inProgress) {
       // A copy of a day still going on would leave the developers without the rest of it, and
@@ -224,7 +232,7 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
         rec.name,
         bytes,
         { club: body.club, note: body.note },
-        sync.clubKey(event.clubId),
+        key,
       );
     } catch (err) {
       throw new HttpError('conflict', /** @type {Error} */ (err).message);

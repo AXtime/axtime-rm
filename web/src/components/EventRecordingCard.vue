@@ -3,7 +3,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { download as apiDownload } from '../api/client.js';
 import * as api from '../api/recordings.js';
-import { openMail } from '../sendByEmail.js';
+import { mailtoUrl, openMail } from '../sendByEmail.js';
 import { useToastsStore } from '../stores/toasts.js';
 import AppDialog from './AppDialog.vue';
 import FormField from './FormField.vue';
@@ -38,6 +38,8 @@ const sendNote = ref('');
 const sendBusy = ref(false);
 const sendError = ref('');
 const downloading = ref('');
+/** The recording whose anonymized copy was saved for Download and email. */
+const emailed = ref('');
 
 let loads = 0;
 /** @param {boolean} [refresh] A refresh keeps what it shows when the server doesn't answer. */
@@ -158,7 +160,11 @@ async function downloadAndEmail(row) {
     api.anonymizedUrl(props.eventId, row.name),
     row.name.replace(/\.axtrec$/, '-anonymized.axtrec'),
   );
-  if (!error.value) openMail(row.email);
+  if (error.value) return;
+  emailed.value = row.name;
+  // Making the copy can take a while, after which a browser may not open the mail by itself:
+  // the row then shows a link to it as well.
+  openMail(row.email);
 }
 
 /** @param {string} name */
@@ -220,6 +226,9 @@ async function send() {
           <button v-if="data.canSend && !row.live" class="btn" type="button" @click="openSend(row.name)">Send to AXti.me</button>
           <button v-else-if="!row.live && row.email" class="btn" type="button" :disabled="downloading !== ''" data-testid="event-recording-email" @click="downloadAndEmail(row)">Download and email</button>
         </div>
+        <p v-if="emailed === row.name && row.email" class="small" data-testid="event-recording-email-open">
+          Saved. <a :href="mailtoUrl(row.email)">Open the email to {{ row.email.to }}</a> and attach the file.
+        </p>
         <p v-if="row.sent" class="muted small">
           Sent {{ new Date(row.sent.sentAt).toLocaleString() }}, receipt <span class="mono">{{ row.sent.id }}</span>
         </p>

@@ -31,6 +31,9 @@ const mailto = computed(() => (props.email ? mailtoUrl(props.email) : ''));
 const why = computed(() => {
   if (props.reason === 'too-big') return '';
   if (props.reason === 'off') return 'Sending to live.axti.me is turned off on this computer.';
+  if (props.reason === 'not-allowed') {
+    return 'Sending speaks for your club, so only its admins can send it to live.axti.me.';
+  }
   return 'Only an RM connected to your club on live.axti.me can send it there (Club settings, live.axti.me).';
 });
 
