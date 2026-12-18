@@ -139,3 +139,29 @@ test('photo copier: an odd answer changes nothing, and one file that fails doesn
   assert.deepEqual(await copier.pass(), { fetched: 1, removed: 1, left: 0 });
   assert.equal(readFileSync(path.join(photoFiles.root, ...good.split('/')), 'utf8'), 'good bytes');
 });
+
+test('stopping the photo copier ends a photo request under way at once (a takeover waits on it)', async (t) => {
+  const photoFiles = createPhotoFiles({ dataDir: tempDir(t) });
+  const key = Buffer.alloc(32, 7).toString('base64url');
+  const file = `3/${randomUUID()}-o.jpg`;
+  let asked = false;
+  const copier = createPhotoCopier({
+    photoFiles,
+    key: () => key,
+    inSync: () => true,
+    post: (route, _body, { signal }) => {
+      if (route === '/replica/photos') return Promise.resolve({ files: [file] });
+      asked = true;
+      // A large photo on weak Wi-Fi: only the signal ends it.
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    },
+  });
+  copier.start();
+  await until(() => asked, 'the photo request');
+  const started = Date.now();
+  await copier.stop();
+  assert.ok(Date.now() - started < 1000, 'stopped without waiting for the request');
+  assert.equal(copier.copied(), 0);
+});

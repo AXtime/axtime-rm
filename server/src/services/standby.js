@@ -16,7 +16,7 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { SECRET_KEY_FILE } from '../integrations/secretBox.js';
@@ -611,6 +611,7 @@ export function createStandbyService({
     keys = null,
     clockOffset = node.clockOffset,
     timeoutMs = PEER_TIMEOUT_MS,
+    signal = undefined,
   ) {
     const pathname = `/api/v1${route}`;
     const text = JSON.stringify(body);
@@ -638,7 +639,9 @@ export function createStandbyService({
         method: 'POST',
         headers,
         body: text,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal
+          ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal])
+          : AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new StandbyError(
@@ -800,6 +803,8 @@ export function createStandbyService({
     // with accounts of its own never becomes a backup, since the copy would replace its data.
     /** The `before-replace` backup's name, which the old key and photos are kept under. */
     let keptAs = 'before-replace';
+    /** This computer's own key, put back if the pair can't be saved. @type {Buffer | null} */
+    let previousKey = null;
     if (out.replace) {
       // Its own data goes when the copy arrives: kept first, or it doesn't pair.
       try {
@@ -823,7 +828,8 @@ export function createStandbyService({
         // backup's name: restoring that backup needs it to open its saved passwords (put back by
         // hand, as the guide says; backups never hold the key).
         const own = path.join(dataDir, SECRET_KEY_FILE);
-        if (out.replace && existsSync(own)) copyFileSync(own, `${own}.${keptAs}`);
+        previousKey = existsSync(own) ? readFileSync(own) : null;
+        if (out.replace && previousKey) copyFileSync(own, `${own}.${keptAs}`);
         writeFileSync(path.join(dataDir, SECRET_KEY_FILE), `${key.toString('base64')}\n`, {
           mode: 0o600,
         });
@@ -837,16 +843,40 @@ export function createStandbyService({
         );
       }
     }
-    setNode({
-      role: 'standby',
-      peer: { installId: out.installId, name: out.name, address: out.baseUrl },
-      keys: out.keys,
-      term: 0,
-      pairedAt: clock(),
-      clockOffset: out.clockOffset,
-    });
+    try {
+      setNode({
+        role: 'standby',
+        peer: { installId: out.installId, name: out.name, address: out.baseUrl },
+        keys: out.keys,
+        term: 0,
+        pairedAt: clock(),
+        clockOffset: out.clockOffset,
+      });
+    } catch (err) {
+      // Still this computer's own install: its key goes back as it was.
+      log?.warn(`Couldn't save the pair: ${err instanceof Error ? err.message : err}`);
+      if (sealedKey) restoreKey(previousKey);
+      return undoJoin(
+        out,
+        'Couldn’t save the pair on this computer. Check the data folder can be written, then start again.',
+      );
+    }
     out.state = 'paired';
     log?.info(`Paired as the backup computer for ${out.name}`);
+  }
+
+  /**
+   * Puts this computer's own key back (or removes the main computer's, when it had none).
+   * @param {Buffer | null} previous
+   */
+  function restoreKey(previous) {
+    const own = path.join(dataDir, SECRET_KEY_FILE);
+    try {
+      if (previous) writeFileSync(own, previous, { mode: 0o600 });
+      else rmSync(own, { force: true });
+    } catch (err) {
+      log?.warn(`Couldn't put this computer's secret.key back: ${err}`);
+    }
   }
 
   /**
@@ -1029,6 +1059,10 @@ export function createStandbyService({
     if (clock() - searchedAt < FIND_PARTNER_EVERY_MS) return Promise.resolve(false);
     searchedAt = clock();
     const other = node.role === 'primary' ? 'standby' : 'primary';
+    // The pair this search is for: unpaired, paired again (new keys, even with the same partner)
+    // or a new term meanwhile, and what it found is not for the pair there is now.
+    const pairedWith = node.keys;
+    const term = node.term;
     searching = (async () => {
       const tag = installTag(peer.installId);
       const found = await browse().catch(() => []);
@@ -1041,7 +1075,13 @@ export function createStandbyService({
         // The install id and its tag are public: only the pair's key proves it is the partner.
         if (!(await proves(url))) continue;
         // Unpaired or paired again meanwhile: leave the new pair alone.
-        if (node.peer?.installId !== peer.installId) return false;
+        if (
+          node.peer?.installId !== peer.installId ||
+          node.keys !== pairedWith ||
+          node.term !== term
+        ) {
+          return false;
+        }
         setNode({ ...node, peer: { ...node.peer, address: url } });
         log?.info(`Found ${peer.name} at a new address: ${service.address}:${service.port}`);
         return true;
@@ -1096,7 +1136,12 @@ export function createStandbyService({
      * @param {string} route Under /api/v1.
      * @param {object} body
      */
-    signedPost(route, body) {
+    /**
+     * @param {string} route
+     * @param {object} body
+     * @param {{ signal?: AbortSignal }} [options] `signal` ends the request early.
+     */
+    signedPost(route, body, { signal } = {}) {
       const { peer, keys, clockOffset } = node;
       if (!peer || !keys) return Promise.reject(new StandbyError('conflict', 'Not paired'));
       // A snapshot, or a photo original (several MB), can take a while on weak Wi-Fi.
@@ -1104,7 +1149,7 @@ export function createStandbyService({
         route === '/replica/snapshot' || route === '/replica/photo'
           ? SNAPSHOT_TIMEOUT_MS
           : CHANGES_TIMEOUT_MS;
-      return peerPost(peer.address, route, body, keys, clockOffset, timeout);
+      return peerPost(peer.address, route, body, keys, clockOffset, timeout, signal);
     },
   };
 }

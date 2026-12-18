@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { once } from 'node:events';
-import { existsSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -70,6 +70,9 @@ import { createUsbBackupService } from './services/usbBackup.js';
 import { installTag } from './standby/crypto.js';
 import { listDrives } from './usb/drives.js';
 import { BUILD, VERSION } from './version.js';
+
+/** Names the `before-replace` backup whose photos still need moving aside (P12.9c). */
+const PHOTOS_ASIDE_FILE = 'photos-aside.txt';
 
 /**
  * @typedef {object} RunningServer
@@ -193,10 +196,12 @@ export async function startServer({
     // "Make this the backup computer" on a computer with data (P12.9c): kept before the copy.
     beforeReplace: () => {
       const kept = backups.create('before-replace');
-      // Backups hold no photos (phase 13): this computer's own move aside, under the backup's
-      // name, before the copier makes the folder match the main computer's.
+      // Backups hold no photos (phase 13): this computer's own are moved aside under the backup's
+      // name once it is the backup computer and takes no more uploads, before the copier makes
+      // the folder match the main computer's (`movePhotosAside`). Noted in a file, so a restart
+      // in between still moves them; a pairing that fails leaves them where they are.
       const stamp = path.basename(kept.name, BACKUP_EXT);
-      if (existsSync(photoFiles.root)) renameSync(photoFiles.root, `${photoFiles.root}-${stamp}`);
+      writeFileSync(path.join(config.dataDir, PHOTOS_ASIDE_FILE), `${stamp}\n`);
       return stamp;
     },
     secretKey: () => loadSecretKey(config.dataDir),
@@ -581,7 +586,7 @@ export async function startServer({
   // Photo files follow once the copy is in sync (P12.9c): they aren't in the change log.
   const photoCopier = createPhotoCopier({
     photoFiles,
-    post: (route, body) => standby.signedPost(route, body),
+    post: (route, body, options) => standby.signedPost(route, body, options),
     key: () => {
       const node = standby.node();
       return node.role === 'standby' ? (node.keys?.enc ?? null) : null;
@@ -613,6 +618,25 @@ export async function startServer({
    * @param {'single' | 'primary' | 'standby'} role
    * @param {'single' | 'primary' | 'standby'} previous
    */
+  /**
+   * After "Make this the backup computer" (P12.9c): this computer's own photos move aside under the
+   * `before-replace` backup's name, once writes (uploads included) are refused and before the
+   * copier starts.
+   */
+  function movePhotosAside() {
+    const marker = path.join(config.dataDir, PHOTOS_ASIDE_FILE);
+    if (!existsSync(marker)) return;
+    try {
+      const stamp = readFileSync(marker, 'utf8').trim();
+      if (/^[\w.-]+$/.test(stamp) && existsSync(photoFiles.root)) {
+        renameSync(photoFiles.root, `${photoFiles.root}-${stamp}`);
+      }
+      rmSync(marker, { force: true });
+    } catch (err) {
+      log.error('Could not move this computer’s own photos aside', { err });
+    }
+  }
+
   async function roleChanged(role, previous) {
     if (role === 'standby') {
       // Writes are refused first, so nothing below can leave a backup computer writable.
@@ -630,6 +654,7 @@ export async function startServer({
           log.warn('Could not stop a job on the backup computer', { err }),
         );
       }
+      movePhotosAside();
       follower.start();
       photoCopier.start();
       log.info('This computer is now the backup computer: it copies the main computer');
@@ -1032,6 +1057,7 @@ export async function startServer({
   // partner took over while this one was off, this one becomes its backup instead.
   if (standby.node().role === 'primary') await checkPeerTerm();
   if (startsAsBackup) {
+    movePhotosAside();
     follower.start();
     photoCopier.start();
     log.info('This is the backup computer: it copies the main computer');

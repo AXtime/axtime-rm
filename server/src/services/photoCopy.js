@@ -56,8 +56,9 @@ export function photoDifference(theirs, ours) {
  * The backup computer's photo copier.
  * @param {object} deps
  * @param {import('./photos.js').PhotoFiles} deps.photoFiles
- * @param {(route: string, body: object) => Promise<any>} deps.post Signed request to the main
- *   computer (`standby.signedPost`).
+ * @param {(route: string, body: object, options: { signal: AbortSignal }) => Promise<any>} deps.post
+ *   Signed request to the main computer (`standby.signedPost`); `signal` ends it when the copier
+ *   stops.
  * @param {() => string | null} deps.key The pair's encryption key, null when not a backup computer.
  * @param {() => boolean} deps.inSync Whether the copy is in sync (photos wait until then).
  * @param {() => number} [deps.clock]
@@ -71,6 +72,8 @@ export function createPhotoCopier({ photoFiles, post, key, inSync, clock = Date.
   let copied = 0;
   /** Ends the wait between passes at once (stopping must not wait out 30 s: a takeover waits). */
   let wakeUp = () => {};
+  /** Ends a request under way, a large photo on weak Wi-Fi included, when the copier stops. */
+  let aborter = new AbortController();
   /** @param {number} ms */
   const sleep = (ms) =>
     new Promise((resolve) => {
@@ -89,7 +92,8 @@ export function createPhotoCopier({ photoFiles, post, key, inSync, clock = Date.
   async function pass() {
     const sealKey = key();
     if (!sealKey) return { fetched: 0, removed: 0, left: 0 };
-    const answer = await post('/replica/photos', {});
+    const { signal } = aborter;
+    const answer = await post('/replica/photos', {}, { signal });
     // Not a list (an older or odd answer): change nothing, rather than read it as "no photos".
     if (!Array.isArray(answer?.files)) return { fetched: 0, removed: 0, left: 0 };
     const theirs = answer.files.map(String);
@@ -101,7 +105,7 @@ export function createPhotoCopier({ photoFiles, post, key, inSync, clock = Date.
     for (const file of fetch) {
       if (stopping || clock() > deadline) break;
       try {
-        const got = await post('/replica/photo', { file });
+        const got = await post('/replica/photo', { file }, { signal });
         // Gone on the main computer since the list: the next pass drops it.
         if (!got?.sealed) continue;
         const bytes = open(sealKey, Buffer.from(String(got.sealed), 'base64'));
@@ -153,12 +157,14 @@ export function createPhotoCopier({ photoFiles, post, key, inSync, clock = Date.
       if (running) return;
       running = true;
       stopping = false;
+      aborter = new AbortController();
       loop = run();
     },
     async stop() {
       running = false;
       stopping = true;
       wakeUp();
+      aborter.abort();
       await loop;
       loop = null;
     },
