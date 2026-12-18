@@ -924,6 +924,13 @@ function onShortcut(e) {
 onMounted(() => {
   window.addEventListener('keydown', onShortcut);
   window.addEventListener('keydown', onCaptureKey, true);
+  // Opened by Take over on what was the backup computer (P12.8b): say it worked, once.
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('took-over')) {
+    toasts.success('This is now the main computer. Tell the starter to go.');
+    url.searchParams.delete('took-over');
+    window.history.replaceState(window.history.state, '', url);
+  }
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onShortcut);

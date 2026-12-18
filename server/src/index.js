@@ -18,10 +18,14 @@ import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
 import { replicaCopyRepo } from './db/repos/replicaCopy.js';
 import { replicaLogRepo } from './db/repos/replicaLog.js';
-import { machineSettingsRepo } from './db/repos/settings.js';
+import { machineSettingsRepo, settingsRepo } from './db/repos/settings.js';
 import { usersRepo } from './db/repos/users.js';
 import { DB_FILE_NAME, openDatabase } from './db/sqlite.js';
-import { createHardwareManager } from './hardware/manager.js';
+import {
+  createHardwareManager,
+  DEFAULT_SETTINGS as HARDWARE_DEFAULTS,
+  SETTINGS_KEY as HARDWARE_KEY,
+} from './hardware/manager.js';
 import { createRecorder } from './hardware/recorder.js';
 import { createCaptureSessions } from './hardware/session.js';
 import { loadInstall } from './install.js';
@@ -592,8 +596,12 @@ export async function startServer({
    * when it next starts.
    * @param {'took-over' | 'handed-over'} [kind]
    */
-  async function takeOver(kind = 'took-over') {
-    const term = await becomeMain(kind);
+  /**
+   * @param {'took-over' | 'handed-over'} [kind]
+   * @param {import('./api/standby.js').TakeOverTimer} [timer] The timer cable, moved here.
+   */
+  async function takeOver(kind = 'took-over', timer) {
+    const term = await becomeMain(kind, timer);
     await roleSettled();
     if (kind === 'took-over') {
       standby.askTerm().catch(() => {
@@ -608,8 +616,10 @@ export async function startServer({
    * its copy or a main computer whose data needs nothing more (a copy saved as the main computer
    * is finished at the next start, never emptied).
    * @param {'took-over' | 'handed-over'} kind
+   * @param {import('./api/standby.js').TakeOverTimer} [timer] Saved as this computer's timer
+   *   settings before the role, so the timer starts with them.
    */
-  async function becomeMain(kind) {
+  async function becomeMain(kind, timer) {
     const node = standby.node();
     if (node.role !== 'standby') throw new Error('This computer is not the backup computer.');
     if (!replicaCopyRepo(openDb).getMeta()) {
@@ -626,6 +636,19 @@ export async function startServer({
       followAsCopy(openDb);
       follower.start();
       throw err;
+    }
+    if (timer) {
+      const current = /** @type {Partial<import('./hardware/manager.js').HardwareSettings>} */ (
+        machineSettings.get(HARDWARE_KEY, {}) ?? {}
+      );
+      machineSettings.set(HARDWARE_KEY, {
+        ...HARDWARE_DEFAULTS,
+        ...current,
+        enabled: true,
+        port: timer.port,
+        interface: timer.interface,
+        baud: timer.baud,
+      });
     }
     return standby.becomePrimary(kind, meta.seq);
   }
@@ -771,7 +794,30 @@ export async function startServer({
     replicaHealth,
     takeOver: {
       offer: () => takeOverOffer(standby.node().role, follower.health()),
-      takeOver: () => takeOver('took-over'),
+      takeOver: (timer) => takeOver('took-over', timer),
+      ports: async () => {
+        const listed = await hardware.listPorts();
+        const peerId = standby.node().peer?.installId;
+        const stored = peerId
+          ? /** @type {Partial<import('./hardware/manager.js').HardwareSettings> | null} */ (
+              settingsRepo(openDb).get(`${HARDWARE_KEY}@${peerId}`, null)
+            )
+          : null;
+        return {
+          ports: listed.ok
+            ? listed.ports.map((p) => ({ path: p.path, manufacturer: p.manufacturer }))
+            : [],
+          error: 'error' in listed ? listed.error : null,
+          mainTimer: stored
+            ? {
+                port: stored.port ?? '',
+                interface: stored.interface ?? '',
+                baud: stored.baud ?? HARDWARE_DEFAULTS.baud,
+                enabled: stored.enabled === true,
+              }
+            : null,
+        };
+      },
       handOver,
       heardPeerTerm,
       /**

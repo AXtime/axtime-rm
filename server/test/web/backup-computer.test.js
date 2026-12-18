@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backupHealthLine, mainHealthLine } from '../../../web/src/backupComputer.js';
+import {
+  backupHealthLine,
+  mainHealthLine,
+  noticeLine,
+  pickTimerPort,
+} from '../../../web/src/backupComputer.js';
 import { driversFromResults } from '../../../web/src/timeKeeper.js';
 
 const base = { seq: 10, behindBy: 0, heardAt: Date.UTC(2026, 5, 13, 17, 41) };
@@ -64,4 +69,51 @@ test('driversFromResults: whole lines from an init, changed fields merged from a
   assert.equal(next.find((d) => d.id === 1)?.carNumber, '7');
   assert.equal(next.find((d) => d.id === 2)?.className, 'SS');
   assert.equal(next.find((d) => d.id === 3)?.firstName, 'Cy');
+});
+
+test("pickTimerPort: a port that appears wins, else the only one or the main computer's name", () => {
+  const usb = { path: '/dev/ttyUSB0', manufacturer: 'FTDI' };
+  const acm = { path: '/dev/ttyACM0' };
+  // Not listed yet, nothing to choose.
+  assert.equal(pickTimerPort([], null, ''), null);
+  // The cable was moved before the checklist opened: the only port.
+  assert.deepEqual(pickTimerPort([usb], null, ''), { path: '/dev/ttyUSB0', found: false });
+  // Two present: the one named like the main computer's, or none.
+  assert.deepEqual(pickTimerPort([acm, usb], ['/dev/ttyACM0', '/dev/ttyUSB0'], '/dev/ttyUSB0'), {
+    path: '/dev/ttyUSB0',
+    found: false,
+  });
+  assert.equal(pickTimerPort([acm, usb], ['/dev/ttyACM0', '/dev/ttyUSB0'], 'COM3'), null);
+  // Plugged in while the checklist is open: found, even with another port present.
+  assert.deepEqual(pickTimerPort([acm, usb], ['/dev/ttyACM0'], 'COM3'), {
+    path: '/dev/ttyUSB0',
+    found: true,
+  });
+});
+
+test('noticeLine: took over, handed over, and rejoined with or without kept changes', () => {
+  const at = Date.UTC(2026, 5, 13, 17, 43);
+  assert.equal(noticeLine(null, 'Pi'), null);
+  assert.match(
+    noticeLine({ kind: 'took-over', at, extra: 0, backup: null }, 'Pi')?.text ?? '',
+    /^This computer took over from Pi at /,
+  );
+  assert.match(
+    noticeLine({ kind: 'handed-over', at, extra: 0, backup: null }, 'Pi')?.text ?? '',
+    /^Pi handed over to this computer at /,
+  );
+  const clean = noticeLine({ kind: 'rejoined', at, extra: 0, backup: null }, 'Laptop-2');
+  assert.equal(clean?.tone, 'ok');
+  assert.equal(clean?.kept, null);
+  assert.match(clean?.text ?? '', /This computer is now its backup\.$/);
+  const two = noticeLine({ kind: 'rejoined', at, extra: 2, backup: 'b.zip' }, 'Laptop-2');
+  assert.equal(two?.tone, 'warn');
+  assert.match(
+    two?.kept ?? '',
+    /had 2 changes Laptop-2 never received\. They are kept in the backup b\.zip/,
+  );
+  assert.match(
+    noticeLine({ kind: 'rejoined', at, extra: 1, backup: 'b.zip' }, 'X')?.kept ?? '',
+    /1 change X never received\. It is kept/,
+  );
 });

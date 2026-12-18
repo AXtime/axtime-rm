@@ -1,12 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- On a backup computer, over every page (phase 12, P12.7): what it is, how its copy is doing,
-     and the switch between its read-only Time Keeper and the announcer for the live event. -->
+     and the switch between its read-only Time Keeper and the announcer for the live event. Once
+     contact with the main computer is lost it grows into the lost-contact panel with Take over
+     (P12.8b); while the main computer still answers, "take over anyway" stays one tap away. -->
 <script setup>
-import { CopyCheck } from '@lucide/vue';
-import { computed, onBeforeUnmount, watch } from 'vue';
+import { CopyCheck, X } from '@lucide/vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { backupHealthLine, rememberBackupScreen } from '../backupComputer.js';
+import { backupHealthLine, noticeLine, rememberBackupScreen } from '../backupComputer.js';
 import { useBackupComputerStore } from '../stores/backupComputer.js';
+import TakeOverDialog from './TakeOverDialog.vue';
 
 const backup = useBackupComputerStore();
 const route = useRoute();
@@ -35,6 +38,75 @@ const base = computed(() =>
     : null,
 );
 const showing = computed(() => (route.name === 'event-announcer' ? 'announcer' : 'time-keeper'));
+
+const mainName = computed(() => backup.peerName ?? 'the main computer');
+const offered = computed(() => backup.isBackup && backup.takeOver?.offered === true);
+// While the main computer still answers (or hasn't been heard since this one started), it may
+// still be unable to time: take over anyway, with typed TAKE OVER. Never without a copy.
+const anywayOffered = computed(
+  () =>
+    backup.isBackup &&
+    !offered.value &&
+    ['talking', 'never-heard', 'problem'].includes(backup.takeOver?.reason ?? ''),
+);
+const lostAt = computed(() => {
+  const at = backup.takeOver?.heardAt ?? backup.health?.heardAt ?? null;
+  return at
+    ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+    : null;
+});
+const dialogOpen = ref(false);
+const anyway = ref(false);
+/** @param {boolean} isAnyway */
+function openTakeOver(isAnyway) {
+  anyway.value = isAnyway;
+  dialogOpen.value = true;
+}
+
+// One beep when contact is lost, so a busy table notices.
+watch(offered, (now, before) => {
+  if (now && !before) beep();
+});
+function beep() {
+  try {
+    const audio = new AudioContext();
+    const tone = audio.createOscillator();
+    const gain = audio.createGain();
+    tone.frequency.value = 880;
+    gain.gain.value = 0.2;
+    tone.connect(gain).connect(audio.destination);
+    tone.start();
+    tone.stop(audio.currentTime + 0.25);
+    tone.onended = () => audio.close();
+  } catch {
+    // No sound here: the panel still shows.
+  }
+}
+
+// After this computer stood down (P12.8), the note says so until someone closes it here.
+const NOTICE_SEEN_KEY = 'axtime.backupNoticeSeen';
+const seenAt = ref(readSeen());
+function readSeen() {
+  try {
+    return Number(localStorage.getItem(NOTICE_SEEN_KEY) ?? 0);
+  } catch {
+    return 0;
+  }
+}
+const notice = computed(() =>
+  backup.isBackup && backup.notice?.kind === 'rejoined' && backup.notice.at > seenAt.value
+    ? noticeLine(backup.notice, mainName.value)
+    : null,
+);
+function closeNotice() {
+  const at = backup.notice?.at ?? Date.now();
+  seenAt.value = at;
+  try {
+    localStorage.setItem(NOTICE_SEEN_KEY, String(at));
+  } catch {
+    // Private browsing: closed until the page loads again.
+  }
+}
 </script>
 
 <template>
@@ -51,6 +123,13 @@ const showing = computed(() => (route.name === 'event-announcer' ? 'announcer' :
       <span>{{ line.text }}</span>
       <span v-if="backup.liveEvent" class="backup-strip-event">· {{ backup.liveEvent.name }}</span>
     </p>
+    <button
+      v-if="anywayOffered"
+      class="btn-link backup-strip-anyway"
+      type="button"
+      data-testid="take-over-anyway"
+      @click="openTakeOver(true)"
+    >{{ mainName }} can’t time? Take over anyway</button>
     <nav v-if="base" class="backup-strip-switch" aria-label="Backup screen">
       <RouterLink
         :to="`${base}/time-keeper`"
@@ -63,6 +142,25 @@ const showing = computed(() => (route.name === 'event-announcer' ? 'announcer' :
         @click="rememberBackupScreen('announcer')"
       >Announcer</RouterLink>
     </nav>
+    <div v-if="offered" class="backup-strip-panel" role="alert" data-testid="backup-lost-contact">
+      <p>
+        <strong>Lost contact with {{ mainName }}<template v-if="lostAt"> at {{ lostAt }}</template>.</strong>
+        If it has stopped, take over here.
+      </p>
+      <button class="btn btn-danger" type="button" data-testid="take-over-open" @click="openTakeOver(false)">
+        Take over…
+      </button>
+    </div>
+    <div v-if="notice" class="backup-strip-panel" :class="`backup-strip-notice-${notice.tone}`" data-testid="backup-notice">
+      <p>
+        {{ notice.text }}
+        <template v-if="notice.kept"><br /><strong>{{ notice.kept }}</strong></template>
+      </p>
+      <button class="icon-btn" type="button" aria-label="Close" @click="closeNotice">
+        <X :size="18" aria-hidden="true" />
+      </button>
+    </div>
+    <TakeOverDialog v-model:open="dialogOpen" :anyway="anyway" />
   </div>
 </template>
 
@@ -106,6 +204,22 @@ const showing = computed(() => (route.name === 'event-announcer' ? 'announcer' :
 }
 .backup-strip-event {
   color: var(--color-text-muted);
+}
+.backup-strip-anyway {
+  font-size: var(--font-size-1);
+}
+.backup-strip-panel {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-2);
+}
+.backup-strip-panel p {
+  margin: 0;
 }
 .backup-strip-switch {
   display: flex;

@@ -43,10 +43,21 @@ const NOT_OFFERED = {
 /**
  * @typedef {object} TakeOverDeps
  * @property {() => import('../services/takeover.js').Offer} offer
- * @property {() => Promise<{ term: number }>} takeOver
+ * @property {(timer?: TakeOverTimer) => Promise<{ term: number }>} takeOver
+ * @property {() => Promise<TakeOverPorts>} ports The serial ports here, and the main computer's
+ *   timer settings as the defaults (P12.8b).
  * @property {() => Promise<{ term: number }>} handOver
  * @property {(peer: { role: string, term: number, atSeq?: number | null }) => Promise<void>} heardPeerTerm
  * @property {(asked: { term: number, seq: number }) => Promise<{ term: number }>} handedOver
+ */
+
+/**
+ * @typedef {{ port: string, interface: import('../hardware/framing.js').Device, baud: number }} TakeOverTimer
+ * @typedef {object} TakeOverPorts
+ * @property {{ path: string, manufacturer?: string }[]} ports
+ * @property {string | null} error Why the ports can't be listed.
+ * @property {{ port: string, interface: string, baud: number, enabled: boolean } | null} mainTimer
+ *   The main computer's timer settings, copied with its data.
  */
 
 /**
@@ -148,6 +159,17 @@ export function standbyRouter({
   // On the backup computer, confirmed by today's Time Keeper PIN or a sign-in with
   // timing.manage. Nothing is written until the switch: the check reads the copied hashes and
   // counts wrong tries in memory; the session is made once this is the main computer.
+  // The Take over checklist's timer step (P12.8b), before anyone signs in: which serial ports
+  // this backup computer has (polled, so a cable plugged in shows up), with the main computer's
+  // timer type and speed as the defaults. Only on a backup computer, which has no other use for
+  // its ports.
+  router.get('/backup-computer/take-over/ports', async (_req, res) => {
+    if (!takeOver || standby.node().role !== 'standby') {
+      throw new HttpError('conflict', 'This computer is not the backup computer.');
+    }
+    res.json(await takeOver.ports());
+  });
+
   router.post('/backup-computer/take-over', async (req, res) => {
     const body = parseBody(TakeOverSchema, req.body);
     if (!takeOver || standby.node().role !== 'standby') {
@@ -163,7 +185,7 @@ export function standbyRouter({
     if (!('who' in checked)) {
       throw new HttpError('unauthorized', checked.problem, checked.tooMany ? { status: 429 } : {});
     }
-    const { term } = await takeOver.takeOver();
+    const { term } = await takeOver.takeOver(body.timer);
     const { who } = checked;
     const { session, token } = db.transaction(() => {
       const created = sessionStore(db).create({
