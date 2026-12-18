@@ -5,11 +5,13 @@ import * as api from '../api/timerTest.js';
 import { useToastsStore } from '../stores/toasts.js';
 import { EVENT_CONSENT_TEXT } from '../timerTest.js';
 import FormField from './FormField.vue';
+import SendByEmail from './SendByEmail.vue';
 
 // Event-day mode of the timer capture kit (P5.9, part 3b): after an event, the club sends the
 // raw timer recordings from that day with the runs RM accepted (numbers and times, no names), so
 // the developers can check RM against a real day. A zip to download, or Send to AXti.me, which
-// keeps it private on live.axti.me (Chris, 2026-12-16). Shown only to people with events.manage
+// keeps it private on live.axti.me (Chris, 2026-12-16), from an RM connected to the club there;
+// any other RM offers Download and email (Chris, 2026-12-18). Shown only to people with events.manage
 // for the event's club (club and event admins): anyone else gets 403 and the card stays hidden.
 
 const props = defineProps({
@@ -106,16 +108,18 @@ async function send() {
           ({{ size }}) of what the timer sent, with {{ day.runs }} runs and {{ day.timerEvents }}
           timer times. The AXti.me developers replay them to check RM against a real day.
         </p>
-        <a class="btn send-zip" :href="api.eventZipUrl(eventId)" download data-testid="event-timer-zip">Download the zip</a>
+        <a v-if="day.canSend && !day.tooBig" class="btn send-zip" :href="api.eventZipUrl(eventId)" download data-testid="event-timer-zip">Download the zip</a>
         <p v-if="day.sent" class="tone-ok" data-testid="event-timer-sent">
           Sent {{ new Date(day.sent.sentAt).toLocaleString() }}. Receipt
           <strong class="mono">{{ day.sent.id }}</strong>: quote it if you write to us about this
           event.
         </p>
-        <p v-if="day.canSend && day.tooBig" class="muted" data-testid="event-timer-too-big">
-          This recording is too big to send to live.axti.me (over 5 MB). Download the zip and email
-          it to the AXti.me developers instead.
-        </p>
+        <template v-if="day.canSend && day.tooBig">
+          <p class="muted" data-testid="event-timer-too-big">
+            This recording is too big to send to live.axti.me (over 5 MB).
+          </p>
+          <SendByEmail :email="day.email" reason="too-big" :href="api.eventZipUrl(eventId)" />
+        </template>
         <form v-else-if="day.canSend" class="stack" novalidate @submit.prevent="send">
           <label class="check">
             <input v-model="consent" type="checkbox" data-testid="event-timer-consent" />
@@ -124,8 +128,8 @@ async function send() {
           <FormField v-model="club" label="Club (optional)" hint="So we can thank you, or ask about it." />
           <FormField v-model="note" label="Anything else we should know (optional)" hint="For example, a time that looked wrong." />
           <p class="muted small">
-            It goes to live.axti.me, where only the AXti.me developers can see it. No account is
-            needed.
+            It goes to live.axti.me with your club’s key, where only the AXti.me developers can
+            see it.
           </p>
           <div class="form-actions">
             <button class="btn btn-primary" type="submit" :disabled="!consent || sending" data-testid="event-timer-send">
@@ -133,10 +137,7 @@ async function send() {
             </button>
           </div>
         </form>
-        <p v-else class="muted">
-          Sending to live.axti.me is turned off on this computer. Download the zip and email it to
-          the AXti.me developers instead.
-        </p>
+        <SendByEmail v-else :email="day.email" :reason="day.cannotSend ?? 'off'" :href="api.eventZipUrl(eventId)" />
       </template>
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
     </template>

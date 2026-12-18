@@ -80,10 +80,33 @@ test('timer test: review a recording, download its zip, and send needs the box t
     `/api/v1/timer-test/recordings/${encodeURIComponent(name)}/zip`,
   );
   expect(zip.headers()['content-type']).toBe('application/zip');
-  await expect(review.getByTestId('timer-test-send')).toBeDisabled();
-  await review.getByTestId('timer-test-consent').check();
-  // e2e's live.axti.me is a closed port: the page says so and offers the zip.
-  await review.getByTestId('timer-test-send').click();
-  await expect(review.getByRole('alert')).toContainText('can’t be reached');
-  await expect(review.getByTestId('timer-test-zip')).toBeVisible();
+  // Not connected to the club on live.axti.me: Download and email, with the mail filled in.
+  const byEmail = review.getByTestId('send-by-email');
+  await expect(byEmail).toContainText('Only an RM connected to your club');
+  await expect(byEmail.getByRole('link', { name: 'captures@axti.me' })).toHaveAttribute(
+    'href',
+    /^mailto:captures@axti\.me\?subject=.*cap-20261216-010203-jacircuits-chrono\.zip/,
+  );
+  await expect(review.getByTestId('download-and-email')).toHaveAttribute('download', '');
+  await expect(review.getByTestId('timer-test-send')).toHaveCount(0);
+
+  // With the club's key saved, Send to AXti.me needs the box ticked.
+  const clubs = await (await page.request.get('/api/v1/clubs')).json();
+  const clubId = clubs.items.find((/** @type {any} */ c) => c.shortName === CLUB.shortName).id;
+  const setKey = (/** @type {string | null} */ key) =>
+    page.request.put(`/api/v1/clubs/${clubId}/sync`, { data: { key } });
+  expect((await setKey('e2e-club-key-0000000001')).status()).toBe(200);
+  try {
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.reload();
+    await page.getByTestId(`timer-test-review-${name}`).click();
+    await expect(review.getByTestId('timer-test-send')).toBeDisabled();
+    await review.getByTestId('timer-test-consent').check();
+    // e2e's live.axti.me is a closed port: the page says so and offers the zip.
+    await review.getByTestId('timer-test-send').click();
+    await expect(review.getByRole('alert')).toContainText('can’t be reached');
+    await expect(review.getByTestId('timer-test-zip')).toBeVisible();
+  } finally {
+    await setKey(null);
+  }
 });

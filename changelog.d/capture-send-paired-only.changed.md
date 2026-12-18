@@ -1,0 +1,1 @@
+- **Send to AXti.me (timer test, event timer recording, event-day recording):** only an RM connected to the club on live.axti.me sends there now, with the club's key, so live knows which club sent each recording. Any other RM shows **Download and email**, which saves the zip and opens an email to captures@axti.me with the details filled in.

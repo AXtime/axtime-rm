@@ -5,9 +5,11 @@ import * as api from '../api/timerTest.js';
 import { useToastsStore } from '../stores/toasts.js';
 import { CONSENT_TEXT, reportLines, sizeText, verdictText } from '../timerTest.js';
 import FormField from './FormField.vue';
+import SendByEmail from './SendByEmail.vue';
 
 // Review a timer test recording before it goes anywhere (P5.9, part 3): what RM made of it,
-// then a zip to download, or Send to AXti.me, which uploads it to live.axti.me with no account.
+// then a zip to download, or Send to AXti.me, which uploads it to live.axti.me from an RM
+// connected to the club there; any other RM offers Download and email (Chris, 2026-12-18).
 // Uploads stay private there; nothing goes to GitHub (Chris, 2026-12-16). Shown in a dialog by
 // TimerTestView: below the form it was off screen, so Review and send seemed to do nothing.
 
@@ -15,6 +17,8 @@ const props = defineProps({
   /** @type {import('vue').PropType<import('../api/timerTest.js').Recording>} */
   recording: { type: Object, required: true },
   canSend: { type: Boolean, default: false },
+  /** @type {import('vue').PropType<import('../api/timerTest.js').CannotSend>} */
+  cannotSend: { type: String, default: null },
 });
 const emit = defineEmits(['sent', 'close', 'sending']);
 const toasts = useToastsStore();
@@ -124,8 +128,8 @@ async function send() {
           <FormField v-model="note" label="Anything else we should know (optional)" hint="A time that looked wrong, a button that did nothing." />
         </div>
         <p class="muted small">
-          It goes to live.axti.me, where only the AXti.me developers can see it. No account is
-          needed.
+          It goes to live.axti.me with your club’s key, where only the AXti.me developers can
+          see it.
         </p>
         <p v-if="error" class="alert" role="alert">{{ error }}</p>
         <div class="form-actions">
@@ -136,11 +140,10 @@ async function send() {
           <button class="btn" type="button" :disabled="sending" @click="emit('close')">Close</button>
         </div>
       </form>
-      <p v-else class="muted">
-        Sending to live.axti.me is turned off on this computer. Download the zip and email it to
-        the AXti.me developers instead.
-      </p>
-      <div v-if="recording.sent || !canSend" class="form-actions">
+      <SendByEmail v-else :email="recording.email" :reason="cannotSend ?? 'off'" :href="api.zipUrl(recording.name)">
+        <button class="btn" type="button" @click="emit('close')">Close</button>
+      </SendByEmail>
+      <div v-if="recording.sent" class="form-actions">
         <a class="btn" :href="api.zipUrl(recording.name)" download data-testid="timer-test-zip">Download the zip</a>
         <button class="btn" type="button" @click="emit('close')">Close</button>
       </div>

@@ -6,6 +6,7 @@ import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { syncRepo } from '../db/repos/sync.js';
 import { AnonymizeError, anonymizeInHelper } from '../services/anonymizeProcess.js';
 import { RECORDING_CONSENT_TEXT } from '../services/captureSend.js';
 import { HttpError } from './errors.js';
@@ -51,6 +52,17 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
   const audit = auditRepo(db);
   const events = eventsRepo(db);
   const clubs = clubsRepo(db);
+  const sync = syncRepo(db);
+
+  /**
+   * Whether this club's recordings can be sent from here (only an RM paired with the club on
+   * live.axti.me may, Chris 2026-12-18), and why not.
+   * @param {number} clubId
+   */
+  const sendState = (clubId) => {
+    const why = sender ? sender.cannotSend(sync.clubKey(clubId)) : 'off';
+    return { canSend: why === null, cannotSend: why };
+  };
 
   /** @param {import('express').Request} req */
   const eventOf = (req) => {
@@ -150,10 +162,18 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
           date: f.date,
           bytes: f.bytes,
           sent: sender?.recordingReceipt(f.name) ?? null,
+          // The mail to send with the anonymized copy when this RM can't upload it.
+          email: sender
+            ? sender.emailDraft({
+                what: 'event-day recording',
+                file: f.name.replace(/\.axtrec$/, '-anonymized.axtrec'),
+                consent: RECORDING_CONSENT_TEXT,
+              })
+            : null,
         })),
       clubRecords: club?.settings.recordEventDays !== false,
       eventRecords: event.recording !== 'off',
-      canSend: sender?.enabled ?? false,
+      ...sendState(event.clubId),
       consentText: RECORDING_CONSENT_TEXT,
     });
   });
@@ -187,6 +207,7 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
   router.post('/events/:eventId/recordings/:name/send', manageEvent, async (req, res) => {
     const body = parseBody(SendRecordingSchema, req.body);
     if (!sender) throw new HttpError('not_found', 'No such recording');
+    const event = eventOf(req);
     const rec = await recordingOf(req);
     if (rec.inProgress) {
       // A copy of a day still going on would leave the developers without the rest of it, and
@@ -199,7 +220,12 @@ export function recordingsRouter({ db, recorder, sender, machineSettings }) {
     const bytes = await anonymized(rec);
     let receipt;
     try {
-      receipt = await sender.sendRecording(rec.name, bytes, { club: body.club, note: body.note });
+      receipt = await sender.sendRecording(
+        rec.name,
+        bytes,
+        { club: body.club, note: body.note },
+        sync.clubKey(event.clubId),
+      );
     } catch (err) {
       throw new HttpError('conflict', /** @type {Error} */ (err).message);
     }

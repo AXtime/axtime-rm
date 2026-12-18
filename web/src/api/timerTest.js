@@ -30,8 +30,15 @@ export const stop = () => post('/timer-test/stop', {});
 export const mark = (marker) => post('/timer-test/mark', marker);
 
 /**
- * @typedef {{ name: string, size: number, modifiedAt: number, truth: string | null, report: string | null, sent: { id: string, sentAt: string } | null }} Recording
- * @returns {Promise<{ items: Recording[], canSend: boolean }>}
+ * The mail to send with a downloaded zip when this RM can't upload it (not connected to the
+ * club on live.axti.me, or sending turned off).
+ * @typedef {{ to: string, subject: string, body: string }} EmailDraft
+ * @typedef {'off' | 'not-paired' | null} CannotSend
+ */
+
+/**
+ * @typedef {{ name: string, size: number, modifiedAt: number, truth: string | null, report: string | null, sent: { id: string, sentAt: string } | null, email: EmailDraft | null }} Recording
+ * @returns {Promise<{ items: Recording[], canSend: boolean, cannotSend: CannotSend }>}
  */
 export const listRecordings = () => get('/timer-test/recordings');
 
@@ -52,7 +59,7 @@ export const recordingUrl = (name) => `/api/v1/timer-test/recordings/${encodeURI
 
 /**
  * An event day's raw timer recordings (P5.9, part 3b), for the club to download or send.
- * @typedef {{ recordings: { name: string, startMs: number, endMs: number, size: number }[], runs: number, timerEvents: number, tooBig: boolean, canSend: boolean, sent: { id: string, sentAt: string } | null }} EventRecording
+ * @typedef {{ recordings: { name: string, startMs: number, endMs: number, size: number }[], runs: number, timerEvents: number, tooBig: boolean, canSend: boolean, cannotSend: CannotSend, email: EmailDraft | null, sent: { id: string, sentAt: string } | null }} EventRecording
  * @param {number} eventId
  * @returns {Promise<EventRecording>}
  */

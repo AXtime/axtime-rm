@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { hashPassword } from '../../src/auth/password.js';
+import { syncRepo } from '../../src/db/repos/sync.js';
 import { startServer } from '../../src/index.js';
 import { localDate } from '../../src/services/recording.js';
 import {
@@ -96,7 +97,7 @@ async function start(t) {
 }
 
 test('the event page lists, notes, downloads and sends a recording, for the club’s admins only', async (t) => {
-  const { running, url, event, ada, live, login } = await start(t);
+  const { running, url, db, event, ada, live, login } = await start(t);
   const owner = await login('owner');
   const keeper = await login('keeper');
   const away = await login('away');
@@ -109,7 +110,9 @@ test('the event page lists, notes, downloads and sends a recording, for the club
   assert.deepEqual(empty.body.files, []);
   assert.equal(empty.body.clubRecords, true);
   assert.equal(empty.body.eventRecords, true);
-  assert.equal(empty.body.canSend, true);
+  // Not paired with live.axti.me yet: Download and email instead.
+  assert.equal(empty.body.canSend, false);
+  assert.equal(empty.body.cannotSend, 'not-paired');
   assert.match(empty.body.consentText, /anonymized/);
   assert.equal((await owner.post(`${base}/marks`, { text: 'Start' })).status, 409);
 
@@ -173,11 +176,21 @@ test('the event page lists, notes, downloads and sends a recording, for the club
   assert.equal((await owner.post(`${base}/${name}/send`, { consent: true })).status, 409);
   assert.equal(live.received.length, 0);
   await running.recorder.stop();
+  const unpaired = await owner.post(`${base}/${name}/send`, { consent: true });
+  assert.equal(unpaired.status, 409);
+  assert.match(unpaired.body.error.message, /captures@axti\.me/);
+  const draft = (await owner.get(base)).body.files[0].email;
+  assert.equal(draft.to, 'captures@axti.me');
+  assert.match(draft.subject, /-anonymized\.axtrec$/);
+  assert.equal(live.received.length, 0);
+  syncRepo(db).setClubKey(event.clubId, 'club-key-1');
+  assert.equal((await owner.get(base)).body.canSend, true);
   const sent = await owner.post(`${base}/${name}/send`, { consent: true, club: 'Home club' });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
   assert.equal(sent.body.id, 'CAP-REC0-0001');
   const got = live.received[0];
   assert.equal(got.headers['x-capture-mode'], 'recording');
+  assert.equal(got.headers.authorization, 'Bearer club-key-1');
   assert.equal(got.headers['x-capture-consent'], 'test-data');
   assert.equal(got.headers['x-capture-club'], 'Home%20club');
   const outer = unzipSync(new Uint8Array(got.body));
