@@ -5,7 +5,7 @@ import { announcementsRepo } from '../db/repos/announcements.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { runGroupsRepo } from '../db/repos/runGroups.js';
-import { EVENTS, STREAMS } from '../realtime/events.js';
+import { announcementsPublisher } from '../services/announcements.js';
 import { HttpError } from './errors.js';
 import { AnnouncementSchema } from './schemas/announcements.js';
 import { parseBody } from './validate.js';
@@ -24,6 +24,7 @@ export function announcementsRouter({ db, hub }) {
   const runGroups = runGroupsRepo(db);
   const announcements = announcementsRepo(db);
   const audit = auditRepo(db);
+  const publish = announcementsPublisher({ db, hub });
 
   /** @param {import('express').Request} req */
   const actorOf = (req) => {
@@ -52,13 +53,6 @@ export function announcementsRouter({ db, hub }) {
         const event = eventById(eventIdOf(req));
         return { clubId: event.clubId, eventId: event.id };
       },
-    });
-
-  /** @param {number} eventId */
-  const publish = (eventId) =>
-    hub.publish(eventId, STREAMS.ANNOUNCEMENTS, EVENTS.ANNOUNCEMENTS_UPDATE, {
-      items: announcements.listByEvent(eventId),
-      serverTime: db.clock(),
     });
 
   router.get('/events/:id/announcements', (req, res) => {

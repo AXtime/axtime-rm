@@ -24,6 +24,7 @@ async function setup(t) {
   for (const [username, role, clubId] of /** @type {const} */ ([
     ['keeper', 'time_keeper', club.id],
     ['reg', 'registrar', club.id],
+    ['boss', 'event_admin', club.id],
     ['away', 'club_admin', other.id],
   ])) {
     aUser(db, { clubId, username, role, passwordHash });
@@ -107,7 +108,7 @@ test('announcements: bad bodies and other roles are refused', async (t) => {
 });
 
 test('the announcements stream is public and sends the whole list on each change', async (t) => {
-  const { url, event, loginAs, path } = await setup(t);
+  const { url, db, event, loginAs, path } = await setup(t);
   const keeper = await loginAs('keeper');
   await keeper.post(path, { text: 'First' });
   const phone = io(url, { transports: ['websocket'], reconnection: false });
@@ -127,14 +128,33 @@ test('the announcements stream is public and sends the whole list on each change
     ['First'],
   );
 
-  const update = next(EVENTS.ANNOUNCEMENTS_UPDATE);
-  const { announcement } = (await keeper.post(path, { text: 'Second' })).body;
-  const message = await update;
-  assert.equal(message.seq, snapshot.seq + 1);
-  assert.equal(typeof message.serverTime, 'number');
-  assert.equal(message.items.length, 2);
+  // Each update, in the order it came.
+  /** @type {any[]} */
+  const updates = [];
+  phone.on(EVENTS.ANNOUNCEMENTS_UPDATE, (m) => updates.push(m));
+  const texts = async (/** @type {number} */ n) => {
+    while (updates.length < n) await next(EVENTS.ANNOUNCEMENTS_UPDATE);
+    return updates[n - 1].items.map((/** @type {any} */ a) => a.text);
+  };
 
-  const removed = next(EVENTS.ANNOUNCEMENTS_UPDATE);
+  const { announcement } = (await keeper.post(path, { text: 'Second' })).body;
+  assert.deepEqual(await texts(1), ['Second', 'First']);
+  assert.equal(updates[0].seq, snapshot.seq + 1);
+  assert.equal(typeof updates[0].serverTime, 'number');
+
   await keeper.del(`/announcements/${announcement.id}`);
-  assert.equal((await removed).items.length, 1);
+  assert.deepEqual(await texts(2), ['First']);
+
+  const [red] = runGroupsRepo(db).list(event.id);
+  const toRed = (await keeper.post(path, { text: 'To grid', runGroupId: red.id })).body;
+  assert.ok(toRed.announcement.id > announcement.id, 'an id is never handed out twice');
+  assert.deepEqual(await texts(3), ['To grid', 'First']);
+
+  // A deleted run group takes its messages off open screens.
+  const boss = await loginAs('boss');
+  const put = await boss.put(`/events/${event.id}/run-groups`, {
+    runGroups: [{ name: 'Blue', color: '#2244cc' }],
+  });
+  assert.equal(put.status, 200);
+  assert.deepEqual(await texts(4), ['First']);
 });

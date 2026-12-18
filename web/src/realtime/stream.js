@@ -15,6 +15,13 @@ const RETRY_AFTER_LIMIT_MS = 15_000;
  */
 
 /**
+ * How many on this page follow each stream. They share one socket, and leaving takes the whole
+ * socket out, so only the last one to go leaves.
+ * @type {Map<string, number>}
+ */
+const followers = new Map();
+
+/**
  * Join one of an event's streams and keep it in sync across reconnects.
  * @param {number} eventId
  * @param {string} stream
@@ -27,6 +34,8 @@ export function joinStream(eventId, stream, initEvent, messageEvents, handlers) 
   /** @type {number | null} */
   let seq = null;
   let stopped = false;
+  const key = `${eventId}:${stream}`;
+  followers.set(key, (followers.get(key) ?? 0) + 1);
 
   function join() {
     socket.emit(EVENTS.STREAM_JOIN, { eventId, stream, seq }, (/** @type {any} */ reply) => {
@@ -83,11 +92,18 @@ export function joinStream(eventId, stream, initEvent, messageEvents, handlers) 
   if (socket.connected) join();
 
   return () => {
+    if (stopped) return;
     stopped = true;
     socket.off('connect', join);
     socket.off(initEvent, onInit);
     socket.off(EVENTS.STREAM_CLOSED, onClosed);
     for (const [name, listener] of listeners) socket.off(name, listener);
+    const left = (followers.get(key) ?? 1) - 1;
+    if (left > 0) {
+      followers.set(key, left);
+      return;
+    }
+    followers.delete(key);
     if (socket.connected) socket.emit(EVENTS.STREAM_LEAVE, { eventId, stream });
   };
 }

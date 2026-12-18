@@ -19,14 +19,14 @@ test('an announcement reaches open screens and can be closed and removed', async
   const clubs = await (await api.get('/api/v1/clubs')).json();
   const clubId = clubs.items.find((/** @type {any} */ c) => c.shortName === CLUB.shortName).id;
   const { season } = await (
-    await api.post(`/api/v1/clubs/${clubId}/seasons`, { data: { year: phone ? 2085 : 2084 } })
+    await api.post(`/api/v1/clubs/${clubId}/seasons`, { data: { year: phone ? 2023 : 2022 } })
   ).json();
   const { event } = await (
     await api.post(`/api/v1/clubs/${clubId}/events`, {
       data: {
         seasonId: season.id,
         name: `Announced ${testInfo.project.name}`,
-        date: phone ? '2085-05-02' : '2084-05-02',
+        date: phone ? '2023-05-02' : '2022-05-02',
         sessions: 1,
         runGroups: [
           { name: 'Red', color: '#cc2222' },
@@ -66,8 +66,16 @@ test('an announcement reaches open screens and can be closed and removed', async
   await expect(visitor.getByTestId('announcements').getByText('Head to grid')).toHaveCount(0);
   await expect(visitor.getByLabel('Message')).toHaveCount(0);
 
+  // Moving on from the event page (the card there goes, the banner stays) keeps it live.
+  await visitor.getByRole('link', { name: 'Live results' }).click();
+  await expect(visitor.getByRole('heading', { name: 'Results', level: 1 })).toBeVisible();
+  await card.getByLabel('Message').fill('Lunch at noon');
+  await card.getByRole('button', { name: 'Announce' }).click();
+  await expect(visitor.getByTestId('announcements')).toContainText('Lunch at noon');
+  await visitor.goBack();
+
   await card.getByRole('button', { name: 'Remove: Head to grid' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(tv.getByText('Head to grid')).toHaveCount(0);
-  await expect(visitor.getByTestId('announcements-card')).toHaveCount(0);
+  await expect(visitor.getByTestId('announcements-card')).not.toContainText('Head to grid');
 });

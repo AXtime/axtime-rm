@@ -4,7 +4,8 @@
 -- event Wi-Fi, and on live.axti.me for a published event.
 
 CREATE TABLE announcements (
-  id            INTEGER PRIMARY KEY,
+  -- Never handed out twice: a late Remove must not hit a newer message.
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
   event_id      INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   text          TEXT NOT NULL,
   -- Null: for everyone. A deleted run group takes its messages along: without the group they

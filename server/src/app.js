@@ -314,7 +314,7 @@ export function createApp({
     api.use(seasonsRouter({ db, timing }));
     api.use(standingsRouter({ db }));
     api.use(membersRouter({ db }));
-    api.use(eventsRouter({ db, uploadsDir, timing, photoFiles }));
+    api.use(eventsRouter({ db, hub, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing, photoFiles }));
     api.use(exportsRouter({ db, clock }));
     api.use(participantsRouter({ db, hub, timing, photoFiles }));
