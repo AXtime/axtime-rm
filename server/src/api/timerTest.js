@@ -17,8 +17,8 @@ import { SESSION_PREFIX, sideFiles } from '../hardware/session.js';
 import {
   CONSENT_TEXT,
   EVENT_CONSENT_TEXT,
-  MAX_SEND_BYTES,
   headerOf,
+  MAX_SEND_BYTES,
   recordingSpan,
   timerLabel,
 } from '../services/captureSend.js';
