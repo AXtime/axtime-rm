@@ -594,12 +594,14 @@ export async function startServer({
    */
   async function takeOver(kind = 'took-over') {
     const term = await becomeMain(kind);
-    await roleSettled();
+    // The old main computer hears at once, before this one's timer and senders start, so the
+    // two are never both taking changes for long.
     if (kind === 'took-over') {
       standby.askTerm().catch(() => {
         // Off or unreachable: it learns when it starts again.
       });
     }
+    await roleSettled();
     return { term };
   }
   /**
@@ -627,7 +629,15 @@ export async function startServer({
       follower.start();
       throw err;
     }
-    return standby.becomePrimary(kind, meta.seq);
+    try {
+      return standby.becomePrimary(kind, meta.seq);
+    } catch (err) {
+      // The role couldn't be saved (a full disk): still a backup computer on paper, so it must
+      // take no changes. Its data is kept; at the next start it is the backup computer again.
+      openDb.setReadOnly('standby');
+      log.error('Could not save this computer as the main computer', { err });
+      throw err;
+    }
   }
   /**
    * The partner took over (its term is higher): stop being the main computer and become its
@@ -646,7 +656,13 @@ export async function startServer({
       try {
         kept = backups.create('before-rejoin').name;
       } catch (err) {
-        log.error('Could not keep the changes the new main computer never received', { err });
+        // Rejoining would replace them with the new main computer's copy: stay read-only and
+        // try again at the next term check, so they are never thrown away.
+        log.error(
+          `Could not keep the ${extra} changes the new main computer never received: this computer takes no changes until they are saved`,
+          { err },
+        );
+        return;
       }
     }
     log.warn(
@@ -657,6 +673,11 @@ export async function startServer({
     );
     standby.rejoinAsBackup(peer.term, { extra, backup: kept });
     await roleSettled();
+  }
+  /** A whole copy is here (its marker table exists only once the copy stream made it). */
+  function hasWholeCopy() {
+    const copies = replicaCopyRepo(openDb);
+    return copies.isCopy() && copies.getMeta() !== null;
   }
   /** A main computer asks its partner who is in charge; a higher term means it was replaced. */
   async function checkPeerTerm() {
@@ -770,7 +791,7 @@ export async function startServer({
     replicaSource: source,
     replicaHealth,
     takeOver: {
-      offer: () => takeOverOffer(standby.node().role, follower.health()),
+      offer: () => takeOverOffer(standby.node().role, follower.health(), hasWholeCopy()),
       takeOver: () => takeOver('took-over'),
       handOver,
       heardPeerTerm,

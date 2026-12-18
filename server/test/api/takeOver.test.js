@@ -124,6 +124,23 @@ test('hand over: the backup computer takes over with every change, and the main 
   timing.apply(event.id, 'queueAdd', { carNumber, session: 1 }, { actor: 'k' });
   timing.apply(event.id, 'finishNext', { rawMs: 45_678 }, { actor: 'k' });
 
+  // Checked before anything happens: a body is refused, and so is a role without standby.manage.
+  assert.equal((await keeper.post('/backup-computer/hand-over', { now: true })).status, 400);
+  const queuerPin = await keeper.post(`/events/${event.id}/worker-pins`, {
+    roles: ['car_queuer'],
+    expiresAt: Date.now() + 4 * 60 * 60 * 1000,
+  });
+  const queuer = apiClient(main.url);
+  const signedIn = await queuer.post(`/events/${event.id}/worker-login`, {
+    role: 'car_queuer',
+    pin: queuerPin.body.items[0].pin,
+  });
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+  assert.equal((await queuer.post('/backup-computer/hand-over')).status, 403);
+  // Take over needs a PIN or a username and password.
+  assert.equal((await apiClient(spare.url).post('/backup-computer/take-over', {})).status, 400);
+  assert.equal(main.running.db.readOnly, null, 'nothing refused changed the main computer');
+
   const handed = await keeper.post('/backup-computer/hand-over');
   assert.equal(handed.status, 200, JSON.stringify(handed.body));
   assert.equal(handed.body.term, 1);

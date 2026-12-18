@@ -25,6 +25,13 @@ test('takeOverOffer: only once the main computer, heard since start, has gone si
   assert.equal(reason('problem'), 'problem');
   assert.equal(reason('lost-contact', { seq: 0 }), 'no-copy');
   assert.equal(takeOverOffer('primary', null).reason, 'not-backup');
+  // A whole copy taken before the main computer's first logged change is at change 0.
+  const zero = { ...health, seq: 0, state: /** @type {const} */ ('lost-contact') };
+  assert.equal(takeOverOffer('standby', zero, true).offered, true);
+  assert.equal(
+    takeOverOffer('standby', { ...health, state: 'lost-contact' }, false).reason,
+    'no-copy',
+  );
   const offer = takeOverOffer('standby', { ...health, state: 'lost-contact', behindBy: 3 });
   assert.equal(offer.offered, true);
   assert.equal(offer.behindBy, 3, 'it says when it was behind');
