@@ -9,6 +9,8 @@
 import { readChangeset } from '../db/changeset.js';
 import { copiedRowsRepo } from '../db/repos/copiedRows.js';
 import { eventsRepo } from '../db/repos/events.js';
+import { EVENTS, STREAMS } from '../realtime/events.js';
+import { regSnapshotOf } from '../realtime/snapshots.js';
 
 /** At most one push per event in this long. */
 export const PUSH_EVERY_MS = 500;
@@ -26,8 +28,11 @@ const UNSEEN = new Set([
 /** …and so are these families. */
 const UNSEEN_PREFIXES = ['replica_', 'sync_', 'recording', 'msr_', 'photo', 'backup'];
 
+/** Tables the registration stream (check-in, tech, the Time Keeper's driver names) shows. */
+const REG_TABLES = new Set(['participants', 'worker_checkins']);
+
 /**
- * @typedef {{ runIds: Set<number>, removedRunIds: Set<number> }} EventChanges
+ * @typedef {{ runIds: Set<number>, removedRunIds: Set<number>, reg: boolean }} EventChanges
  */
 
 /**
@@ -48,7 +53,7 @@ export function changedEvents(db, rows, entries) {
     if (eventId === null || !Number.isSafeInteger(eventId)) return null;
     let entry = changed.get(eventId);
     if (!entry) {
-      entry = { runIds: new Set(), removedRunIds: new Set() };
+      entry = { runIds: new Set(), removedRunIds: new Set(), reg: false };
       changed.set(eventId, entry);
     }
     return entry;
@@ -79,6 +84,7 @@ export function changedEvents(db, rows, entries) {
           eventId = rows.eventOf(table, id);
         }
         const entry = of(eventId);
+        if (entry && REG_TABLES.has(table)) entry.reg = true;
         if (entry && table === 'runs' && id !== undefined) {
           if (change.op === 'delete') entry.removedRunIds.add(id);
           else entry.runIds.add(id);
@@ -96,6 +102,9 @@ export function changedEvents(db, rows, entries) {
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {{ publishCopied: (eventId: number, changed: { runIds: Iterable<number>, removedRunIds: Iterable<number> }) => void }} deps.timing
+ * @param {import('../realtime/hub.js').Hub} [deps.hub] For the registration stream.
+ * @param {() => void} [deps.refreshAll] When a batch can't be read: every screen and cache starts
+ *   again from the database, so nothing stays stale.
  * @param {import('../log.js').Logger} [deps.log]
  * @param {(fn: () => void, ms: number) => unknown} [deps.setTimer]
  * @param {(timer: any) => void} [deps.clearTimer]
@@ -103,6 +112,8 @@ export function changedEvents(db, rows, entries) {
 export function createCopiedPush({
   db,
   timing,
+  hub,
+  refreshAll = () => {},
   log,
   setTimer = (fn, ms) => {
     const t = setTimeout(fn, ms);
@@ -112,6 +123,7 @@ export function createCopiedPush({
   clearTimer = (t) => clearTimeout(t),
 }) {
   const rows = copiedRowsRepo(db);
+  const regSnapshot = regSnapshotOf(db);
   /** @type {Map<number, EventChanges>} Waiting for the event's window to end. */
   const waiting = new Map();
   /** @type {Map<number, unknown>} Events inside their 500 ms window. */
@@ -121,6 +133,9 @@ export function createCopiedPush({
   function push(eventId, changes) {
     try {
       timing.publishCopied(eventId, changes);
+      // A driver registered, edited or checked in on the main computer: the check-in, tech and
+      // Time Keeper screens name runs from this stream.
+      if (changes.reg) hub?.publish(eventId, STREAMS.REG, EVENTS.REG_INIT, regSnapshot(eventId));
     } catch (err) {
       log?.warn(`Backup computer: could not update the screens of event ${eventId}`, { err });
     }
@@ -148,6 +163,7 @@ export function createCopiedPush({
         changed = changedEvents(db, rows, entries);
       } catch (err) {
         log?.warn('Backup computer: could not read which events changed', { err });
+        refreshAll();
         return;
       }
       for (const [eventId, changes] of changed) {
@@ -160,6 +176,7 @@ export function createCopiedPush({
           waiting.set(eventId, changes);
           continue;
         }
+        pending.reg ||= changes.reg;
         for (const id of changes.runIds) {
           pending.runIds.add(id);
           pending.removedRunIds.delete(id);

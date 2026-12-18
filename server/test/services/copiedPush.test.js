@@ -154,3 +154,22 @@ test('copied push: tells the streams at once, then at most every 500 ms with the
   timers.shift()?.();
   assert.equal(hub.sent.length, 0);
 });
+
+test('copied push: a driver registered on the main computer refreshes the registration stream', (t) => {
+  const { db, event, since } = setup(t);
+  const hub = recordingHub();
+  const push = createCopiedPush({ db, timing: createTimingService({ db, hub }), hub });
+  since();
+  aParticipant(db, event.id, { carNumber: '42' });
+  push.applied(since());
+  const reg = hub.sent.find((m) => m.name === EVENTS.REG_INIT);
+  assert.ok(reg?.payload.items.some((/** @type {any} */ p) => p.carNumber === '42'));
+});
+
+test('copied push: a batch it can’t read starts every screen again instead of staying stale', (t) => {
+  const { db, timing } = setup(t);
+  let refreshed = 0;
+  const push = createCopiedPush({ db, timing, refreshAll: () => (refreshed += 1) });
+  push.applied([{ changeset: new Uint8Array([7, 0]) }]);
+  assert.equal(refreshed, 1);
+});

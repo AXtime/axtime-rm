@@ -479,7 +479,7 @@ export async function startServer({
     hub.invalidate();
     for (const socket of realtime?.sockets.sockets.values() ?? []) socket.conn.close();
   };
-  const copiedPush = createCopiedPush({ db: openDb, timing, log });
+  const copiedPush = createCopiedPush({ db: openDb, timing, hub, refreshAll: refreshScreens, log });
   const follower = createReplicaFollower({
     db: openDb,
     dataDir: config.dataDir,
