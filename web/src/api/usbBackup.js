@@ -6,7 +6,10 @@ import { del, get, post, put } from './client.js';
  * @typedef {object} UsbBackupStatus
  * @property {boolean} enabled
  * @property {string | null} folder The backup folder on the drive in use.
- * @property {string | null} drive The drive's name.
+ * @property {string | null} drive The drive's name, or the folder when it was typed in full.
+ * @property {string | null} drivePath Where the drive in use is mounted (null for a folder typed
+ *   in full).
+ * @property {boolean} sameDisk The folder is on the same disk as this computer's data.
  * @property {'off' | 'waiting' | 'copying' | 'ok' | 'problem' | 'removed-safely'} state
  * @property {number | null} copiedAt Epoch ms of the last time the drive was up to date.
  * @property {{ code: string, message: string, at: number } | null} problem
@@ -27,6 +30,7 @@ import { del, get, post, put } from './client.js';
 
 /**
  * @typedef {object} UsbBackupInfo
+ * @property {string} folder Where on the drive it is.
  * @property {string | null} installId The computer that wrote it.
  * @property {string | null} computer Its name.
  * @property {string[]} clubs Short names of its clubs.
@@ -44,11 +48,14 @@ export const getUsbBackup = () => get('/usb-backup');
 export const listUsbDrives = () => get('/usb-backup/drives');
 
 /**
- * @param {string} drive A path from listUsbDrives.
- * @param {boolean} [replace] Overwrite a backup another computer left on it.
+ * Uses a folder for the live backup: on a drive from listUsbDrives (`folder` is a name on it,
+ * `AXtime Backup` when left out), or, with no drive, a folder typed in full.
+ * @param {{ drive?: string, folder?: string }} where
+ * @param {boolean} [replace] Overwrite a backup another computer left there.
  * @returns {Promise<{ status: UsbBackupStatus }>}
  */
-export const chooseUsbDrive = (drive, replace = false) => put('/usb-backup', { drive, replace });
+export const chooseUsbFolder = (where, replace = false) =>
+  put('/usb-backup', { ...where, replace });
 
 /** @returns {Promise<{ status: UsbBackupStatus, safe: boolean }>} */
 export const removeUsbSafely = () => post('/usb-backup/remove', {});

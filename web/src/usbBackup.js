@@ -1,8 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { sizeText } from './backups.js';
 
-/** The folder the server makes on a chosen drive (server/src/usb/drives.js). */
+/** The folder the server makes on a chosen drive unless another is named (server/src/usb/drives.js). */
 export const BACKUP_FOLDER = 'AXtime Backup';
+
+/**
+ * A folder as a name on its drive (`Club/Live backup`), slashes one way and trimmed, so the
+ * page can tell whether the name typed is the folder in use.
+ * @param {string} folder The whole path, or a name.
+ * @param {string} drive Where the drive is mounted ('' when `folder` is a name already).
+ * @returns {string}
+ */
+export function folderOnDrive(folder, drive) {
+  const rest = drive && folder.startsWith(drive) ? folder.slice(drive.length) : folder;
+  return rest
+    .split(/[\\/]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join('/');
+}
 
 /**
  * One line about the USB live backup, for the event home and the Backups page.

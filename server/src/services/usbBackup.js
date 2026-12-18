@@ -3,10 +3,22 @@ import { access, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { changeLogOf } from '../db/changeLog.js';
 import { machineSettingsRepo } from '../db/repos/settings.js';
-import { BACKUP_FOLDER, driveLabel, listDrives as listMountedDrives } from '../usb/drives.js';
+import {
+  BACKUP_FOLDER,
+  checkFolderName,
+  driveLabel,
+  folderState,
+  listDrives as listMountedDrives,
+  sameDevice,
+} from '../usb/drives.js';
 import { startWriterProcess } from '../usb/writerProcess.js';
 
-/** Machine setting (per computer): `{ folder: string | null }`. */
+/**
+ * Machine setting (per computer): `{ folder: string | null, drive?: string | null,
+ * sameDisk?: boolean }`. `drive` is where the chosen drive is mounted, or null for a folder
+ * typed in full ("somewhere else"); settings saved before it existed have the drive above the
+ * folder.
+ */
 export const USB_SETTINGS_KEY = 'usbBackup';
 /** How long the writer may go without a sign of life before it counts as stuck. */
 export const STUCK_AFTER_MS = 5000;
@@ -21,7 +33,11 @@ export const WATCH_MS = 2000;
  * @typedef {object} UsbBackupStatus
  * @property {boolean} enabled A drive was chosen on this computer.
  * @property {string | null} folder
- * @property {string | null} drive The drive's name.
+ * @property {string | null} drive The drive's name, or the folder when it was typed in full.
+ * @property {string | null} drivePath Where the drive in use is mounted (null for a folder
+ *   typed in full).
+ * @property {boolean} sameDisk The folder is on the same disk as this computer's data, so it
+ *   won't help if that disk fails.
  * @property {'off' | 'waiting' | 'copying' | 'ok' | 'problem' | 'removed-safely'} state
  * @property {number} seq The last change on the drive.
  * @property {number} latestSeq The last change in the database.
@@ -90,12 +106,24 @@ export function createUsbBackupService({
   /** @type {((result: { ok: boolean, message?: string }) => void) | null} */
   let onStopped = null;
 
+  /** @returns {{ folder: string | null, drive: string | null, sameDisk: boolean }} */
+  function saved() {
+    const value =
+      /** @type {{ folder?: string | null, drive?: string | null, sameDisk?: boolean } | undefined} */ (
+        settings.get(USB_SETTINGS_KEY)
+      );
+    const target = value?.folder ?? null;
+    return {
+      folder: target,
+      // Saved before folders could be named: always `AXtime Backup` at the top of the drive.
+      drive: value && 'drive' in value ? (value.drive ?? null) : target && path.dirname(target),
+      sameDisk: Boolean(value?.sameDisk),
+    };
+  }
+
   /** @returns {string | null} */
   function folder() {
-    const saved = /** @type {{ folder?: string | null } | undefined} */ (
-      settings.get(USB_SETTINGS_KEY)
-    );
-    return saved?.folder ?? null;
+    return saved().folder;
   }
 
   function latestSeq() {
@@ -278,7 +306,8 @@ export function createUsbBackupService({
 
     /** @returns {UsbBackupStatus} */
     status() {
-      const target = folder();
+      const where = saved();
+      const target = where.folder;
       const latest = latestSeq();
       const now = clock();
       /** @type {UsbBackupStatus['state']} */
@@ -313,7 +342,9 @@ export function createUsbBackupService({
         enabled: Boolean(target),
         folder: target,
         // Named as in the drive list (a Windows drive root has no base name: E:\ stays E:\).
-        drive: target ? driveLabel(path.dirname(target)) : null,
+        drive: target ? (where.drive ? driveLabel(where.drive) : target) : null,
+        drivePath: target ? where.drive : null,
+        sameDisk: Boolean(target) && where.sameDisk,
         state,
         seq,
         latestSeq: latest,
@@ -336,18 +367,85 @@ export function createUsbBackupService({
     },
 
     /**
-     * Uses a drive (one of `drives()`) for the live backup.
-     * @param {string} drivePath
-     * @param {{ replace?: boolean }} [options] Replace a backup another computer left on it.
-     * @returns {Promise<boolean>} False when it isn't a drive listed now.
+     * Uses a folder for the live backup: one on a drive listed by `drives()` (`AXtime Backup`
+     * unless another name is given), or, with no drive, a folder typed in full (a drive the list
+     * misses, or a network share). The folder must be new, empty or a USB backup already,
+     * because the writer keeps its `photos` and `uploads` the same as this computer's.
+     * @param {{ drive?: string, folder?: string }} where
+     * @param {{ replace?: boolean }} [options] Replace a backup another computer left there.
+     * @returns {Promise<{ ok: true } | { ok: false, field: 'drive' | 'folder', problem: string }>}
      */
-    async choose(drivePath, { replace = false } = {}) {
-      const drive = (await listDrives()).find((d) => d.path === drivePath);
-      if (!drive) return false;
+    async choose({ drive: drivePath, folder: name }, { replace = false } = {}) {
+      /** @type {string} */
+      let target;
+      if (drivePath !== undefined) {
+        const drive = (await listDrives()).find((d) => d.path === drivePath);
+        if (!drive) {
+          return { ok: false, field: 'drive', problem: 'That drive is not plugged in any more' };
+        }
+        const checked = checkFolderName(name ?? BACKUP_FOLDER);
+        if ('problem' in checked) return { ok: false, field: 'folder', problem: checked.problem };
+        target = path.join(drive.path, ...checked.segments);
+      } else {
+        const typed = (name ?? '').trim();
+        if (!path.isAbsolute(typed)) {
+          return {
+            ok: false,
+            field: 'folder',
+            problem: 'Type the whole path of the folder, like /media/pi/STICK/Backup or E:\\Backup',
+          };
+        }
+        target = path.resolve(typed);
+        if (path.parse(target).root === target) {
+          return { ok: false, field: 'folder', problem: 'Choose a folder, not a whole drive' };
+        }
+        const data = path.resolve(dataDir);
+        const inside = (/** @type {string} */ a, /** @type {string} */ b) => {
+          const rel = path.relative(b, a);
+          return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+        };
+        if (inside(target, data) || inside(data, target)) {
+          return {
+            ok: false,
+            field: 'folder',
+            problem: 'Choose a folder outside this computer’s AXti.me data folder',
+          };
+        }
+        // Only the last folder is made: a typo must not build a tree of folders somewhere.
+        if ((await folderState(path.dirname(target))) === 'missing') {
+          return {
+            ok: false,
+            field: 'folder',
+            problem: `There is no folder ${path.dirname(target)}. Is the drive plugged in?`,
+          };
+        }
+      }
+      const state = await folderState(target);
+      if (state === 'other' || state === 'not-folder') {
+        return {
+          ok: false,
+          field: 'folder',
+          problem:
+            state === 'other'
+              ? 'That folder already holds other files. Choose an empty folder, or a new name.'
+              : 'That is a file, not a folder',
+        };
+      }
       await stopWorker();
-      const target = path.join(drive.path, BACKUP_FOLDER);
-      await mkdir(target, { recursive: true });
-      settings.set(USB_SETTINGS_KEY, { folder: target });
+      try {
+        await mkdir(target, { recursive: true });
+      } catch (err) {
+        return {
+          ok: false,
+          field: 'folder',
+          problem: `Can’t make the folder there: ${/** @type {Error} */ (err).message}`,
+        };
+      }
+      settings.set(USB_SETTINGS_KEY, {
+        folder: target,
+        drive: drivePath ?? null,
+        sameDisk: await sameDevice(target, dataDir),
+      });
       problem = null;
       seq = 0;
       copiedAt = null;
@@ -355,7 +453,7 @@ export function createUsbBackupService({
       ejected = false;
       replaceNext = replace;
       await watch();
-      return true;
+      return { ok: true };
     },
 
     /**
@@ -386,7 +484,7 @@ export function createUsbBackupService({
     /** Stops using a drive on this computer. */
     async turnOff() {
       await stopWorker();
-      settings.set(USB_SETTINGS_KEY, { folder: null });
+      settings.set(USB_SETTINGS_KEY, { folder: null, drive: null });
       problem = null;
       ejected = false;
       copiedAt = null;

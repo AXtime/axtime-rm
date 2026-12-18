@@ -7,7 +7,10 @@ import {
   BACKUP_FOLDER,
   COPY_FILE,
   candidateMounts,
-  isOnListedDrive,
+  checkFolderName,
+  findDriveBackup,
+  findUsbBackup,
+  folderState,
   listDrives,
 } from '../../src/usb/drives.js';
 import { tempDir } from '../helpers/tmp.js';
@@ -30,8 +33,59 @@ test('drives under the extra roots are listed, with any backup already on them',
     ],
   );
   assert.ok(drives.every((d) => d.path.startsWith(root)));
-  assert.ok(isOnListedDrive(path.join(root, 'KINGSTON', BACKUP_FOLDER), drives));
-  assert.ok(!isOnListedDrive(path.join(root, 'KINGSTON'), drives));
+  assert.equal(drives[0].backup?.folder, path.join(root, 'AXTIME', BACKUP_FOLDER));
+});
+
+test('a backup in a folder someone named is found, up to three folders down', async (t) => {
+  const stick = tempDir(t);
+  const named = path.join(stick, 'Club', 'Live backup');
+  mkdirSync(path.join(named, 'uploads'), { recursive: true });
+  writeFileSync(path.join(named, COPY_FILE), '');
+  mkdirSync(path.join(stick, 'Photos', '2026'), { recursive: true });
+  assert.equal((await findDriveBackup(stick))?.folder, named);
+  // `axtime restore <drive>` finds it too.
+  assert.deepEqual(await findUsbBackup(stick), {
+    folder: named,
+    dbFile: path.join(named, COPY_FILE),
+  });
+
+  // The usual folder wins over any other.
+  mkdirSync(path.join(stick, BACKUP_FOLDER));
+  writeFileSync(path.join(stick, BACKUP_FOLDER, COPY_FILE), '');
+  assert.equal((await findDriveBackup(stick))?.folder, path.join(stick, BACKUP_FOLDER));
+
+  const deep = tempDir(t);
+  const tooDeep = path.join(deep, 'a', 'b', 'c', 'd');
+  mkdirSync(tooDeep, { recursive: true });
+  writeFileSync(path.join(tooDeep, COPY_FILE), '');
+  assert.equal(await findDriveBackup(deep), null);
+});
+
+test('folder names typed for a drive stay inside it, in names every OS can store', () => {
+  assert.deepEqual(checkFolderName('AXtime Backup'), { segments: ['AXtime Backup'] });
+  assert.deepEqual(checkFolderName(' Club / Live backup/ '), { segments: ['Club', 'Live backup'] });
+  assert.deepEqual(checkFolderName('/Club\\2026'), { segments: ['Club', '2026'] });
+  for (const bad of ['', '  /  ', '..', 'Club/../..', 'C:', 'a?b', 'name.', 'a/b/c/d', 'x\u0001']) {
+    assert.ok('problem' in checkFolderName(bad), bad);
+  }
+});
+
+test('only a new, empty or backup folder may be used (its photos and uploads are mirrored)', async (t) => {
+  const dir = tempDir(t);
+  assert.equal(await folderState(path.join(dir, 'new')), 'missing');
+  mkdirSync(path.join(dir, 'empty'));
+  writeFileSync(path.join(dir, 'empty', '.DS_Store'), '');
+  assert.equal(await folderState(path.join(dir, 'empty')), 'empty');
+  mkdirSync(path.join(dir, 'backup'));
+  writeFileSync(path.join(dir, 'backup', COPY_FILE), '');
+  assert.equal(await folderState(path.join(dir, 'backup')), 'backup');
+  mkdirSync(path.join(dir, 'starting'));
+  writeFileSync(path.join(dir, 'starting', 'manifest.json'), '{"installId":"x"}');
+  assert.equal(await folderState(path.join(dir, 'starting')), 'backup');
+  mkdirSync(path.join(dir, 'other'));
+  writeFileSync(path.join(dir, 'other', 'holiday.jpg'), '');
+  assert.equal(await folderState(path.join(dir, 'other')), 'other');
+  assert.equal(await folderState(path.join(dir, 'other', 'holiday.jpg')), 'not-folder');
 });
 
 test('Windows offers drive letters but never the system drive', async () => {
