@@ -359,6 +359,9 @@ export function createBackupService({
     try {
       const snapshot = path.join(work, 'axtime.db');
       snapshotDatabase(db, snapshot);
+      // A backup computer's database is a copy (triggers disarmed, P12.7): the backup must be an
+      // ordinary database, or restoring it would look like an unfinished unpair and be emptied.
+      if (readCopyMeta(snapshot)) promoteCopy(snapshot);
       /** @type {Record<string, Uint8Array>} */
       const files = { 'axtime.db': readFileSync(snapshot) };
       for (const relative of filesUnder(uploadsDir)) {

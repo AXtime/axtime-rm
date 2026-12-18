@@ -14,7 +14,12 @@
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { snapshotDatabase } from './backup.js';
 import { chainHash, changeLogOf } from './changeLog.js';
-import { resumeChangeLog } from './migrate.js';
+import {
+  schemaVersion as currentSchema,
+  listMigrations,
+  migrate,
+  resumeChangeLog,
+} from './migrate.js';
 import { replicaCopyRepo } from './repos/replicaCopy.js';
 import { openDatabase } from './sqlite.js';
 
@@ -318,4 +323,32 @@ export function stopFollowing(db) {
   db.exec('PRAGMA foreign_keys = ON');
   db.setReadOnly(null);
   resumeChangeLog(db);
+}
+
+/**
+ * `migrate`, also for a backup computer's own database, which is a copy with its triggers taken
+ * out (P12.7). Migrations drop and make triggers again, so they run with the saved triggers back
+ * in; the copy takes them out again after, now at the new schema, and carries on once the main
+ * computer is upgraded too (until then the copy stream refuses the other version).
+ * @param {import('./sqlite.js').Db} db
+ * @param {Parameters<typeof migrate>[1]} [options]
+ * @returns {ReturnType<typeof migrate>}
+ */
+export function migrateCopyAware(db, options = {}) {
+  const repo = replicaCopyRepo(db);
+  const before = currentSchema(db);
+  const latest = listMigrations(options.dir).at(-1)?.version ?? 0;
+  const upgradingCopy = before > 0 && before < latest && repo.isCopy();
+  if (upgradingCopy) db.transaction(() => repo.armTriggersForUpgrade());
+  const result = migrate(db, options);
+  if (upgradingCopy) {
+    // Nothing of the copy's own goes in its change log.
+    changeLogOf(db)?.stop();
+    db.transaction(() => {
+      repo.disarmTriggers();
+      repo.setSchemaVersion(result.version);
+    });
+    resumeChangeLog(db);
+  }
+  return result;
 }
