@@ -485,6 +485,7 @@ test('an event day: its recordings and runs, to download or send, for that clubâ
   assert.equal(summary.body.canSend, false);
   assert.equal(summary.body.cannotSend, 'not-paired');
   assert.equal(summary.body.email.to, 'captures@axti.me');
+  assert.match(summary.body.email.body, /Timer: tlink-direct/);
   assert.match(summary.body.email.subject, new RegExp(`event-${event.date}-${event.id}\\.zip`));
   assert.equal((await admin.post(`${path_}/send`, { consent: true })).status, 409);
   assert.equal(received.length, 0);

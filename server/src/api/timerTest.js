@@ -18,6 +18,7 @@ import {
   CONSENT_TEXT,
   EVENT_CONSENT_TEXT,
   MAX_SEND_BYTES,
+  headerOf,
   recordingSpan,
   timerLabel,
 } from '../services/captureSend.js';
@@ -316,6 +317,8 @@ export function timerTestRouter({
       ...sendState(sync.clubKey(day.event.clubId), () => ({
         what: 'event day timer recording',
         file: eventZipName(day.event),
+        // The timer type, as the upload names it.
+        timer: day.files.map((f) => headerOf(capturesDir, f).device).find(Boolean) ?? '',
         consent: EVENT_CONSENT_TEXT,
       })),
       sent: sender?.eventReceipt(day.event.id) ?? null,
