@@ -7,6 +7,7 @@ import {
   SERVICE_TYPE,
   serviceInstanceName,
   servicesIn,
+  standbyMdnsName,
   startMdns,
 } from '../src/mdns.js';
 import { memoryLogger } from './helpers/log.js';
@@ -307,4 +308,11 @@ test('startMdns update: the backup computer gives up axtime.local with a goodbye
   assert.equal(ask('axtime.local'), 0);
   assert.equal(ask('axtime-standby.local'), 1);
   responder.stop();
+});
+
+test('standbyMdnsName keeps the backup computer’s name within a DNS label', () => {
+  assert.equal(standbyMdnsName('axtime'), 'axtime-standby');
+  const long = 'a'.repeat(63);
+  assert.equal(standbyMdnsName(long).length, 63);
+  assert.equal(standbyMdnsName(`${'b'.repeat(54)}-xyz`), `${'b'.repeat(54)}-standby`);
 });

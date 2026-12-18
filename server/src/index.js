@@ -34,7 +34,7 @@ import { createMsrIntegration } from './integrations/msr/index.js';
 import { loadSecretKey, secretBox } from './integrations/secretBox.js';
 import { lanUrls } from './lan.js';
 import { createLogger } from './log.js';
-import { serviceInstanceName, startMdns } from './mdns.js';
+import { serviceInstanceName, standbyMdnsName, startMdns } from './mdns.js';
 import { GITHUB_REPO } from './project.js';
 import { createHub } from './realtime/hub.js';
 import { attachRealtime, connectStatusWatcher } from './realtime/index.js';
@@ -499,7 +499,7 @@ export async function startServer({
   };
   /** Only the main computer (or a single one) answers the shared name (P12.9). */
   const mdnsNameNow = () =>
-    standby.node().role === 'standby' ? `${config.mdnsName}-standby` : config.mdnsName;
+    standby.node().role === 'standby' ? standbyMdnsName(config.mdnsName) : config.mdnsName;
   /**
    * Also advertised as a Bonjour service, so the AXti.me app finds RM on the Wi-Fi (iOS plan A2).
    * `iid` lets a backup computer find its partner again after an address change (P12.6); `role`

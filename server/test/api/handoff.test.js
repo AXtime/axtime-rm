@@ -15,6 +15,23 @@ test('devices follow: role, term and peers to anyone, and a handoff pass signs i
     headers: { origin: 'http://example.test' },
   });
   assert.equal(elsewhere.headers.get('access-control-allow-origin'), null);
+  // The browser's preflight, for a page that sends the client header: the same answer.
+  const preflight = await fetch(`${main.url}/api/v1/connect`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: spare.url,
+      'access-control-request-method': 'GET',
+      'access-control-request-headers': 'x-axtime-client',
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), spare.url);
+  assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /X-AXTime-Client/i);
+  // A phone that opened the partner by another local address or by name may read it too.
+  for (const other of ['http://192.168.4.20:5181', 'http://timing-laptop.local:5181']) {
+    const lan = await fetch(`${main.url}/api/v1/connect`, { headers: { origin: other } });
+    assert.equal(lan.headers.get('access-control-allow-origin'), other);
+  }
   // The partner's pages may ask it (CSP).
   const page = await fetch(`${main.url}/`);
   assert.match(

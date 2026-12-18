@@ -82,6 +82,14 @@ export function createHandoff({ db, standby, clock = Date.now }) {
   /** Nonces already used, until their pass would have run out anyway. */
   const used = new Map();
 
+  /**
+   * The pair's clock: the one both computers sign in (P12.7), the original main computer's.
+   * A pass is timed by it, so one computer running ahead of the other neither refuses a fresh
+   * pass nor stretches an old one.
+   */
+  const offset = () => standby.node().clockOffset ?? 0;
+  const pairNow = () => clock() + offset();
+
   const keyOf = () => {
     const keys = standby.node().keys;
     return keys ? passKey(keys.mac) : null;
@@ -103,14 +111,15 @@ export function createHandoff({ db, standby, clock = Date.now }) {
       const node = standby.node();
       const key = keyOf();
       if (node.role !== 'primary' || !key) return null;
-      const expiresAt = Math.min(clock() + PASS_TTL_MS, session.expiresAt);
+      const e = Math.min(pairNow() + PASS_TTL_MS, session.expiresAt + offset());
       const pass = signPass(key, {
         s: session.id,
         t: node.term,
         n: randomBytes(12).toString('base64url'),
-        e: expiresAt,
+        e,
       });
-      return { pass, expiresAt };
+      // By this computer's clock, for the page (which sends the pass whatever it thinks).
+      return { pass, expiresAt: e - offset() };
     },
 
     /**
@@ -125,10 +134,11 @@ export function createHandoff({ db, standby, clock = Date.now }) {
       const node = standby.node();
       const key = keyOf();
       const now = clock();
-      for (const [nonce, until] of used) if (until <= now) used.delete(nonce);
+      const pairTime = pairNow();
+      for (const [nonce, until] of used) if (until <= pairTime) used.delete(nonce);
       const body = key ? readPass(key, pass) : null;
       if (!body) return { problem: 'That sign-in pass isn’t valid here.' };
-      if (body.e <= now) return { problem: 'That sign-in pass has run out. Please sign in.' };
+      if (body.e <= pairTime) return { problem: 'That sign-in pass has run out. Please sign in.' };
       if (node.role !== 'primary' || !(node.term > body.t)) {
         return { problem: 'This computer hasn’t taken over: sign in on the main computer.' };
       }

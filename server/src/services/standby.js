@@ -118,6 +118,28 @@ export function isLocalAddress(ip) {
 }
 
 /**
+ * The address a spare saves for its main computer (P12.9). An mDNS name may be the shared one
+ * (`axtime.local`), which moves to the backup computer when it takes over, so a `.local` address
+ * is swapped for the main computer's own IP address as it answered (`seenAt`), when that is a
+ * local one. Any other address is kept as typed.
+ * @param {string} baseUrl
+ * @param {unknown} seenAt
+ */
+export function stablePeerAddress(baseUrl, seenAt) {
+  let url;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return baseUrl;
+  }
+  if (!/\.local$/i.test(url.hostname) || typeof seenAt !== 'string') return baseUrl;
+  const ip = seenAt.startsWith('::ffff:') ? seenAt.slice(7) : seenAt;
+  if (!isIP(ip) || !isLocalAddress(ip)) return baseUrl;
+  url.hostname = isIP(ip) === 6 ? `[${ip}]` : ip;
+  return url.origin;
+}
+
+/**
  * Whether `http://host:port` points at a computer on the local network, so a typed address can't
  * make this server call out to the internet (the app is offline, and the setup routes need no
  * sign-in). `.local` names are mDNS names on this network; other names must resolve only to
@@ -680,7 +702,7 @@ export function createStandbyService({
       spareNonce: nonce,
     };
     outgoing = {
-      baseUrl,
+      baseUrl: stablePeerAddress(baseUrl, hi.seenAt),
       id: String(hi.id),
       name: String(hi.name),
       installId: String(hi.installId),
