@@ -215,6 +215,10 @@ This follows non-negotiable 10 and SECURITY.md: only anonymized recordings may b
 - `scripts/import-recording.js` (`--name`, `--refresh`).
 - First fixture: a demo club day made with the demo timer (deterministic, no real data). A real club day once a club exports one and Chris picks it.
 - **Tests:** the fixture test itself; import refuses a recording that isn't anonymized or fails the leak check.
+- **As built (2026-12-17):** `server/test/recordings.test.js`, `server/test/fixtures/recordings/` (`README.md`, `KNOWN_DIFFERENCES.md`, `demo-day.axtrec`), `scripts/import-recording.js`, `scripts/make-demo-recording.js`, and `checkAnonymized` (`services/recordingExport.js`) over the pure `notAnonymized` (`domain/recording/anonymize.js`). Differences from the plan above:
+  - The leak check needs the original names, which an anonymized file no longer has, so import checks the result instead: the manifest says `anonymized`, every name column and name field is a made-up one, every dropped column and body key is empty, no raw or CSV body and no note text is left, and every table has rules. It also refuses a file that doesn't replay **same**, and one over 2 MB.
+  - `--refresh` replaces a fixture of the same name (a new recording of the scenario, after an intended change listed in `KNOWN_DIFFERENCES.md`).
+  - The demo day isn't run by the demo timer: that one writes through the timing service with nothing recorded behind it, so a replay would only copy its rows. `make-demo-recording.js` adds the demo club to a throwaway RM and sends the starts and finishes as JaCircuits Chrono bytes on a fake serial port, with the Car Queuer, Cone Counter and Time Keeper on the API, from a fixed seed (84 inputs, 57 KB).
 
 **Done when:** a recorded event day replays **same** on the RM that recorded it and on the next release, a deliberate change is reported at the first input it affects, an anonymized export passes the leak check and replays the same, and recording never slows or stops timing.
 

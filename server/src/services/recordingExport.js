@@ -10,13 +10,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { strToU8, unzipSync, zipSync } from 'fflate';
-import { anonymizeSnapshot } from '../db/repos/recordings.js';
+import { anonymizeSnapshot, snapshotRows } from '../db/repos/recordings.js';
 import {
   ANONYMIZE_COLUMNS,
   createAnonymizer,
   FILE_BODY_KEYS,
   findLeaks,
+  MARK_PLACEHOLDER,
   NO_PEOPLE_TABLES,
+  notAnonymized,
   personalValues,
 } from '../domain/recording/anonymize.js';
 import { readChangeset, withValues, writeChangeset } from '../domain/recording/changeset.js';
@@ -187,7 +189,7 @@ export function anonymizeRecording(bytes) {
         return { ...input, changeset: Buffer.from(writeChangeset(changes)).toString('base64') };
       }
       // A note typed on the day may name anyone: only that there was one is kept.
-      if (input.kind === 'mark') return { ...input, text: '(note left out when anonymized)' };
+      if (input.kind === 'mark') return { ...input, text: MARK_PLACEHOLDER };
       return input;
     });
 
@@ -225,4 +227,78 @@ export function anonymizeRecording(bytes) {
 function latinText(bytes) {
   const text = Buffer.from(bytes).toString('utf8');
   return text.match(/[\p{L}\p{N}@.' -]{5,}/gu) ?? [];
+}
+
+/** The files a recording holds. */
+const RECORDING_ENTRIES = new Set(['manifest.json', 'start.db', 'inputs.jsonl', 'end.json']);
+
+/**
+ * Checks a recording that says it is anonymized (P17.7, before it becomes a test fixture): its
+ * manifest says so, every table it holds has rules, and `notAnonymized` finds nothing.
+ * @param {Uint8Array} bytes A `.axtrec`.
+ * @returns {string[]} What is wrong, in words and paths; empty when it may be used.
+ */
+export function checkAnonymized(bytes) {
+  const zip = unzipSync(bytes);
+  if (!zip['manifest.json'] || !zip['start.db']) {
+    return ['Not an event-day recording (no manifest.json or start.db).'];
+  }
+  const manifest = JSON.parse(new TextDecoder().decode(zip['manifest.json']));
+  if (manifest.anonymized !== true) {
+    return ['This recording is not anonymized: use Download anonymized on the event page.'];
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), 'axtime-check-'));
+  try {
+    const file = path.join(dir, 'start.db');
+    writeFileSync(file, zip['start.db']);
+    const { rows, columns, freePages } = snapshotRows(file);
+    const uncovered = uncoveredColumns(columns, rows);
+    const inputs = new TextDecoder()
+      .decode(zip['inputs.jsonl'] ?? new Uint8Array())
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l));
+    /** @type {{ seq: number, table: string, row: Record<string, unknown> }[]} */
+    const changes = [];
+    /** @type {string[]} */
+    const unruled = [];
+    for (const input of inputs) {
+      if (input.kind !== 'change') continue;
+      for (const c of readChangeset(new Uint8Array(Buffer.from(input.changeset, 'base64')))) {
+        // Anonymizing refuses a change to a table it has no rule for, so one here wasn't made by
+        // it: its values can't be checked.
+        if (!ANONYMIZE_COLUMNS[c.table] || !columns[c.table]) {
+          unruled.push(`No anonymizing rule for a change to ${c.table} (input ${input.seq}).`);
+          continue;
+        }
+        for (const values of [c.old, c.new]) {
+          if (!values) continue;
+          const names = columns[c.table] ?? [];
+          /** @type {Record<string, unknown>} */
+          const row = {};
+          values.forEach((v, i) => {
+            if (v !== undefined && names[i]) row[names[i]] = v;
+          });
+          changes.push({ seq: input.seq, table: c.table, row });
+        }
+      }
+    }
+    const problems = notAnonymized({ rows, inputs, changes });
+    // Anything else in the zip wasn't checked, so it can't come along.
+    const extra = Object.keys(zip).filter((name) => !RECORDING_ENTRIES.has(name));
+    return [
+      // Anonymizing ends with a VACUUM: free pages left mean old values may still be in the file.
+      ...(freePages > 0
+        ? [`start.db has ${freePages} free pages where old values may remain.`]
+        : []),
+      ...extra.map((name) => `Unexpected file in the recording: ${name}.`),
+      ...uncovered.map((c) => `No anonymizing rule for ${c}.`),
+      ...unruled,
+      ...[...new Set(problems.map((p) => p.replace(/\[\d+\]/g, '[]')))].map(
+        (p) => `Not anonymized: ${p}`,
+      ),
+    ];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

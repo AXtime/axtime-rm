@@ -99,6 +99,43 @@ const TRIM_STEPS = [
 ];
 
 /**
+ * Every row of a recording's `start.db`, read only (P17.7: checking that an imported recording
+ * really is anonymized), with each table's columns in order.
+ * @param {string} file
+ * @returns {{ rows: Record<string, Record<string, unknown>[]>, columns: Record<string, string[]>, freePages: number }}
+ *   `freePages`: pages a VACUUM would have cleared, where old values can linger.
+ */
+export function snapshotRows(file) {
+  const copy = openDatabase(file, { readOnly: true });
+  try {
+    const tables = copy
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+         ORDER BY name`,
+      )
+      .all()
+      .map((r) => String(r.name));
+    /** @type {Record<string, string[]>} */
+    const columns = {};
+    /** @type {Record<string, Record<string, unknown>[]>} */
+    const rows = {};
+    for (const t of tables) {
+      // The names come from a file someone sent: quoted, so an odd one can't break the SQL.
+      const quoted = `"${t.replaceAll('"', '""')}"`;
+      columns[t] = copy.raw
+        .prepare(`PRAGMA table_info(${quoted})`)
+        .all()
+        .map((c) => String(c.name));
+      rows[t] = copy.prepare(`SELECT * FROM ${quoted} ORDER BY rowid`).all();
+    }
+    const freePages = Number(copy.raw.prepare('PRAGMA freelist_count').get()?.freelist_count ?? 0);
+    return { rows, columns, freePages };
+  } finally {
+    copy.close();
+  }
+}
+
+/**
  * Anonymizes a recording's `start.db` in place (P17.5): every row of every table goes through
  * `rewrite` (people first, so a member's made-up name is the one their entries get), then the
  * file is `VACUUM`ed so the old values don't stay behind in free pages. Revision counters that
