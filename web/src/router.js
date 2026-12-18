@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createRouter, createWebHistory } from 'vue-router';
+import { backupScreen } from './backupComputer.js';
 import { useAuthStore } from './stores/auth.js';
+import { useBackupComputerStore } from './stores/backupComputer.js';
 import { useClubsStore } from './stores/clubs.js';
 
 // Every view is a lazy chunk, so a phone opening live results downloads only what it shows.
@@ -17,6 +19,12 @@ export const routes = [
     meta: { layout: 'public', title: 'AXti.me RM' },
     // rm's club chooser only appeared with two or more clubs; with one, go straight to it.
     beforeEnter: async () => {
+      // A backup computer opens on its read-only Time Keeper or announcer for the live event.
+      const backup = useBackupComputerStore();
+      if (backup.isBackup && backup.liveEvent) {
+        const { clubShort, id } = backup.liveEvent;
+        return `/c/${clubShort}/events/${id}/${backupScreen()}`;
+      }
       const clubs = useClubsStore();
       await clubs.load({ force: true }).catch(() => {});
       const [only, ...rest] = clubs.items;
@@ -416,7 +424,11 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
-  await auth.ensureLoaded();
+  const backup = useBackupComputerStore();
+  await Promise.all([auth.ensureLoaded(), backup.ensureLoaded()]);
+  // A backup computer shows the Time Keeper read-only, to anyone (phase 12, P12.7): nobody signs
+  // in on it, and the page changes nothing there.
+  if (backup.isBackup && to.name === 'event-time-keeper') return true;
 
   // A fresh install only offers the setup wizard, and the timer test (P5.9), which needs no club.
   if (auth.needsSetup)

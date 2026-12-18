@@ -90,7 +90,7 @@ test('copy stream: the backup computer copies the main computer and follows each
   assert.equal(mainHealth.role, 'primary');
   assert.equal(mainHealth.state, 'in-sync');
   const mainPublic = (await apiClient(main.url).get('/backup-computer/state')).body;
-  assert.deepEqual(mainPublic, { role: 'primary', peerName: null, health: null });
+  assert.deepEqual(mainPublic, { role: 'primary', peerName: null, health: null, liveEvent: null });
   const spareState = (await apiClient(spare.url).get('/backup-computer/state')).body;
   assert.equal(spareState.health.role, 'standby');
   assert.ok(spareState.peerName);
@@ -204,6 +204,15 @@ test('copy stream: screens on the backup computer hear each copied change', asyn
   const { main, spare, event, carNumber, caughtUp } = await pairedComputers(t);
   eventsRepo(main.running.db).setLive(event.id);
   await until(caughtUp, 'the first copy');
+
+  // The backup computer's screen knows which event to open.
+  await until(
+    async () => (await apiClient(spare.url).get('/backup-computer/state')).body.liveEvent !== null,
+    'the live event on the backup computer',
+  );
+  const state = (await apiClient(spare.url).get('/backup-computer/state')).body;
+  assert.equal(state.liveEvent.id, event.id);
+  assert.ok(state.liveEvent.clubShort);
 
   const screen = connect(spare.url, { transports: ['websocket'], reconnection: false });
   t.after(() => screen.close());

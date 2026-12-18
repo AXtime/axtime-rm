@@ -2,6 +2,7 @@
 import express, { Router } from 'express';
 import { authOf, requireAuth, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
+import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { usersRepo } from '../db/repos/users.js';
 import { browseServices } from '../mdns.js';
@@ -90,8 +91,17 @@ export function standbyRouter({
   router.get('/backup-computer/state', (_req, res) => {
     const { role, peer } = standby.status();
     res.set('Cache-Control', 'no-store');
-    if (role !== 'standby') return res.json({ role, peerName: null, health: null });
-    res.json({ role, peerName: peer?.name ?? null, health: health() });
+    if (role !== 'standby')
+      return res.json({ role, peerName: null, health: null, liveEvent: null });
+    // The live event, so the backup computer's screen opens its Time Keeper or announcer.
+    const live = events.getLive();
+    const club = live ? clubsRepo(db).getById(live.clubId) : null;
+    res.json({
+      role,
+      peerName: peer?.name ?? null,
+      health: health(),
+      liveEvent: live && club ? { id: live.id, name: live.name, clubShort: club.shortName } : null,
+    });
   });
 
   router.post('/backup-computer/window', manage, async (req, res) => {

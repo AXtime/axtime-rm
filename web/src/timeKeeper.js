@@ -220,3 +220,38 @@ export function resultChange(run, next) {
     : `Run ${run.runNumber}: ${PENALTY_LABELS[run.penalty]} taken off`;
   return { message, undo: { penalty: run.penalty } };
 }
+
+/** The driver fields a results line carries (`driverOf` on the server), and nothing else. */
+const DRIVER_FIELDS = /** @type {const} */ ([
+  'id',
+  'carNumber',
+  'firstName',
+  'lastName',
+  'carColor',
+  'className',
+  'paxClass',
+  'isLadies',
+  'isFun',
+  'runGroupId',
+]);
+
+/**
+ * The drivers a read-only Time Keeper names runs with, from the public results stream (phase 12,
+ * P12.7: a backup computer, where nobody signs in to read the registration stream). A
+ * `results:init` line is whole; a `results:update` line carries `id` and what changed, so it is
+ * merged into the driver already held.
+ * @param {readonly any[]} base The drivers held so far ([] for an init).
+ * @param {readonly Record<string, unknown>[]} items Results lines.
+ * @returns {any[]}
+ */
+export function driversFromResults(base, items) {
+  const byId = new Map(base.map((d) => [d.id, d]));
+  for (const item of items) {
+    if (typeof item.id !== 'number') continue;
+    /** @type {Record<string, unknown>} */
+    const driver = { ...byId.get(item.id) };
+    for (const field of DRIVER_FIELDS) if (field in item) driver[field] = item[field];
+    byId.set(item.id, driver);
+  }
+  return [...byId.values()];
+}

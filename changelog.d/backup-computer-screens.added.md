@@ -1,0 +1,1 @@
+The backup computer opens the live event's Time Keeper read-only (or the Announcer) under a strip that says whether it is in sync, and the main computer shows the backup's health on the Backups card, the Overview and the Time Keeper, with a red bar on staff screens when contact is lost (P12.7c).

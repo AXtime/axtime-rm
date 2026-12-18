@@ -11,6 +11,7 @@ import {
   Monitor,
   Radio,
 } from '@lucide/vue';
+import { backupHealthLine, mainHealthLine } from './backupComputer.js';
 import { interfaceLabel, stateHelp, stateLabel } from './hardware.js';
 import { diskSize } from './serverSettings.js';
 import { usbWarningText } from './usbBackup.js';
@@ -177,22 +178,33 @@ export function usbTile(status) {
   };
 }
 
+/** The health tones in the tiles' tones. */
+const TILE_TONES = /** @type {const} */ ({
+  ok: 'ok',
+  info: 'muted',
+  warn: 'warn',
+  danger: 'bad',
+  muted: 'muted',
+});
+
 /**
- * The Backup computer tile (phase 12, P12.6; health comes with P12.7).
+ * The Backup computer tile (phase 12, P12.6; health since P12.7).
  * @param {import('./api/backupComputer.js').BackupComputerStatus | null} status
  * @returns {Tile}
  */
 export function backupComputerTile(status) {
   if (!status) return { tone: 'muted', value: 'Can’t be read', detail: 'Try again in a moment.' };
   if (status.role === 'standby') {
-    return {
-      tone: 'ok',
-      value: 'This is the backup',
-      detail: `Keeps a copy of ${status.peer?.name ?? 'the main computer'}.`,
-    };
+    const line = backupHealthLine(status.health, status.peer?.name ?? 'the main computer');
+    return { tone: TILE_TONES[line.tone], value: 'This is the backup', detail: `${line.text}.` };
   }
   if (status.peer) {
-    return { tone: 'ok', value: 'Paired', detail: `${status.peer.name} is the backup computer.` };
+    const line = mainHealthLine(status.health);
+    return {
+      tone: status.health ? TILE_TONES[line.tone] : 'ok',
+      value: status.health ? line.word : 'Paired',
+      detail: `${status.peer.name} is the backup computer.`,
+    };
   }
   if (status.window) {
     return { tone: 'muted', value: 'Waiting', detail: 'Waiting for a backup computer to pair.' };

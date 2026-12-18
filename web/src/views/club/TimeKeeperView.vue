@@ -20,6 +20,7 @@ import * as eventsApi from '../../api/events.js';
 import { getHardware } from '../../api/hardware.js';
 import * as participantsApi from '../../api/participants.js';
 import * as timingApi from '../../api/timing.js';
+import { mainHealthLine } from '../../backupComputer.js';
 import { matchesFor, moveInQueue, moveToIndex, QUEUE_MESSAGES } from '../../carQueuer.js';
 import AppDialog from '../../components/AppDialog.vue';
 import CarColor from '../../components/CarColor.vue';
@@ -54,11 +55,13 @@ import {
   shortcutAction,
   withKey,
 } from '../../shortcuts.js';
+import { useBackupComputerStore } from '../../stores/backupComputer.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
 import {
   CHRONO_MESSAGES,
   countedRunsOf,
+  driversFromResults,
   editBody,
   editKeyAction,
   formatMs,
@@ -82,7 +85,22 @@ import {
 const confirm = useConfirmStore();
 const toasts = useToastsStore();
 const { status } = useConnectionStatus();
-const { club, event, items: entries, loading, error } = useEventEntries();
+// On a backup computer the page is read only, for anyone (phase 12, P12.7): it follows the main
+// computer's changes and hides every control that changes something. The registration stream
+// and list need a role, so its drivers come from the public results stream instead.
+const backup = useBackupComputerStore();
+const readOnly = computed(() => backup.isBackup);
+/** The health tones in the timer badge's colors. */
+const BADGE_TONES = { ok: 'ok', info: 'muted', warn: 'warn', danger: 'bad', muted: 'muted' };
+/** On the main computer: how its backup computer is doing (the layout keeps it checked). */
+const backupChip = computed(() => {
+  if (backup.role !== 'primary' || !backup.health) return null;
+  const line = mainHealthLine(backup.health);
+  return { text: line.text, tone: BADGE_TONES[line.tone] };
+});
+const { club, event, items: entries, loading, error } = useEventEntries({
+  entries: !backup.isBackup,
+});
 
 /** @type {import('vue').Ref<QueueItem[]>} */
 const queue = ref([]);
@@ -170,10 +188,13 @@ watch(
       }),
       joinStream(eventId, 'results', EVENTS.RESULTS_INIT, RESULTS_MESSAGES, {
         onInit: (s) => {
-          if (mine === joined) counted.value = countedRunsOf(new Map(), s.items);
+          if (mine !== joined) return;
+          counted.value = countedRunsOf(new Map(), s.items);
+          if (readOnly.value) entries.value = driversFromResults([], s.items);
         },
         onMessage: (_n, m) => {
           counted.value = countedRunsOf(counted.value, m.items);
+          if (readOnly.value) entries.value = driversFromResults(entries.value, m.items);
         },
         onError: streamError,
       }),
@@ -187,7 +208,7 @@ eventTimer = setInterval(refreshEvent, EVENT_REFRESH_MS);
 /** @type {import('vue').Ref<{ label: string, tone: string } | null>} */
 const hardwareBadge = ref(null);
 async function checkHardware() {
-  if (!event.value?.isLive) {
+  if (!event.value?.isLive || readOnly.value) {
     hardwareBadge.value = null;
     return;
   }
@@ -885,7 +906,7 @@ function onShortcut(e) {
   if (document.querySelector('dialog[open]')) return;
   const target = /** @type {HTMLElement | null} */ (e.target);
   if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-  if (!shortcuts.value.enabled) return;
+  if (!shortcuts.value.enabled || readOnly.value) return;
   const action = shortcutAction(e, shortcuts.value.keys);
   if (!action) return;
   e.preventDefault();
@@ -966,7 +987,7 @@ function saveKeys() {
         <div class="now" data-testid="now-running">
           <span class="dot" :style="{ background: runningGroup?.color ?? 'transparent' }" aria-hidden="true" />
           <span>Session {{ event.currentSession }} of {{ event.sessions }}<template v-if="runningGroup"> · {{ runningGroup.name }}<template v-if="runningGroup.label"> ({{ runningGroup.label }})</template></template></span>
-          <button class="btn btn-quiet btn-small" type="button" @click="openSession">Change</button>
+          <button v-if="!readOnly" class="btn btn-quiet btn-small" type="button" @click="openSession">Change</button>
         </div>
         <span class="on-course" data-testid="on-course">
           <Flag :size="16" aria-hidden="true" /> {{ onCourse.length }} on course
@@ -978,11 +999,18 @@ function saveKeys() {
           :to="`/c/${club.shortName}/events/${event.id}/hardware`"
           data-testid="hardware-badge"
         >Timer: {{ hardwareBadge.label }}</RouterLink>
+        <span
+          v-if="backupChip"
+          class="hardware-badge"
+          :class="`tone-${backupChip.tone}`"
+          data-testid="backup-chip"
+        >{{ backupChip.text }}</span>
         <span class="spacer" />
-        <button class="btn btn-quiet tk-keys-btn" type="button" aria-label="Keyboard shortcuts" data-testid="tk-keys" @click="openKeys">
+        <span v-if="readOnly" class="read-only-tag" data-testid="tk-read-only">Read only</span>
+        <button v-if="!readOnly" class="btn btn-quiet tk-keys-btn" type="button" aria-label="Keyboard shortcuts" data-testid="tk-keys" @click="openKeys">
           <Keyboard :size="18" aria-hidden="true" /> <span class="keys-label">Shortcuts</span>
         </button>
-        <details class="help">
+        <details v-if="!readOnly" class="help">
           <summary class="icon-btn" aria-label="What the Time Keeper does"><CircleHelp :size="20" aria-hidden="true" /></summary>
           <p>
             Make sure the car crossing the finish is the one shown next in the queue, watch that
@@ -997,16 +1025,17 @@ function saveKeys() {
       </div>
 
       <p v-if="offline" class="alert" role="alert" data-testid="offline">
-        Not connected. Changes are blocked until the connection is back, so nothing is typed blind.
+        <template v-if="readOnly">Not connected. This screen isn’t updating until the connection is back.</template>
+        <template v-else>Not connected. Changes are blocked until the connection is back, so nothing is typed blind.</template>
       </p>
 
       <div class="tk-grid">
         <section class="panel tk-queue-panel" aria-labelledby="queue-title">
           <header class="panel-head">
             <h2 id="queue-title">Queue <span class="count">{{ queue.length }}</span></h2>
-            <span v-if="queue.length > 1" class="hint">Drag a car by its grip to reorder</span>
+            <span v-if="queue.length > 1 && !readOnly" class="hint">Drag a car by its grip to reorder</span>
           </header>
-          <div v-if="groupSuggestion" class="group-switch" role="status" data-testid="group-switch">
+          <div v-if="groupSuggestion && !readOnly" class="group-switch" role="status" data-testid="group-switch">
             <span class="dot" :style="{ background: groupSuggestion.group.color }" aria-hidden="true" />
             <span class="group-switch-text">
               <strong>{{ groupSuggestion.count }} {{ groupSuggestion.group.name }} cars queued.</strong>
@@ -1027,6 +1056,7 @@ function saveKeys() {
               :data-queue-index="index"
             >
               <span
+                v-if="!readOnly"
                 class="grip"
                 :class="{ disabled: busy || offline || queue.length < 2 }"
                 :aria-label="`Drag #${item.driver.carNumber} to reorder`"
@@ -1045,7 +1075,7 @@ function saveKeys() {
                   <template v-if="index < onCourse.length">On course <RunningClock :start="onCourse[index]" :offset="clockOffset" /> · </template>{{ item.driver.className }}<template v-if="carText(item.participantId)"> · {{ carModelOf(item.participantId) }} <CarColor :color="driverOf(item.participantId)?.carColor" /></template> · run {{ item.driverRunNumber }}
                 </span>
               </span>
-              <span class="q-actions">
+              <span v-if="!readOnly" class="q-actions">
                 <button v-if="index < onCourse.length" class="btn btn-small" type="button" :disabled="busy || offline" :aria-label="`#${item.driver.carNumber} left the course (DNF)`" @click="leftCourse(item)">Left course</button>
                 <!-- The next car to finish gets the button; finishing another car out of turn is
                      rare, so it waits in the row's menu. -->
@@ -1067,7 +1097,7 @@ function saveKeys() {
             </li>
           </ol>
           <p v-if="queue.length === 0" class="muted empty">No cars queued.</p>
-          <div class="add">
+          <div v-if="!readOnly" class="add">
             <h3 class="visually-hidden">Add driver to queue</h3>
             <div class="add-row">
               <SearchField v-model="addText" label="Add driver to queue" :placeholder="`Add car: number, name or class (${keyOf('add')})`" data-testid="tk-add" />
@@ -1094,7 +1124,7 @@ function saveKeys() {
         <section class="panel tk-runs-panel" aria-labelledby="runs-title">
           <header class="panel-head">
             <h2 id="runs-title">{{ showAll ? 'All runs' : 'Recent runs' }} <span class="count">{{ runs.length }}</span></h2>
-            <button v-if="!showAll && runs.length > 0" class="btn btn-small" type="button" :disabled="loadingAll" @click="loadAllRuns">{{ loadingAll ? 'Loading…' : 'Show all runs' }}</button>
+            <button v-if="!showAll && runs.length > 0 && !readOnly" class="btn btn-small" type="button" :disabled="loadingAll" @click="loadAllRuns">{{ loadingAll ? 'Loading…' : 'Show all runs' }}</button>
           </header>
           <div class="table-wrap">
             <table class="runs" data-testid="tk-runs">
@@ -1106,7 +1136,7 @@ function saveKeys() {
                   <th scope="col" class="center">Cones</th>
                   <th scope="col" class="right">Total</th>
                   <th scope="col" class="center col-result">Result</th>
-                  <th scope="col"><span class="visually-hidden">Options</span></th>
+                  <th v-if="!readOnly" scope="col"><span class="visually-hidden">Options</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -1119,7 +1149,8 @@ function saveKeys() {
                   </td>
                   <td class="right col-raw time">{{ r.rawMs > 0 ? formatMs(r.rawMs) : '—' }}</td>
                   <td class="center">
-                    <span class="stepper">
+                    <strong v-if="readOnly" class="cones-n" :class="{ zero: r.cones === 0 }">{{ r.cones }}</strong>
+                    <span v-else class="stepper">
                       <button class="step" type="button" :disabled="busy || offline || r.cones === 0" :aria-label="`One cone less on run ${r.runNumber}`" @click="applyFix(r, 'coneDown')">−</button>
                       <strong class="cones-n" :class="{ zero: r.cones === 0 }">{{ r.cones }}</strong>
                       <button class="step" type="button" :disabled="busy || offline" :aria-label="`One cone more on run ${r.runNumber}`" @click="applyFix(r, 'coneUp')">+</button>
@@ -1127,19 +1158,23 @@ function saveKeys() {
                   </td>
                   <td class="right total">
                     <!-- The total opens the edit: it is the one time every width shows. -->
-                    <button class="time-btn" type="button" :disabled="offline" :aria-label="`Edit run ${r.runNumber}`" @click="openEdit(r)">
+                    <span v-if="readOnly" class="time-btn">
+                      <span v-if="r.penalty" class="pill" :class="`pill-${r.penalty}`">{{ PENALTY_LABELS[r.penalty] }}</span>
+                      <template v-else>{{ totalText(r) }}</template>
+                    </span>
+                    <button v-else class="time-btn" type="button" :disabled="offline" :aria-label="`Edit run ${r.runNumber}`" @click="openEdit(r)">
                       <span v-if="r.penalty" class="pill" :class="`pill-${r.penalty}`">{{ PENALTY_LABELS[r.penalty] }}</span>
                       <template v-else>{{ totalText(r) }}</template>
                     </button>
                   </td>
                   <td class="col-result">
                     <!-- One tap each, with Undo in the toast; pressed again takes it back off. -->
-                    <span class="result-toggles">
+                    <span v-if="!readOnly" class="result-toggles">
                       <button class="chip chip-rerun" :class="{ on: r.penalty === 'rerun' }" type="button" :aria-pressed="r.penalty === 'rerun'" :disabled="busy || offline" :aria-label="`Rerun for run ${r.runNumber}`" @click="applyFix(r, 'rerun')">Rerun</button>
                       <button class="chip chip-dnf" :class="{ on: r.penalty === 'dnf' }" type="button" :aria-pressed="r.penalty === 'dnf'" :disabled="busy || offline" :aria-label="`DNF for run ${r.runNumber}`" @click="applyFix(r, 'dnf')">DNF</button>
                     </span>
                   </td>
-                  <td>
+                  <td v-if="!readOnly">
                     <button class="icon-btn" type="button" :disabled="offline" :aria-label="`Options for run ${r.runNumber}`" @click="openOptions(r)">
                       <Ellipsis :size="18" aria-hidden="true" />
                     </button>
@@ -1166,7 +1201,7 @@ function saveKeys() {
             <p class="last-detail">
               Raw {{ lastRun.rawMs > 0 ? formatMs(lastRun.rawMs) : '—' }} · {{ lastRun.cones === 1 ? '1 cone' : `${lastRun.cones} cones` }}
             </p>
-            <div class="last-actions">
+            <div v-if="!readOnly" class="last-actions">
               <button class="btn" type="button" :disabled="busy || offline" @click="applyFix(lastRun, 'coneUp')">+1 cone <kbd>{{ keyOf('coneUp') }}</kbd></button>
               <button class="btn" type="button" :disabled="busy || offline || lastRun.cones === 0" @click="applyFix(lastRun, 'coneDown')">−1 cone <kbd>{{ keyOf('coneDown') }}</kbd></button>
               <button class="btn" :class="{ active: lastRun.penalty === 'dnf' }" type="button" :aria-pressed="lastRun.penalty === 'dnf'" :disabled="busy || offline" @click="applyFix(lastRun, 'dnf')">DNF <kbd>{{ keyOf('dnf') }}</kbd></button>
@@ -1177,7 +1212,7 @@ function saveKeys() {
           <p v-else class="muted">No finishes yet.</p>
         </section>
 
-        <section class="panel tk-fix-panel" aria-labelledby="fix-title">
+        <section v-if="!readOnly" class="panel tk-fix-panel" aria-labelledby="fix-title">
           <h2 id="fix-title" class="label">Fix the course</h2>
           <div class="fix-actions">
             <button v-for="a in COURSE_ACTIONS" :key="a.key" class="btn" type="button" :disabled="busy || offline" @click="courseAction(a)">
@@ -1187,7 +1222,7 @@ function saveKeys() {
         </section>
       </div>
 
-      <footer v-if="shortcuts.enabled" class="tk-keys">
+      <footer v-if="shortcuts.enabled && !readOnly" class="tk-keys">
         <span class="visually-hidden">Keyboard shortcuts:</span>
         <span v-for="h in keyHints" :key="h.id"><kbd>{{ h.key }}</kbd> {{ h.short }}</span>
       </footer>
@@ -1433,6 +1468,13 @@ function saveKeys() {
   min-height: var(--space-6);
   padding: var(--space-1) var(--space-3);
   font-size: var(--font-size-1);
+}
+.read-only-tag {
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-1);
+  color: var(--color-text-muted);
 }
 .hardware-badge {
   padding: var(--space-1) var(--space-2);

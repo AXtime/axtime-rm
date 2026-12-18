@@ -75,6 +75,11 @@ export const useAuthStore = defineStore('auth', () => {
     reconnectSocket();
   }
 
+  /** Ask the server again whether setup is needed (this computer became a backup computer). */
+  async function refreshSetup() {
+    needsSetup.value = (await authApi.fetchSetupStatus()).needsSetup;
+  }
+
   /** Read the session again after the server started one, such as a photo upload session. */
   async function refresh() {
     me.value = await authApi.fetchMe();
@@ -116,6 +121,7 @@ export const useAuthStore = defineStore('auth', () => {
     sessionEndsAt,
     isWorker,
     needsSetup,
+    refreshSetup,
     loaded,
     loggedIn,
     ensureLoaded,

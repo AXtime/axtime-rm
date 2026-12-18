@@ -194,3 +194,24 @@ test('backupComputerTile: none, waiting, paired, and on the backup computer itse
   const standby = backupComputerTile(/** @type {any} */ ({ ...base, role: 'standby', peer }));
   assert.equal(standby.value, 'This is the backup');
 });
+
+test('backupComputerTile: the copy’s health on both computers', () => {
+  const peer = { name: 'Spare laptop', address: 'http://10.0.0.2:5181', installId: 'x' };
+  const base = { role: 'primary', peer, pairedAt: null, window: null, joining: null };
+  const health = { role: 'primary', seq: 9, behindBy: 0, heardAt: 0 };
+  const tile = (/** @type {any} */ h, role = 'primary') =>
+    backupComputerTile(/** @type {any} */ ({ ...base, role, health: { ...health, ...h } }));
+  assert.deepEqual(
+    [tile({ state: 'in-sync' }).tone, tile({ state: 'in-sync' }).value],
+    ['ok', 'In sync'],
+  );
+  assert.deepEqual(
+    [tile({ state: 'lost-contact' }).tone, tile({ state: 'lost-contact' }).value],
+    ['bad', 'No contact'],
+  );
+  assert.equal(tile({ state: 'behind', behindBy: 3 }).tone, 'warn');
+  assert.equal(tile({ state: 'not-connected' }).value, 'Not connected');
+  const standby = tile({ role: 'standby', state: 'in-sync' }, 'standby');
+  assert.equal(standby.value, 'This is the backup');
+  assert.match(standby.detail, /In sync with Spare laptop/);
+});

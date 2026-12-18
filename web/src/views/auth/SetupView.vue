@@ -15,6 +15,7 @@ import FormField from '../../components/FormField.vue';
 import LiveConnectCard from '../../components/LiveConnectCard.vue';
 import SetupBackupComputer from '../../components/SetupBackupComputer.vue';
 import { useAuthStore } from '../../stores/auth.js';
+import { useBackupComputerStore } from '../../stores/backupComputer.js';
 import { usbBackupText } from '../../usbBackup.js';
 
 const auth = useAuthStore();
@@ -43,6 +44,7 @@ const asBackup = ref(false);
 /** The main computer this one is now the backup computer for. */
 /** @type {import('vue').Ref<string | null>} */
 const backupFor = ref(null);
+const backupStore = useBackupComputerStore();
 
 onMounted(async () => {
   try {
@@ -61,6 +63,21 @@ onMounted(async () => {
 /** @param {import('../../api/backupComputer.js').BackupComputerStatus} status */
 function paired(status) {
   backupFor.value = status.peer?.name ?? '';
+  // The header strip and the home page follow the new role without a reload.
+  backupStore.load();
+}
+
+/** The home page opens the live event's backup screen once the role and setup state are fresh. */
+async function openBackupScreen() {
+  busy.value = true;
+  try {
+    await Promise.all([backupStore.load(), auth.refreshSetup()]);
+    await router.push('/');
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function unpairHere() {
@@ -69,6 +86,7 @@ async function unpairHere() {
     await backupApi.unpairFromSetup();
     backupFor.value = null;
     asBackup.value = false;
+    backupStore.load();
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -178,6 +196,7 @@ function printCard() {
       </p>
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
       <div class="form-actions">
+        <button class="btn btn-primary" type="button" :disabled="busy" data-testid="setup-backup-open" @click="openBackupScreen">Open the backup screen</button>
         <button class="btn" type="button" :disabled="busy" @click="unpairHere">Unpair</button>
       </div>
     </div>
