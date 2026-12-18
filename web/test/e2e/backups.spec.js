@@ -81,3 +81,31 @@ test('backup computer card: pair opens a 10-minute wait with the steps, and stop
   await expect(card.getByTestId('backup-computer-pair')).toBeVisible();
   expect(outsideRequests).toEqual([]);
 });
+
+// A computer with data of its own (P12.9c): the owner can make it the backup computer, after
+// typing REPLACE; pairing itself is in server/test/api/standby.test.js.
+test('backup computer card: make this the backup computer asks for REPLACE first', async ({
+  page,
+  outsideRequests,
+}) => {
+  await page.goto('/login');
+  await page.getByLabel('Username').fill(ADMIN.username);
+  await page.getByLabel('Password').fill(ADMIN.password);
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
+
+  await page.goto('/server/backups');
+  const card = page.getByTestId('backup-computer');
+  await card.getByTestId('backup-computer-replace').click();
+  await expect(card.getByRole('heading', { name: 'Make this the backup computer' })).toBeVisible();
+  await expect(card.getByRole('alert')).toContainText('will be replaced');
+  await card.getByLabel("Or type the main computer's address").fill('192.0.2.1');
+  const pair = card.getByRole('button', { name: 'Pair', exact: true });
+  await expect(pair).toBeDisabled();
+  await card.getByLabel('Type REPLACE to go on').fill('REPLACE');
+  await expect(pair).toBeEnabled();
+  if (process.env.AXTIME_SHOTS) await card.screenshot({ path: process.env.AXTIME_SHOTS });
+  await card.getByRole('button', { name: 'Cancel' }).click();
+  await expect(card.getByTestId('backup-computer-replace')).toBeVisible();
+  expect(outsideRequests).toEqual([]);
+});

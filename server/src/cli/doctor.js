@@ -21,6 +21,7 @@ import { MIN_FREE_BYTES_FOR_EVENT_PHOTOS } from '../domain/photos/settings.js';
 import { listPorts } from '../hardware/ports.js';
 import { INSTALL_ID_FILE } from '../install.js';
 import { lanUrls } from '../lan.js';
+import { loadNode } from '../standby/node.js';
 import { COPY_FILE } from '../usb/drives.js';
 import { BUILD, VERSION } from '../version.js';
 
@@ -62,7 +63,8 @@ export function formatReport(checks) {
  * @param {object} input
  * @param {Record<string, string | undefined>} input.env With AXTIME_DATA_DIR set to the data folder.
  * @param {string} input.cwd
- * @param {{ listPorts?: typeof listPorts, groups?: () => string[] | null }} [deps] Tests replace these.
+ * @param {{ listPorts?: typeof listPorts, groups?: () => string[] | null, fetch?: typeof fetch }} [deps]
+ *   Tests replace these.
  * @returns {Promise<{ checks: Check[], failed: boolean }>}
  */
 export async function runDoctor({ env, cwd }, deps = {}) {
@@ -142,6 +144,8 @@ export async function runDoctor({ env, cwd }, deps = {}) {
       add('fail', 'Database', errorText(err));
     }
   }
+
+  if (existsSync(config.dataDir)) await backupComputerCheck(config.dataDir, add, deps.fetch);
 
   const port = await portState(config.host, config.port);
   if (port === 'free') add('ok', 'Port', `${config.port} is free`);
@@ -282,6 +286,65 @@ function usbCheck(db, dataDir, add) {
     );
   } else if (meta.seq === latest) add('ok', 'USB backup', `up to date (${folder})`);
   else add('warn', 'USB backup', `${latest - meta.seq} changes behind (${folder})`);
+}
+
+/**
+ * The backup computer (phase 12, P12.9c): this computer's part in a pair, and whether the other
+ * computer answers. Only roles, addresses and change numbers: no names.
+ * @param {string} dataDir
+ * @param {(status: Status, label: string, detail: string) => void} add
+ * @param {typeof fetch} [fetchImpl]
+ */
+export async function backupComputerCheck(dataDir, add, fetchImpl = fetch) {
+  const node = loadNode(dataDir);
+  if (node.role === 'single' || !node.peer) {
+    add('info', 'Backup computer', 'not paired');
+    return;
+  }
+  const here = node.role === 'primary' ? 'main computer' : 'backup computer';
+  const there = node.role === 'primary' ? 'backup computer' : 'main computer';
+  let copy = '';
+  if (node.role === 'standby') {
+    const meta = readCopyMeta(path.join(dataDir, DB_FILE_NAME));
+    copy = meta ? `, copy has change ${meta.seq}` : ', no copy yet';
+  }
+  add('info', 'Backup computer', `this is the ${here} (term ${node.term}${copy})`);
+  /** @type {{ role?: unknown, term?: unknown } | null} */
+  let answer = null;
+  try {
+    const res = await fetchImpl(`${node.peer.address}/api/v1/connect`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (res.ok) answer = await res.json();
+  } catch {
+    // Off, or not on this network.
+  }
+  const where = node.peer.address.replace(/^http:\/\//, '');
+  if (!answer) {
+    add(
+      'warn',
+      'Partner',
+      `the ${there} doesn't answer at ${where}: is it on and on this Wi-Fi? (It is looked for at a new address by itself.)`,
+    );
+    return;
+  }
+  const role = String(answer.role ?? '');
+  const term = Number(answer.term);
+  if (role === 'primary' && node.role === 'primary' && term > node.term) {
+    add(
+      'warn',
+      'Partner',
+      `${where} took over (term ${term}): this computer becomes its backup when AXti.me runs`,
+    );
+  } else if (role === (node.role === 'primary' ? 'standby' : 'primary')) {
+    add('ok', 'Partner', `the ${there} answers at ${where} (term ${term})`);
+  } else {
+    add(
+      'warn',
+      'Partner',
+      `${where} answers as ${role || 'an older AXti.me'}, not as the ${there}`,
+    );
+  }
 }
 
 /**

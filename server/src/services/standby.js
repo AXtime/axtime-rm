@@ -16,7 +16,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { SECRET_KEY_FILE } from '../integrations/secretBox.js';
@@ -24,6 +24,7 @@ import {
   checkNumber,
   commitment,
   deriveKeys,
+  installTag,
   newKeyPair,
   newNonce,
   open,
@@ -45,6 +46,8 @@ const CLOCK_SAVE_MS = 2000;
 /** A copy-stream request waits up to 2 s for a change; a snapshot can be large. */
 const CHANGES_TIMEOUT_MS = 10_000;
 const SNAPSHOT_TIMEOUT_MS = 120_000;
+/** Looking for a partner that moved to another address (P12.9c) happens at most this often. */
+const FIND_PARTNER_EVERY_MS = 30_000;
 /** The spare asks the main computer whether the person there confirmed, this often. */
 const POLL_MS = 1_000;
 
@@ -197,6 +200,10 @@ export async function isLocalTarget(
  *   may be contacted (local network only).
  * @param {(role: 'single' | 'primary' | 'standby', previous: 'single' | 'primary' | 'standby') => void} [deps.onRoleChange]
  *   Called after this computer's role changed and was saved (P12.7 starts or stops copying).
+ * @param {() => Promise<import('../mdns.js').FoundService[]>} [deps.browse] The AXti.me computers
+ *   on the network (mDNS), to find a partner that moved to another address (P12.9c).
+ * @param {() => void} [deps.beforeReplace] Keeps a backup of this computer's own data before it
+ *   becomes a backup computer anyway (P12.9c); throws when it can't.
  */
 export function createStandbyService({
   dataDir,
@@ -212,8 +219,14 @@ export function createStandbyService({
   canStandby = () => true,
   allowTarget = (baseUrl) => isLocalTarget(baseUrl),
   onRoleChange = () => {},
+  browse = async () => [],
+  beforeReplace = () => {},
 }) {
   let node = loadNode(dataDir);
+  /** When the partner was last looked for on the network (P12.9c). */
+  let searchedAt = -Infinity;
+  /** @type {Promise<boolean> | null} */
+  let searching = null;
 
   /**
    * Saves a new role and tells the server (after saving, so a crash in between leaves the file
@@ -269,6 +282,8 @@ export function createStandbyService({
    * @property {number} clockOffset The main computer's clock minus this one's.
    * @property {'comparing' | 'waiting' | 'paired' | 'refused' | 'failed'} state
    * @property {string | null} problem
+   * @property {boolean} replace This computer has data of its own, replaced by the copy (typed
+   *   REPLACE, P12.9c).
    */
   /** @type {Outgoing | null} */
   let outgoing = null;
@@ -627,6 +642,7 @@ export function createStandbyService({
       throw new StandbyError(
         'not_found',
         `Couldn’t reach ${baseUrl.replace(/^http:\/\//, '')}. Check it’s on and on this Wi-Fi.`,
+        'unreachable',
       );
     }
     const json = await res.json().catch(() => ({}));
@@ -665,8 +681,10 @@ export function createStandbyService({
   /**
    * The spare starts pairing with the computer at `baseUrl`.
    * @param {string} baseUrl
+   * @param {{ replace?: boolean }} [options] `replace`: this computer has data of its own, which
+   *   the copy replaces (kept in a `before-replace` backup first).
    */
-  async function join(baseUrl) {
+  async function join(baseUrl, { replace = false } = {}) {
     if (node.role !== 'single') {
       throw new StandbyError('conflict', 'This computer is already paired. Unpair it first.');
     }
@@ -711,6 +729,7 @@ export function createStandbyService({
       clockOffset: Number.isSafeInteger(hi.time) ? hi.time - clock() : 0,
       state: 'comparing',
       problem: null,
+      replace,
     };
     return status();
   }
@@ -777,7 +796,18 @@ export function createStandbyService({
   function finishJoin(out, sealedKey) {
     // Someone may have finished this computer's setup while it paired (another tab): a computer
     // with accounts of its own never becomes a backup, since the copy would replace its data.
-    if (!canStandby()) {
+    if (out.replace) {
+      // Its own data goes when the copy arrives: kept first, or it doesn't pair.
+      try {
+        beforeReplace();
+      } catch (err) {
+        log?.warn(`Couldn't keep a backup before becoming a backup computer: ${err}`);
+        return undoJoin(
+          out,
+          'Couldn’t keep a backup of this computer’s data first, so it didn’t pair. Check there is room on the disk.',
+        );
+      }
+    } else if (!canStandby()) {
       return undoJoin(out, 'This computer has its own accounts now, so it can’t be a backup.');
     }
     if (sealedKey) {
@@ -785,6 +815,10 @@ export function createStandbyService({
         const key = open(out.keys.enc, Buffer.from(sealedKey, 'base64url'));
         // The spare's own data is replaced by the copy (P12.7), so its key goes too: the main
         // computer's saved passwords (MotorsportReg) must still open after a takeover.
+        // A computer that had data of its own keeps its old key beside the `before-replace`
+        // backup, which needs it to open its saved passwords if it is ever restored.
+        const own = path.join(dataDir, SECRET_KEY_FILE);
+        if (out.replace && existsSync(own)) copyFileSync(own, `${own}.before-replace`);
         writeFileSync(path.join(dataDir, SECRET_KEY_FILE), `${key.toString('base64')}\n`, {
           mode: 0o600,
         });
@@ -956,7 +990,46 @@ export function createStandbyService({
     };
   }
 
+  /**
+   * The partner stopped answering at its saved address: it may have a new one (the router gave
+   * it another, or it moved from cable to Wi-Fi). Looks on the network for its Bonjour record
+   * (`iid`, from its install id), checks the computer there says it is the partner, and saves the
+   * new address. At most every 30 s; a partner that is really off costs one short search. The
+   * signed copy stream stays the authority: a computer that only claims the install id can't
+   * answer it.
+   * @returns {Promise<boolean>} Whether a new address was saved.
+   */
+  function findPartner() {
+    const peer = node.peer;
+    if (!peer || node.role === 'single') return Promise.resolve(false);
+    if (searching) return searching;
+    if (clock() - searchedAt < FIND_PARTNER_EVERY_MS) return Promise.resolve(false);
+    searchedAt = clock();
+    const other = node.role === 'primary' ? 'standby' : 'primary';
+    searching = (async () => {
+      const tag = installTag(peer.installId);
+      const found = await browse().catch(() => []);
+      for (const service of found) {
+        if (service.txt?.iid !== tag || !isLocalAddress(service.address)) continue;
+        const url = `http://${service.address}:${service.port}`;
+        if (url === peer.address) continue;
+        const there = await probe(url);
+        if (there?.installId !== peer.installId || there.role !== other) continue;
+        // Unpaired or paired again meanwhile: leave the new pair alone.
+        if (node.peer?.installId !== peer.installId) return false;
+        setNode({ ...node, peer: { ...node.peer, address: url } });
+        log?.info(`Found ${peer.name} at a new address: ${service.address}:${service.port}`);
+        return true;
+      }
+      return false;
+    })().finally(() => {
+      searching = null;
+    });
+    return searching;
+  }
+
   return {
+    findPartner,
     info,
     status,
     openWindow,

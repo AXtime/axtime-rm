@@ -341,7 +341,9 @@ export function createApp({
   });
   // The copy stream answers the paired computer's signed requests before sessions, the activity
   // log and the rate limit: one request every 2 s from one address, all day.
-  if (standby && replicaSource) api.use(replicaStreamRouter({ standby, source: replicaSource }));
+  if (standby && replicaSource) {
+    api.use(replicaStreamRouter({ standby, source: replicaSource, photoFiles }));
+  }
   if (db) {
     api.use(loadSession(db));
     // Who did what, from which app (phase-17 P17.1): before the rate limit, so a 429 is logged.

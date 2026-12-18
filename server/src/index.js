@@ -34,7 +34,7 @@ import { createMsrIntegration } from './integrations/msr/index.js';
 import { loadSecretKey, secretBox } from './integrations/secretBox.js';
 import { lanUrls } from './lan.js';
 import { createLogger } from './log.js';
-import { serviceInstanceName, standbyMdnsName, startMdns } from './mdns.js';
+import { browseServices, serviceInstanceName, standbyMdnsName, startMdns } from './mdns.js';
 import { GITHUB_REPO } from './project.js';
 import { createHub } from './realtime/hub.js';
 import { attachRealtime, connectStatusWatcher } from './realtime/index.js';
@@ -47,11 +47,12 @@ import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createHandoff } from './services/handoff.js';
 import { createLiveLink } from './services/liveLink.js';
+import { createPhotoCopier } from './services/photoCopy.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
 import { createRecordingService } from './services/recording.js';
 import { createReplicaFollower, createReplicaSource, emptyDatabase } from './services/replica.js';
-import { createStandbyService } from './services/standby.js';
+import { createStandbyService, StandbyError } from './services/standby.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
@@ -84,6 +85,8 @@ import { BUILD, VERSION } from './version.js';
  * @property {ReturnType<typeof createSyncSender>} syncSender Live sync (phase 10).
  * @property {ReturnType<typeof createLiveLink>} liveLink Linking clubs to live.axti.me (P10.7a).
  * @property {import('./services/photos.js').PhotoFiles} photoFiles Photo files (phase-13).
+ * @property {ReturnType<typeof createPhotoCopier>} photoCopier Photo files to the backup
+ *   computer (phase 12, P12.9c).
  * @property {ReturnType<typeof createRecordingService>} recorder Event-day recordings (P17.3).
  * @property {ReturnType<typeof createActivityLog> | null} activity The activity log (P17.1); null
  *   when activity.db could not be opened.
@@ -184,6 +187,11 @@ export async function startServer({
     install,
     version: VERSION,
     log,
+    browse: () => browseServices({ log }),
+    // "Make this the backup computer" on a computer with data (P12.9c): kept before the copy.
+    beforeReplace: () => {
+      backups.create('before-replace');
+    },
     secretKey: () => loadSecretKey(config.dataDir),
     ownPort: () => listening?.port ?? config.port,
     // Only an install with no accounts may become a backup computer (its data is replaced).
@@ -558,7 +566,20 @@ export async function startServer({
     },
     // The backup computer's screens follow each copied change (P12.7b).
     onApplied: (entries) => copiedPush.applied(entries),
+    // The main computer stopped answering: it may have a new address (P12.9c).
+    onUnreachable: () => void standby.findPartner(),
     heardMainClock: (time) => standby.heardMainClock(time),
+    log,
+  });
+  // Photo files follow once the copy is in sync (P12.9c): they aren't in the change log.
+  const photoCopier = createPhotoCopier({
+    photoFiles,
+    post: (route, body) => standby.signedPost(route, body),
+    key: () => {
+      const node = standby.node();
+      return node.role === 'standby' ? (node.keys?.enc ?? null) : null;
+    },
+    inSync: () => follower.health().state === 'in-sync',
     log,
   });
   const replicaHealth = () => {
@@ -603,6 +624,7 @@ export async function startServer({
         );
       }
       follower.start();
+      photoCopier.start();
       log.info('This computer is now the backup computer: it copies the main computer');
       return;
     }
@@ -610,6 +632,7 @@ export async function startServer({
       // Took over (P12.8): the copy becomes this computer's own data, and it does the main
       // computer's work from now on.
       await follower.stop();
+      await photoCopier.stop();
       copiedPush.reset();
       // Already promoted by `becomeMain` (before the role was saved), unless that was cut short.
       if (replicaCopyRepo(openDb).isCopy()) promoteInPlace(openDb, { term: standby.node().term });
@@ -625,6 +648,7 @@ export async function startServer({
     }
     if (previous === 'standby') {
       await follower.stop();
+      await photoCopier.stop();
       copiedPush.reset();
       await leaveCopy();
       refreshScreens();
@@ -677,6 +701,7 @@ export async function startServer({
       throw new Error('This computer has no copy of the main computer to take over with.');
     }
     await follower.stop();
+    await photoCopier.stop();
     copiedPush.reset();
     const previousTimer = machineSettings.get(HARDWARE_KEY, null);
     /** @type {import('./db/repos/replicaCopy.js').CopyMeta} */
@@ -711,6 +736,7 @@ export async function startServer({
       // Still the backup computer: it follows again.
       followAsCopy(openDb);
       follower.start();
+      photoCopier.start();
       throw err;
     }
     try {
@@ -777,8 +803,10 @@ export async function startServer({
     try {
       const peer = await standby.askTerm();
       if (peer.role === 'primary' && peer.term > standby.node().term) await rejoin(peer);
-    } catch {
-      // The partner is off or away: carry on as the main computer.
+    } catch (err) {
+      // The partner is off or away: carry on as the main computer. It may only have a new
+      // address: look for it (P12.9c).
+      if (err instanceof StandbyError && err.reason === 'unreachable') void standby.findPartner();
     }
   }
   /**
@@ -989,6 +1017,7 @@ export async function startServer({
   if (standby.node().role === 'primary') await checkPeerTerm();
   if (startsAsBackup) {
     follower.start();
+    photoCopier.start();
     log.info('This is the backup computer: it copies the main computer');
   } else if (standby.node().role !== 'standby') {
     await hardware.start();
@@ -1025,6 +1054,7 @@ export async function startServer({
       updates.stop();
       await roleChanges;
       await follower.stop();
+      await photoCopier.stop();
       await syncSender.stop();
       await standingsSender.stop();
       await liveLink.stop();
@@ -1066,6 +1096,7 @@ export async function startServer({
     syncSender,
     liveLink,
     photoFiles,
+    photoCopier,
     activity,
     recorder,
     stop,

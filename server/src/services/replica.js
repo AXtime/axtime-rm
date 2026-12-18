@@ -248,6 +248,8 @@ const NOT_SIGNED_LIMIT = 3;
  * @param {(entries: import('../db/repos/replicaLog.js').ReplicaLogEntry[]) => void} [deps.onApplied]
  * @param {(mainTime: number) => void} [deps.heardMainClock] The main computer's clock, from each
  *   answer (`standby.heardMainClock`), so requests stay signed with the right time.
+ * @param {() => void} [deps.onUnreachable] The main computer didn't answer at all (P12.9c looks
+ *   for it at a new address).
  * @param {() => number} [deps.clock]
  * @param {import('../log.js').Logger} [deps.log]
  * @param {(ms: number) => Promise<void>} [deps.sleep]
@@ -261,6 +263,7 @@ export function createReplicaFollower({
   swapIn,
   onApplied = () => {},
   heardMainClock = () => {},
+  onUnreachable = () => {},
   clock = Date.now,
   log,
   sleep = (ms) =>
@@ -413,6 +416,7 @@ export function createReplicaFollower({
         } else {
           // Not reaching the main computer, or it is busy (a restore): lost contact shows that.
           problem = null;
+          if (err instanceof StandbyError && err.reason === 'unreachable') onUnreachable();
         }
         await sleep(wait);
       }

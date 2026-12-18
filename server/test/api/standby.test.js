@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
+import { clubsRepo } from '../../src/db/repos/clubs.js';
 import { loadSecretKey, SECRET_KEY_FILE } from '../../src/integrations/secretBox.js';
 import { createStandbyService } from '../../src/services/standby.js';
 import { newNonce, signRequest } from '../../src/standby/crypto.js';
@@ -360,4 +361,72 @@ test('backup computer: a spare that got accounts while pairing doesn’t pair, a
     async () => (await keeper.get('/backup-computer')).body.status.role === 'single',
     'the main computer to be unpaired',
   );
+});
+
+test('make this the backup computer: a computer with data of its own, typed REPLACE, kept first (P12.9c)', async (t) => {
+  const { main, spare, mainAddress, loginAs } = await twoComputers(t);
+  const own = spare.running.db;
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  const ownClub = aClub(own, { name: 'Spare Club', shortName: 'spare' });
+  aUser(own, { clubId: null, username: 'spareowner', role: 'owner', passwordHash });
+  aUser(own, { clubId: ownClub.id, username: 'spareadmin', role: 'club_admin', passwordHash });
+  /** @param {string} username */
+  const spareLogin = async (username) => {
+    const api = apiClient(spare.url);
+    assert.equal((await api.post('/auth/login', { username, password: PASSWORD })).status, 200);
+    return api;
+  };
+
+  // Not from the setup screen (it has accounts), and only for whoever may restore backups.
+  assert.equal(
+    (await apiClient(spare.url).post('/setup/backup-computer', { address: mainAddress })).status,
+    409,
+  );
+  assert.equal(
+    (
+      await apiClient(spare.url).post('/backup-computer/replace', {
+        address: mainAddress,
+        confirm: 'REPLACE',
+      })
+    ).status,
+    401,
+  );
+  const admin = await spareLogin('spareadmin');
+  assert.equal(
+    (await admin.post('/backup-computer/replace', { address: mainAddress, confirm: 'REPLACE' }))
+      .status,
+    403,
+  );
+  const owner = await spareLogin('spareowner');
+  const unconfirmed = await owner.post('/backup-computer/replace', {
+    address: mainAddress,
+    confirm: 'yes',
+  });
+  assert.equal(unconfirmed.status, 400);
+  assert.ok(unconfirmed.body.error.fields.confirm);
+
+  const keeper = await loginAs('keeper');
+  await keeper.post('/backup-computer/window');
+  const joined = await owner.post('/backup-computer/replace', {
+    address: mainAddress,
+    confirm: 'REPLACE',
+  });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  const check = joined.body.status.joining.check;
+  await keeper.post('/backup-computer/confirm', { match: true, check });
+  const done = await owner.post('/backup-computer/replace/confirm', { match: true });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.status.role, 'standby');
+
+  // Its own data was kept first, then replaced by the main computer's copy.
+  const kept = spare.running.backups.list().filter((b) => b.kind === 'before-replace');
+  assert.equal(kept.length, 1);
+  await until(
+    async () =>
+      (await apiClient(spare.url).get('/backup-computer/state')).body.health?.state === 'in-sync',
+    'the copy',
+  );
+  const clubs = clubsRepo(spare.running.db).list();
+  assert.ok(!clubs.some((c) => c.shortName === 'spare'), 'its own club was replaced');
+  assert.equal(clubsRepo(main.running.db).list().length, clubs.length);
 });
