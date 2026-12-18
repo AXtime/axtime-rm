@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { isLanOrigin } from '../../src/api/connect.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
 import { runGroupsRepo } from '../../src/db/repos/runGroups.js';
 import { createConnectInfo } from '../../src/services/connectInfo.js';
@@ -30,6 +31,9 @@ test('GET /connect is public and names this RM, what it can do and the live even
   assert.equal(none.body.liveEvent, null);
   // The test server's timer is off: its state, and nothing about its port or settings.
   assert.deepEqual(none.body.timer, { state: 'disabled', garbled: false, battery: null });
+  // Not paired: no page elsewhere may read it from a browser, not even one on the local network.
+  const lan = await fetch(`${url}/api/v1/connect`, { headers: { origin: 'http://192.168.4.20' } });
+  assert.equal(lan.headers.get('access-control-allow-origin'), null);
 
   const club = aClub(db, { name: 'Home Club', shortName: 'home' });
   const season = aSeason(db, club.id);
@@ -97,4 +101,18 @@ test('the timer shows its state, unreadable data and batteries, never its settin
 
   // No hardware manager at all (an app built without one): no timer.
   assert.equal(createConnectInfo({ db, version: '3.0.0' })().timer, null);
+});
+
+test('isLanOrigin accepts local addresses and .local names only', () => {
+  for (const ok of [
+    'http://10.0.0.6:5181',
+    'http://192.168.1.2',
+    'http://[fe80::1]:5181',
+    'http://axtime.local:5181',
+  ]) {
+    assert.equal(isLanOrigin(ok), true, ok);
+  }
+  for (const no of ['http://example.test', 'http://8.8.8.8', 'null', 'not a url']) {
+    assert.equal(isLanOrigin(no), false, no);
+  }
 });

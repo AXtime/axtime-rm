@@ -14,7 +14,9 @@ import './styles/base.css';
 import './styles/utilities.css';
 
 initTheme();
-const app = createApp(App).use(createPinia()).use(router);
+// The router is added once a page that moved here from the other computer of a pair has signed
+// in with its pass (P12.9), so the first navigation's sign-in check already sees it.
+const app = createApp(App).use(createPinia());
 
 // A 401 while logged in means the session ended (it expired, or the password was changed on
 // another device). Forget it, and send pages that need a login back to the login page. A failed
@@ -41,8 +43,8 @@ setUnauthorizedHandler(() => {
   }
 });
 
-// A page that moved here from the other computer of a pair signs in with its pass first (P12.9).
 arriveFromPartner().then((switched) => {
+  app.use(router);
   app.mount('#app');
   connectSocket();
   startFollowing(switched);

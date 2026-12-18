@@ -9,11 +9,12 @@ import {
   followsByAddress,
   moveUrl,
   PASS_EVERY_MS,
+  PASS_SLACK_MS,
   shouldMove,
 } from '../follow.js';
 import { useAuthStore } from '../stores/auth.js';
 import { useToastsStore } from '../stores/toasts.js';
-import { useConnectionStatus } from './socket.js';
+import { useConnectionStatus, usePairRole } from './socket.js';
 
 /**
  * On arrival from the other computer (P12.9): signs in with the pass, if there is one, and takes
@@ -35,7 +36,7 @@ export async function arriveFromPartner() {
 
 /**
  * Keeps the partner's address and a fresh pass while connected, and moves the page once the
- * partner took over. Call once, after the app mounts.
+ * partner took over, or once this computer handed over. Call once, after the app mounts.
  * @param {string | null} switched From `arriveFromPartner`.
  */
 export function startFollowing(switched) {
@@ -43,60 +44,92 @@ export function startFollowing(switched) {
   if (switched) {
     toasts.push(`Switched to the backup computer (${switched}).`, { timeoutMs: 10_000 });
   }
-  if (!followsByAddress(window.location.hostname)) return;
   const auth = useAuthStore();
   const { status } = useConnectionStatus();
+  const pairRole = usePairRole();
   /** @type {{ name: string, url: string, role: string }[]} */
   let peers = [];
-  /** @type {number | null} */
-  let ownTerm = null;
-  /** @type {{ pass: string, expiresAt: number } | null} */
+  /** Whether this page was opened by an address rather than the shared name. */
+  let byAddress = true;
+  /** Whether this page's computer was the main computer while the page was open. */
+  let wasMain = false;
+  /** @type {string | null} */
   let pass = null;
   let lastPassAt = 0;
+  /** Counts the asking loops started: an older loop stops at its next step. */
+  let asking = 0;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let asking;
+  let askTimer;
 
   async function refresh() {
     try {
-      const [lan, connect] = await Promise.all([fetchLan(), get('/connect')]);
+      const lan = await fetchLan();
       peers = lan.peers ?? [];
-      ownTerm = typeof connect.term === 'number' ? connect.term : null;
-      if (peers.length > 0 && auth.loggedIn && Date.now() - lastPassAt >= PASS_EVERY_MS) {
-        const issued = await get('/lan/handoff');
-        pass = issued.pass ? { pass: issued.pass, expiresAt: issued.expiresAt } : null;
+      byAddress = followsByAddress(window.location.hostname, lan.mdnsUrl);
+      if (!auth.loggedIn) {
+        pass = null;
+      } else if (peers.length > 0 && Date.now() - lastPassAt >= PASS_EVERY_MS - PASS_SLACK_MS) {
         lastPassAt = Date.now();
+        const issued = await get('/lan/handoff');
+        pass = issued.pass ?? null;
       }
-      if (!auth.loggedIn) pass = null;
     } catch {
       // Tried again later.
     }
   }
 
-  async function ask() {
-    for (const peer of peers) {
-      try {
-        const res = await fetch(`${peer.url}/api/v1/connect`, { cache: 'no-store' });
-        if (!res.ok) continue;
-        if (shouldMove(await res.json(), ownTerm)) {
-          window.location.assign(moveUrl(window.location, peer, pass, Date.now()));
-          return;
+  const demoted = () => wasMain && pairRole.value.role === 'standby';
+
+  function stopAsking() {
+    asking += 1;
+    clearTimeout(askTimer);
+  }
+
+  /** @param {number} delay */
+  function startAsking(delay) {
+    stopAsking();
+    const loop = asking;
+    const ask = async () => {
+      for (const peer of peers) {
+        try {
+          const res = await fetch(`${peer.url}/api/v1/connect`, { cache: 'no-store' });
+          if (loop !== asking) return;
+          if (!res.ok) continue;
+          const answer = await res.json();
+          if (loop !== asking) return;
+          if (shouldMove(answer, { ...pairRole.value, wasMain })) {
+            window.location.assign(moveUrl(window.location, peer, pass));
+            return;
+          }
+        } catch {
+          // Not reachable from here either: ask again.
         }
-      } catch {
-        // Not reachable from here either: ask again.
       }
-    }
-    asking = setTimeout(ask, ASK_EVERY_MS);
+      if (loop === asking) askTimer = setTimeout(ask, ASK_EVERY_MS);
+    };
+    askTimer = setTimeout(ask, delay);
   }
 
   watch(
     status,
     (now) => {
-      clearTimeout(asking);
       if (now === 'connected') {
+        if (!demoted()) stopAsking();
         refresh();
-      } else if (peers.length > 0) {
-        asking = setTimeout(ask, DOWN_BEFORE_ASKING_MS);
+      } else if (peers.length > 0 && byAddress) {
+        startAsking(DOWN_BEFORE_ASKING_MS);
       }
+    },
+    { immediate: true },
+  );
+  // This computer handed over (or someone took over anyway while it still ran): its sockets stay
+  // up, so the page moves when it hears it is the backup computer now. A page opened on the backup
+  // computer itself (its read-only screen) stays.
+  watch(
+    () => pairRole.value.role,
+    (role) => {
+      if (role === 'primary') wasMain = true;
+      else if (demoted() && peers.length > 0) startAsking(0);
     },
     { immediate: true },
   );

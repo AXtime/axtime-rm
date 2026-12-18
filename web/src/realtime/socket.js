@@ -28,6 +28,19 @@ const serverVersion = ref(null);
  * @type {import('vue').Ref<import('../hardware.js').PublicTimer | null>}
  */
 const timer = ref(null);
+/**
+ * This computer's part in a pair, as `system:hello` and `system:status` tell it (phase 12, P12.9):
+ * role `single`, `primary` or `standby`, and its term (null before it was known, or an older RM).
+ * @type {import('vue').Ref<{ role: string | null, term: number | null }>}
+ */
+const pairRole = ref({ role: null, term: null });
+/** @param {any} connect */
+function notePair(connect) {
+  pairRole.value = {
+    role: typeof connect?.role === 'string' ? connect.role : null,
+    term: typeof connect?.term === 'number' ? connect.term : null,
+  };
+}
 
 function update() {
   // The browser's offline event can arrive before socket.io notices the drop, so check it first.
@@ -42,9 +55,11 @@ socket.on('connect_error', update);
 socket.on(EVENTS.SYSTEM_HELLO, (hello) => {
   serverVersion.value = hello?.version ?? null;
   timer.value = hello?.connect?.timer ?? null;
+  notePair(hello?.connect);
 });
 socket.on(EVENTS.SYSTEM_STATUS, (connect) => {
   timer.value = connect?.timer ?? null;
+  notePair(connect);
 });
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
@@ -82,4 +97,9 @@ export function useConnectionStatus() {
  */
 export function useTimerStatus() {
   return computed(() => (status.value === 'connected' ? timer.value : null));
+}
+
+/** This computer's role and term in a pair, for pages that follow the main computer (P12.9). */
+export function usePairRole() {
+  return readonly(pairRole);
 }

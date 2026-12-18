@@ -2,8 +2,8 @@
 
 // Pages follow the main computer (phase 12, P12.9): a page opened on the main computer's
 // numbered address moves to the backup computer once that one took over, and stays signed in
-// with a handoff pass kept in advance. A page opened by `axtime.local` needn't move: only the main
-// computer answers the name. Pure helpers here; `realtime/follow.js` runs them.
+// with a handoff pass kept in advance. A page opened by `axtime.local` needn't move when the main
+// computer stops: only the main computer answers the name. Pure helpers here; `realtime/follow.js` runs them.
 
 /** How long the connection must be down before the partner is asked. */
 export const DOWN_BEFORE_ASKING_MS = 10_000;
@@ -11,37 +11,53 @@ export const DOWN_BEFORE_ASKING_MS = 10_000;
 export const ASK_EVERY_MS = 5_000;
 /** How often a signed-in page fetches a fresh pass (each works 10 minutes). */
 export const PASS_EVERY_MS = 4 * 60_000;
+/** Slack for the pass timer, so a refresh a little early still fetches a new one. */
+export const PASS_SLACK_MS = 30_000;
 
 /**
- * Whether a page on this host moves at all: the shared name already follows the main computer.
+ * Whether a page on this host moves when its connection drops: a page opened by the shared name
+ * (`axtime.local`, from `/lan`'s `mdnsUrl`) reaches the new main computer by itself. A computer's
+ * own Bonjour name (`timing-laptop.local`) doesn't move, so it follows like an address.
  * @param {string} hostname
+ * @param {string | null | undefined} mdnsUrl
  */
-export const followsByAddress = (hostname) => !/\.local$/i.test(hostname);
-
-/**
- * Whether to move to a partner: only one that says it is the main computer, with a higher term
- * than the computer this page is on. Never just because this one stopped answering.
- * @param {{ role?: string, term?: number } | null} peer The partner's `/connect` answer.
- * @param {number | null} ownTerm This page's computer's term (null before it was known).
- */
-export function shouldMove(peer, ownTerm) {
-  if (!peer || peer.role !== 'primary' || typeof peer.term !== 'number') return false;
-  return ownTerm !== null && peer.term > ownTerm;
+export function followsByAddress(hostname, mdnsUrl) {
+  if (!mdnsUrl) return true;
+  try {
+    return new URL(mdnsUrl).hostname.toLowerCase() !== hostname.toLowerCase();
+  } catch {
+    return true;
+  }
 }
 
 /**
- * The same page on the partner, with the pass (while it works) and the partner's name for the
- * "Switched" note.
+ * Whether to move to a partner: only one that says it is the main computer, never just because
+ * this one stopped answering. Either it has a higher term than this page's computer (it took
+ * over), or this page's computer was the main computer and is now the backup computer (handed
+ * over, or someone took over anyway while it still ran).
+ * @param {{ role?: string, term?: number } | null} peer The partner's `/connect` answer.
+ * @param {{ role: string | null, term: number | null, wasMain: boolean }} own This page's computer
+ *   as its socket last told it (role and term null before they were known).
+ */
+export function shouldMove(peer, own) {
+  if (!peer || peer.role !== 'primary' || typeof peer.term !== 'number') return false;
+  if (own.wasMain && own.role === 'standby') return true;
+  return own.term !== null && peer.term > own.term;
+}
+
+/**
+ * The same page on the partner, with the pass and the partner's name for the "Switched" note.
+ * The pass goes even if it may have run out: the partner checks it by its own clock, which this
+ * device's may not match (event computers often run offline).
  * @param {{ pathname: string, search: string, hash: string }} here
  * @param {{ url: string, name: string }} peer
- * @param {{ pass: string, expiresAt: number } | null} pass
- * @param {number} now
+ * @param {string | null} pass
  */
-export function moveUrl(here, peer, pass, now) {
+export function moveUrl(here, peer, pass) {
   const url = new URL(`${here.pathname}${here.search}${here.hash}`, peer.url);
   url.searchParams.delete('handoff');
   url.searchParams.delete('switched');
-  if (pass && pass.expiresAt > now) url.searchParams.set('handoff', pass.pass);
+  if (pass) url.searchParams.set('handoff', pass);
   url.searchParams.set('switched', peer.name);
   return url.toString();
 }
