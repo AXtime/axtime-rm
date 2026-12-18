@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import express, { Router } from 'express';
 import { authOf, requireAuth, requirePermission } from '../auth/middleware.js';
+import { sessionCookie, sessionStore } from '../auth/sessions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { usersRepo } from '../db/repos/users.js';
 import { browseServices } from '../mdns.js';
 import { peerBaseUrl, StandbyError } from '../services/standby.js';
+import { createTakeOverCheck } from '../services/takeover.js';
 import { HttpError } from './errors.js';
+import { meFor } from './me.js';
 import {
   ChangesSchema,
   ConfirmSchema,
+  HandOverSchema,
   HelloSchema,
   JoinSchema,
   MainConfirmSchema,
@@ -18,10 +22,32 @@ import {
   PeerConfirmSchema,
   RevealSchema,
   SnapshotSchema,
+  TakeOverSchema,
+  TermSchema,
   UnpairSchema,
 } from './schemas/standby.js';
 import { NoBodySchema } from './schemas/timing.js';
 import { parseBody } from './validate.js';
+
+/** Why Take over isn't offered, in words. */
+const NOT_OFFERED = {
+  'not-backup': 'This computer is not the backup computer.',
+  'no-copy': 'This computer has no copy of the main computer yet.',
+  'never-heard':
+    'This computer hasn’t heard from the main computer since it started. If the main computer can’t time, take over anyway.',
+  talking:
+    'The main computer is still running. Take over only if it has stopped, or take over anyway if it can’t time.',
+  problem: 'The copy has a problem. If the main computer can’t time, take over anyway.',
+};
+
+/**
+ * @typedef {object} TakeOverDeps
+ * @property {() => import('../services/takeover.js').Offer} offer
+ * @property {() => Promise<{ term: number }>} takeOver
+ * @property {() => Promise<{ term: number }>} handOver
+ * @property {(peer: { role: string, term: number, atSeq?: number | null }) => Promise<void>} heardPeerTerm
+ * @property {(asked: { term: number, seq: number }) => Promise<{ term: number }>} handedOver
+ */
 
 /**
  * Pairing a backup computer (phase 12, P12.6).
@@ -42,6 +68,7 @@ import { parseBody } from './validate.js';
  * @param {() => object | null} [deps.health] How the copy stream is doing (P12.7).
  * @param {() => boolean} [deps.unpairedByMain] The main computer says it isn't paired with this
  *   backup computer any more (it was unpaired while this one was off): it may unpair here.
+ * @param {TakeOverDeps} [deps.takeOver] Take over, hand over and terms (P12.8).
  * @returns {import('express').Router}
  */
 export function standbyRouter({
@@ -51,8 +78,10 @@ export function standbyRouter({
   browse = browseServices,
   health = () => null,
   unpairedByMain = () => false,
+  takeOver,
 }) {
   const router = Router();
+  const takeOverCheck = createTakeOverCheck({ db, clock: db.clock });
   const audit = auditRepo(db);
   const events = eventsRepo(db);
   const users = usersRepo(db);
@@ -91,8 +120,16 @@ export function standbyRouter({
   router.get('/backup-computer/state', (_req, res) => {
     const { role, peer } = standby.status();
     res.set('Cache-Control', 'no-store');
+    const notice = standby.node().notice ?? null;
     if (role !== 'standby')
-      return res.json({ role, peerName: null, health: null, liveEvent: null });
+      return res.json({
+        role,
+        peerName: null,
+        health: null,
+        liveEvent: null,
+        notice,
+        takeOver: null,
+      });
     // The live event, so the backup computer's screen opens its Time Keeper or announcer.
     const live = events.getLive();
     const club = live ? clubsRepo(db).getById(live.clubId) : null;
@@ -101,7 +138,80 @@ export function standbyRouter({
       peerName: peer?.name ?? null,
       health: health(),
       liveEvent: live && club ? { id: live.id, name: live.name, clubShort: club.shortName } : null,
+      notice,
+      takeOver: takeOver?.offer() ?? null,
     });
+  });
+
+  // ---- Take over and hand over (P12.8) ---------------------------------------------------
+
+  // On the backup computer, confirmed by today's Time Keeper PIN or a sign-in with
+  // timing.manage. Nothing is written until the switch: the check reads the copied hashes and
+  // counts wrong tries in memory; the session is made once this is the main computer.
+  router.post('/backup-computer/take-over', async (req, res) => {
+    const body = parseBody(TakeOverSchema, req.body);
+    if (!takeOver || standby.node().role !== 'standby') {
+      throw new HttpError('conflict', 'This computer is not the backup computer.');
+    }
+    const offer = takeOver.offer();
+    if (!offer.offered && !(body.anyway && offer.reason !== 'no-copy')) {
+      throw new HttpError('conflict', NOT_OFFERED[offer.reason ?? 'talking'], {
+        reason: offer.reason ?? 'talking',
+      });
+    }
+    const checked = await takeOverCheck.check(body, req.ip ?? '');
+    if (!('who' in checked)) {
+      throw new HttpError('unauthorized', checked.problem, checked.tooMany ? { status: 429 } : {});
+    }
+    const { term } = await takeOver.takeOver();
+    const { who } = checked;
+    const { session, token } = db.transaction(() => {
+      const created = sessionStore(db).create({
+        userId: who.userId,
+        role: who.role,
+        clubId: who.clubId,
+        eventId: who.eventId,
+        workerPinId: who.workerPinId,
+        expiresAt: who.expiresAt ?? undefined,
+        userAgent: req.get('user-agent') ?? null,
+      });
+      audit.record({
+        actor: who.actor,
+        clubId: who.clubId,
+        eventId: who.eventId,
+        action: body.anyway ? 'standby.take_over.anyway' : 'standby.take_over',
+        detail: { term },
+      });
+      return created;
+    });
+    res.setHeader('Set-Cookie', sessionCookie(token, session.expiresAt - db.clock()));
+    res.json({
+      term,
+      me: meFor(
+        {
+          session,
+          user: who.userId === null ? null : users.getById(who.userId),
+          role: who.role,
+          clubId: who.clubId,
+          eventId: who.eventId,
+        },
+        db.clock(),
+      ),
+    });
+  });
+
+  // On the main computer: a planned switch to the backup computer, losing nothing.
+  router.post('/backup-computer/hand-over', manage, async (req, res) => {
+    parseBody(NoBodySchema, req.body);
+    if (!takeOver) throw new HttpError('conflict', 'This computer has no backup computer.');
+    // Recorded first, so the backup computer copies it before it takes over.
+    audit.record({ actor: actorOf(req), action: 'standby.hand_over' });
+    try {
+      res.json(await takeOver.handOver());
+    } catch (err) {
+      if (err instanceof StandbyError) throw new HttpError(err.code, err.message);
+      throw new HttpError('conflict', err instanceof Error ? err.message : String(err));
+    }
   });
 
   router.post('/backup-computer/window', manage, async (req, res) => {
@@ -267,6 +377,33 @@ export function standbyRouter({
   };
   router.post('/replica/changes', notSigned);
   router.post('/replica/snapshot', notSigned);
+
+  // Who is in charge (P12.8), between the two computers, signed: a main computer asks every few
+  // seconds, and a computer that took over tells the old one at once.
+  router.post('/replica/term', async (req, res) => {
+    const body = parseBody(TermSchema, req.body);
+    signed(req, standby.node().keys);
+    await takeOver?.heardPeerTerm(body);
+    const node = standby.node();
+    res.json({
+      role: node.role,
+      term: node.term,
+      atSeq: node.role === 'primary' ? (node.notice?.atSeq ?? null) : null,
+    });
+  });
+
+  // The main computer hands over (P12.8), signed: this backup computer takes over once it has
+  // every change.
+  router.post('/replica/take-over', async (req, res) => {
+    const body = parseBody(HandOverSchema, req.body);
+    signed(req, standby.node().keys);
+    if (!takeOver) throw new HttpError('conflict', 'This computer can’t take over.');
+    try {
+      res.json(await takeOver.handedOver(body));
+    } catch (err) {
+      throw new HttpError('conflict', err instanceof Error ? err.message : String(err));
+    }
+  });
 
   router.post('/replica/unpair', (req, res) => {
     const body = parseBody(UnpairSchema, req.body);

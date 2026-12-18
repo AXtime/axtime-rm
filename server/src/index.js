@@ -13,10 +13,11 @@ import { ACTIVITY_DB_FILE_NAME, openActivityDatabase } from './db/activity.js';
 import { replaceDatabase } from './db/backup.js';
 import { changeLogOf } from './db/changeLog.js';
 import { schemaVersion as currentSchema, listMigrations, MigrationError } from './db/migrate.js';
-import { followAsCopy, migrateCopyAware, stopFollowing } from './db/replicaCopy.js';
+import { followAsCopy, migrateCopyAware, promoteInPlace, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
 import { replicaCopyRepo } from './db/repos/replicaCopy.js';
+import { replicaLogRepo } from './db/repos/replicaLog.js';
 import { machineSettingsRepo } from './db/repos/settings.js';
 import { usersRepo } from './db/repos/users.js';
 import { DB_FILE_NAME, openDatabase } from './db/sqlite.js';
@@ -49,6 +50,12 @@ import { createStandbyService } from './services/standby.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
+import {
+  changesAfter,
+  HAND_OVER_WAIT_MS,
+  TERM_CHECK_MS,
+  takeOverOffer,
+} from './services/takeover.js';
 import { createTimingService } from './services/timing.js';
 import { createUpdates, describeInstall } from './services/updates.js';
 import { createUsbBackupService } from './services/usbBackup.js';
@@ -542,6 +549,22 @@ export async function startServer({
       log.info('This computer is now the backup computer: it copies the main computer');
       return;
     }
+    if (previous === 'standby' && role === 'primary') {
+      // Took over (P12.8): the copy becomes this computer's own data, and it does the main
+      // computer's work from now on.
+      await follower.stop();
+      copiedPush.reset();
+      promoteInPlace(openDb, { term: standby.node().term });
+      // Change ids may differ from what live.axti.me last heard: a new epoch, events go whole.
+      sync.afterRestore();
+      refreshScreens();
+      hardware.forgetTimer();
+      recorder.resume();
+      await startOwnWork();
+      source.reset();
+      log.info('This computer took over: it is now the main computer');
+      return;
+    }
     if (previous === 'standby') {
       await follower.stop();
       copiedPush.reset();
@@ -554,6 +577,109 @@ export async function startServer({
     }
     if (role !== 'primary') source.reset();
   }
+  /** Waits for every role change asked for so far to finish. */
+  const roleSettled = () => roleChanges;
+  /**
+   * Take over (P12.8): this backup computer becomes the main computer. The old main computer is
+   * told at once if it still answers (take over anyway), and otherwise hears the higher term
+   * when it next starts.
+   * @param {'took-over' | 'handed-over'} [kind]
+   */
+  async function takeOver(kind = 'took-over') {
+    const seq = replicaCopyRepo(openDb).getMeta()?.seq ?? null;
+    if (seq === null) {
+      throw new Error('This computer has no copy of the main computer to take over with.');
+    }
+    const term = standby.becomePrimary(kind, seq);
+    await roleSettled();
+    if (kind === 'took-over') {
+      standby.askTerm().catch(() => {
+        // Off or unreachable: it learns when it starts again.
+      });
+    }
+    return { term };
+  }
+  /**
+   * The partner took over (its term is higher): stop being the main computer and become its
+   * backup, keeping in a backup any changes made here that it never received.
+   * @param {{ term: number, atSeq: number | null }} peer
+   */
+  async function rejoin(peer) {
+    const node = standby.node();
+    if (node.role !== 'primary' || !(peer.term > node.term)) return;
+    // Nothing more may be written here while the backup is made.
+    openDb.setReadOnly('standby');
+    const extra = changesAfter(openDb, peer.atSeq);
+    /** @type {string | null} */
+    let kept = null;
+    if (extra > 0) {
+      try {
+        kept = backups.create('before-rejoin').name;
+      } catch (err) {
+        log.error('Could not keep the changes the new main computer never received', { err });
+      }
+    }
+    log.warn(
+      `${node.peer?.name ?? 'The other computer'} took over: this computer is now its backup` +
+        (extra > 0
+          ? ` (${extra} changes it never received are kept in ${kept ?? 'no backup'})`
+          : ''),
+    );
+    standby.rejoinAsBackup(peer.term, { extra, backup: kept });
+    await roleSettled();
+  }
+  /** A main computer asks its partner who is in charge; a higher term means it was replaced. */
+  async function checkPeerTerm() {
+    if (standby.node().role !== 'primary') return;
+    try {
+      const peer = await standby.askTerm();
+      if (peer.role === 'primary' && peer.term > standby.node().term) await rejoin(peer);
+    } catch {
+      // The partner is off or away: carry on as the main computer.
+    }
+  }
+  /**
+   * The partner sent its term (signed): a main computer that hears a higher one from a main
+   * computer stops at once.
+   * @param {{ role: string, term: number, atSeq?: number | null }} peer
+   */
+  async function heardPeerTerm(peer) {
+    const node = standby.node();
+    if (node.role === 'primary' && peer.role === 'primary' && peer.term > node.term) {
+      await rejoin({ term: peer.term, atSeq: peer.atSeq ?? null });
+    }
+  }
+  /**
+   * Hand over (P12.8, planned): stops taking changes, waits until the backup computer has every
+   * one, and tells it to take over; this computer becomes its backup. Nothing is lost.
+   */
+  async function handOver() {
+    const node = standby.node();
+    if (node.role !== 'primary') throw new Error('This computer is not the main computer.');
+    openDb.setReadOnly('handover');
+    try {
+      const last = replicaLogRepo(openDb).last()?.seq ?? 0;
+      const deadline = Date.now() + HAND_OVER_WAIT_MS;
+      while (source.health().seq < last) {
+        if (Date.now() > deadline) {
+          throw new Error(
+            `${node.peer?.name ?? 'The backup computer'} hasn’t copied every change yet. Check it is in sync and try again.`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const answer = await standby.signedPost('/replica/take-over', { term: node.term, seq: last });
+      const term = Number(answer.term);
+      standby.rejoinAsBackup(term, {});
+      await roleSettled();
+      return { term };
+    } catch (err) {
+      if (standby.node().role === 'primary') openDb.setReadOnly(null);
+      throw err;
+    }
+  }
+  const termCheck = setInterval(() => void checkPeerTerm(), TERM_CHECK_MS);
+  termCheck.unref();
   /**
    * A backup computer that was unpaired keeps its copy as a backup and becomes an empty install.
    * The copy is the main computer's data, so a backup that can't be saved (a full disk) doesn't
@@ -604,6 +730,30 @@ export async function startServer({
     standby,
     replicaSource: source,
     replicaHealth,
+    takeOver: {
+      offer: () => takeOverOffer(standby.node().role, follower.health()),
+      takeOver: () => takeOver('took-over'),
+      handOver,
+      heardPeerTerm,
+      /**
+       * The main computer hands over (signed): this backup computer must have every change it
+       * made before it takes over.
+       * @param {{ term: number, seq: number }} asked
+       */
+      handedOver: async (asked) => {
+        const node = standby.node();
+        if (node.role !== 'standby' || asked.term !== node.term) {
+          throw new Error('This computer is not the backup computer of that main computer.');
+        }
+        const have = replicaCopyRepo(openDb).getMeta()?.seq ?? 0;
+        if (have < asked.seq) {
+          throw new Error(
+            `This computer has change ${have} of ${asked.seq}: not every change yet.`,
+          );
+        }
+        return takeOver('handed-over');
+      },
+    },
     listenPort: () => listening?.port ?? config.port,
     limits,
     publicDemo: config.publicDemo,
@@ -640,6 +790,7 @@ export async function startServer({
     log.error(`Cannot listen on ${config.host}:${config.port}`, { err });
     clearInterval(statusTimer);
     clearInterval(purge);
+    clearInterval(termCheck);
     clearTimeout(firstDaily);
     clearInterval(hourly);
     await recorder.stop();
@@ -654,10 +805,13 @@ export async function startServer({
 
   // Hardware connects last in the boot order (after listening): the app works without it, so a
   // timer problem only shows up on the Hardware page and in the log.
+  // A main computer asks its partner who is in charge before it takes the timer (P12.8): if the
+  // partner took over while this one was off, this one becomes its backup instead.
+  if (standby.node().role === 'primary') await checkPeerTerm();
   if (startsAsBackup) {
     follower.start();
     log.info('This is the backup computer: it copies the main computer');
-  } else {
+  } else if (standby.node().role !== 'standby') {
     await hardware.start();
     usb.start();
   }
@@ -666,7 +820,7 @@ export async function startServer({
     void publicDemo.start();
   }
   // With live.axti.me turned off in the config, nothing is sent (P10.7).
-  if (config.liveEnabled && !startsAsBackup) {
+  if (config.liveEnabled && !startsAsBackup && standby.node().role !== 'standby') {
     syncSender.start();
     standingsSender.start();
     liveLink.start();
@@ -688,6 +842,7 @@ export async function startServer({
     stopping ??= (async () => {
       log.info('Shutting down');
       clearInterval(purge);
+      clearInterval(termCheck);
       clearTimeout(firstDaily);
       clearInterval(hourly);
       clearInterval(statusTimer);

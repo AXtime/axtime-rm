@@ -31,11 +31,49 @@ const text = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
  * @property {number | null} pairedAt Epoch ms.
  * @property {number} clockOffset Milliseconds to add to this computer's clock to get the main
  *   computer's: signed times are in the main computer's clock (0 on the main computer).
+ * @property {RoleNotice | null} [notice] What the last change of role did, for the screens
+ *   (P12.8): a takeover here, or rejoining as the backup after the partner took over.
  */
+
+/**
+ * @typedef {object} RoleNotice
+ * @property {'took-over' | 'rejoined' | 'handed-over'} kind
+ * @property {number} at Epoch ms.
+ * @property {number} extra Changes made here that the other computer never received (rejoined).
+ * @property {string | null} backup The backup that keeps them, if any.
+ * @property {number | null} [atSeq] Took over: the last change the copy had, so the old main
+ *   computer can tell which of its changes never arrived.
+ */
+
+/** @param {any} raw @returns {RoleNotice | null} */
+function noticeOf(raw) {
+  if (
+    !raw ||
+    !['took-over', 'rejoined', 'handed-over'].includes(raw.kind) ||
+    !Number.isSafeInteger(raw.at)
+  ) {
+    return null;
+  }
+  return {
+    kind: raw.kind,
+    at: raw.at,
+    extra: Number.isSafeInteger(raw.extra) && raw.extra > 0 ? raw.extra : 0,
+    backup: text(raw.backup) ? String(raw.backup) : null,
+    atSeq: Number.isSafeInteger(raw.atSeq) && raw.atSeq >= 0 ? raw.atSeq : null,
+  };
+}
 
 /** @returns {NodeState} */
 export function singleNode() {
-  return { role: 'single', peer: null, keys: null, term: 0, pairedAt: null, clockOffset: 0 };
+  return {
+    role: 'single',
+    peer: null,
+    keys: null,
+    term: 0,
+    pairedAt: null,
+    clockOffset: 0,
+    notice: null,
+  };
 }
 
 /**
@@ -71,6 +109,7 @@ export function loadNode(dataDir) {
         term: Number.isSafeInteger(raw.term) && raw.term >= 0 ? raw.term : 0,
         pairedAt: Number.isSafeInteger(raw.pairedAt) ? raw.pairedAt : null,
         clockOffset: Number.isSafeInteger(raw.clockOffset) ? raw.clockOffset : 0,
+        notice: noticeOf(raw.notice),
       };
     }
   } catch {

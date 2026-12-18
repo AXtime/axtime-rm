@@ -11,6 +11,7 @@ import {
   migrateCopyAware,
   openCopy,
   promoteCopy,
+  promoteInPlace,
   readCopyMeta,
 } from '../../src/db/replicaCopy.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
@@ -336,4 +337,34 @@ test('a backup computer’s copy upgrades to a newer schema with its triggers st
   const meta = copy.prepare('SELECT schema_version FROM replica_meta').get();
   assert.equal(Number(meta?.schema_version), version);
   assert.equal(replicaLogRepo(copy).last(), null, 'nothing of its own in the change log');
+});
+
+test('a backup computer that takes over carries on the main computer’s change numbers and chain', (t) => {
+  const { db, file } = setup(t);
+  aClub(db);
+  const meta = makeCopy({ source: db, target: file, sourceInstall: 'main', now: NOW });
+  const copy = openDatabase(file, { clock: () => NOW });
+  t.after(() => copy.close());
+  copy.setReadOnly('standby');
+  const from = promoteInPlace(copy, { term: 1 });
+  assert.equal(from.seq, meta.seq);
+  assert.equal(copy.readOnly, null);
+  const triggers = copy.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'");
+  assert.ok(Number(triggers.get()?.n) > 0, 'its triggers are armed');
+  assert.equal(readCopyMeta(file), null, 'no longer a copy');
+  // Its next change follows the main computer's last one, under the new term.
+  aClub(copy);
+  const [kept, next] = copy
+    .prepare('SELECT seq, term, hash FROM replica_log ORDER BY seq')
+    .all()
+    .map((r) => ({
+      seq: Number(r.seq),
+      term: Number(r.term),
+      hash: Buffer.from(/** @type {Uint8Array} */ (r.hash)),
+    }));
+  assert.equal(kept.seq, meta.seq);
+  assert.deepEqual(kept.hash, Buffer.from(meta.hash));
+  assert.equal(next.seq, meta.seq + 1);
+  assert.equal(next.term, 1);
+  assert.deepEqual(dumpTables(copy).clubs.length, dumpTables(db).clubs.length + 1);
 });

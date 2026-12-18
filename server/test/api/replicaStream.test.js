@@ -1,75 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { io as connect } from 'socket.io-client';
-import { hashPassword } from '../../src/auth/password.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
 import { replicaLogRepo } from '../../src/db/repos/replicaLog.js';
 import { EVENTS, STREAMS } from '../../src/realtime/events.js';
 import { NODE_FILE } from '../../src/standby/node.js';
-import { aClub, anEvent, aParticipant, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
+import { aClub, aParticipant } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
+import { ENV, PASSWORD, pairedComputers, until } from '../helpers/pair.js';
 import { dumpTables } from '../helpers/replica.js';
 import { startTestServer } from '../helpers/server.js';
 import { removeWhenFree } from '../helpers/tmp.js';
-
-const PASSWORD = 'a long test password';
-const ENV = { AXTIME_RATE_LIMIT: '0' };
-
-/** @param {() => Promise<boolean> | boolean} ready @param {string} what */
-async function until(ready, what) {
-  const deadline = Date.now() + 20_000;
-  while (!(await ready())) {
-    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
-
-/**
- * A main computer with a club, its staff and an event, paired with a backup computer.
- * @param {import('node:test').TestContext} t
- */
-async function pairedComputers(t) {
-  const main = await startTestServer(t, { env: ENV });
-  // The backup's folder outlives its first server: the last test starts it again.
-  const spareDir = mkdtempSync(path.join(tmpdir(), 'axtime-spare-'));
-  const spare = await startTestServer(t, { env: ENV, dataDir: spareDir });
-  const { db } = main.running;
-  const club = aClub(db);
-  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
-  aUser(db, { clubId: club.id, username: 'admin', role: 'club_admin', passwordHash });
-  const season = aSeason(db, club.id);
-  const event = anEvent(db, { clubId: club.id, seasonId: season.id });
-  const carNumber = '7';
-  aParticipant(db, event.id, { carNumber });
-  const keeper = apiClient(main.url);
-  assert.equal(
-    (await keeper.post('/auth/login', { username: 'admin', password: PASSWORD })).status,
-    200,
-  );
-  const spareApi = apiClient(spare.url);
-  await keeper.post('/backup-computer/window');
-  const joined = await spareApi.post('/setup/backup-computer', {
-    address: main.url.replace(/^http:\/\//, ''),
-  });
-  const check = joined.body.status.joining.check;
-  await keeper.post('/backup-computer/confirm', { match: true, check });
-  await spareApi.post('/setup/backup-computer/confirm', { match: true });
-  await until(
-    async () => (await apiClient(spare.url).get('/backup-computer/state')).body.role === 'standby',
-    'the spare to become the backup computer',
-  );
-  const lastSeq = () => replicaLogRepo(db).last()?.seq ?? 0;
-  /** The backup computer has applied everything the main computer logged. */
-  const caughtUp = async () => {
-    const state = (await apiClient(spare.url).get('/backup-computer/state')).body;
-    return state.health?.state === 'in-sync' && state.health.seq === lastSeq();
-  };
-  return { main, spare, spareDir, keeper, event, club, carNumber, caughtUp };
-}
 
 test('copy stream: the backup computer copies the main computer and follows each change', async (t) => {
   const { main, spare, keeper, event, caughtUp } = await pairedComputers(t);
@@ -90,7 +34,14 @@ test('copy stream: the backup computer copies the main computer and follows each
   assert.equal(mainHealth.role, 'primary');
   assert.equal(mainHealth.state, 'in-sync');
   const mainPublic = (await apiClient(main.url).get('/backup-computer/state')).body;
-  assert.deepEqual(mainPublic, { role: 'primary', peerName: null, health: null, liveEvent: null });
+  assert.deepEqual(mainPublic, {
+    role: 'primary',
+    peerName: null,
+    health: null,
+    liveEvent: null,
+    notice: null,
+    takeOver: null,
+  });
   const spareState = (await apiClient(spare.url).get('/backup-computer/state')).body;
   assert.equal(spareState.health.role, 'standby');
   assert.ok(spareState.peerName);

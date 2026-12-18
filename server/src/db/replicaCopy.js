@@ -13,7 +13,7 @@
 
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { snapshotDatabase } from './backup.js';
-import { chainHash, changeLogOf } from './changeLog.js';
+import { chainHash, changeLogOf, startChangeLog } from './changeLog.js';
 import {
   schemaVersion as currentSchema,
   listMigrations,
@@ -21,6 +21,7 @@ import {
   resumeChangeLog,
 } from './migrate.js';
 import { replicaCopyRepo } from './repos/replicaCopy.js';
+import { replicaLogRepo } from './repos/replicaLog.js';
 import { openDatabase } from './sqlite.js';
 
 /** @typedef {import('./repos/replicaCopy.js').CopyMeta} CopyMeta */
@@ -351,4 +352,40 @@ export function migrateCopyAware(db, options = {}) {
     resumeChangeLog(db);
   }
   return result;
+}
+
+/**
+ * A backup computer takes over (P12.8): its own database, a followed copy, becomes an ordinary
+ * one in place (triggers armed, the copy's tables gone, writes allowed), and its change log
+ * carries on the main computer's numbering and hash chain from the copy's last change, under the
+ * new term. Call with the copy stream stopped.
+ * @param {import('./sqlite.js').Db} db
+ * @param {{ term: number }} options
+ * @returns {CopyMeta} Where the copy was.
+ */
+export function promoteInPlace(db, { term }) {
+  const repo = replicaCopyRepo(db);
+  const meta = repo.getMeta();
+  if (!meta) throw new Error('This computer has no copy of the main computer to take over with.');
+  changeLogOf(db)?.stop();
+  const log = replicaLogRepo(db);
+  db.replicaWrite(() =>
+    db.transaction(() => {
+      repo.armTriggersAndForget();
+      if (meta.seq > 0) {
+        log.appendAt({
+          seq: meta.seq,
+          term,
+          at: db.clock(),
+          hash: meta.hash,
+          changeset: new Uint8Array(),
+          counters: log.counters(),
+        });
+      }
+    }),
+  );
+  db.exec('PRAGMA foreign_keys = ON');
+  db.setReadOnly(null);
+  startChangeLog(db, { term });
+  return meta;
 }
