@@ -202,6 +202,11 @@ The heart of the app. This phase is usable **without timing hardware**.
 **Scope:** an activity log (who, role, IP, app and version, action, result, time; its own `activity.db`, 60 days or 100 MB) with an Activity page for debugging at the track, and one recording per event day: a trimmed copy of the event at the start, every input in order (API writes, timer bytes, outside writes) with a checkpoint after each, and a results digest at the end. `axtime replay` feeds it through the real server on a fake clock and names the first input where the outcome differs. An anonymized export (people renamed in the snapshot and in request bodies, leak-checked) becomes a test fixture. Phases 15 and 16 are proposed for rallycross and member accounts.
 **Done when:** a recorded event day replays the same on the RM that recorded it and on the next release, an anonymized export passes the leak check and replays the same, and recording never slows or stops timing.
 
+### Phase 18 — Event and club stats
+**Detailed plan:** [phase-18-event-season-stats.md](phase-18-event-season-stats.md)
+**Scope:** an Event stats page per event (people, runs, times, flow of the day, workers, timer, photos), live during the day and final after, and a club Stats page with the last 12 months, a season, or two seasons compared (attendance, first-timers and who came back, growing and shrinking classes, runs per hour by site). Worked out on read from data RM already keeps, imported RM 2.x events included; no new tables. CSV and a printable event report; an optional, off-by-default counts-only slice on live.axti.me.
+**Done when:** event stats follow the runs within seconds, the club page covers 12 months or two seasons within the Pi speed budget, the printable report leaves names out by default, and scoring and timing are untouched.
+
 ---
 
 ## 5. Cross-cutting practices
