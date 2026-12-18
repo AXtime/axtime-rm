@@ -37,8 +37,12 @@ export const openPairingWindow = () => post('/backup-computer/window', {});
 /** @returns {Promise<{ status: BackupComputerStatus }>} */
 export const closePairingWindow = () => del('/backup-computer/window');
 
-/** @param {boolean} match @returns {Promise<{ status: BackupComputerStatus }>} */
-export const confirmPairing = (match) => post('/backup-computer/confirm', { match });
+/**
+ * @param {boolean} match
+ * @param {string} check The number on screen when the person pressed.
+ * @returns {Promise<{ status: BackupComputerStatus }>}
+ */
+export const confirmPairing = (match, check) => post('/backup-computer/confirm', { match, check });
 
 /** @returns {Promise<{ status: BackupComputerStatus }>} */
 export const unpairBackupComputer = () => del('/backup-computer');
@@ -59,3 +63,6 @@ export const confirmJoin = (match) => post('/setup/backup-computer/confirm', { m
 
 /** @returns {Promise<{ status: BackupComputerStatus }>} */
 export const cancelJoin = () => del('/setup/backup-computer');
+
+/** Unpairs the spare from its setup screen. @returns {Promise<{ status: BackupComputerStatus }>} */
+export const unpairFromSetup = () => del('/setup/backup-computer/pair');

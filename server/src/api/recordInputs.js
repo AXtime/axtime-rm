@@ -105,6 +105,7 @@ export const NOT_RECORDED_ROUTES = Object.freeze([
   'POST /setup/backup-computer',
   'POST /setup/backup-computer/confirm',
   'DELETE /setup/backup-computer',
+  'DELETE /setup/backup-computer/pair',
   'POST /replica/pair/hello',
   'POST /replica/pair/reveal',
   'POST /replica/pair/confirm',

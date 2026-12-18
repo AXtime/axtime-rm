@@ -126,11 +126,11 @@ const CONTENT_SECURITY_POLICY = [
  * @param {string} [deps.importsDir] RM 2 backups waiting to be imported, and import reports (P9.4).
  * @param {ReturnType<typeof import('./services/backup.js').createBackupService>} [deps.backups]
  * @param {ReturnType<typeof import('./services/usbBackup.js').createUsbBackupService>} [deps.usbBackup]
+ *   The USB live backup (phase 12); `index.js` makes and starts it.
+ *   Backups (P8.5); the backup API is only mounted with it.
  * @param {ReturnType<typeof import('./services/standby.js').createStandbyService>} [deps.standby]
  *   Pairing a backup computer (P12.6).
  * @param {() => number} [deps.listenPort] The port this server listens on.
- *   The USB live backup (phase 12); `index.js` makes and starts it.
- *   Backups (P8.5); the backup API is only mounted with it.
  * @param {ReturnType<typeof createDemoService>} [deps.demo] The demo club; made here when not given.
  * @param {ReturnType<typeof createDemoTimer>} [deps.demoTimer] The demo timer; made here when not
  *   given.

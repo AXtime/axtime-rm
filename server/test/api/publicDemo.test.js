@@ -138,3 +138,19 @@ test('GET /connect says when RM is a public demo', async (t) => {
   });
   assert.equal(res.status, 200, 'a club’s own RM still signs in with passwords');
 });
+
+// Reads pass (like every GET on the demo); every write is refused.
+test('a public demo refuses pairing a backup computer from either side', async (t) => {
+  const { url } = await setup(t);
+  const api = apiClient(url);
+  for (const res of [
+    await api.post('/backup-computer/window', {}),
+    await api.del('/backup-computer'),
+    await api.post('/setup/backup-computer', { address: '10.0.0.1' }),
+    await api.post('/replica/pair/hello', {}),
+    await api.post('/replica/unpair', {}),
+  ]) {
+    assert.equal(res.status, 403);
+    assert.match(res.body.error.message, /backup computer/);
+  }
+});

@@ -524,14 +524,10 @@ export async function startServer({
   const service = {
     instance: serviceInstanceName(os.hostname()),
     port: address.port,
-    // `iid` lets a backup computer find its partner again after an address change (P12.6);
-    // `role` lets the AXti.me apps tell the main computer from its backup.
-    txt: [
-      `v=${VERSION}`,
-      'api=/api/v1',
-      `iid=${installTag(install.id)}`,
-      `role=${standby.node().role}`,
-    ],
+    // `iid` lets a backup computer find its partner again after an address change (P12.6). The
+    // role isn't advertised yet: the record is built once, and pairing changes the role; P12.9
+    // announces it again on a change.
+    txt: [`v=${VERSION}`, 'api=/api/v1', `iid=${installTag(install.id)}`],
   };
   responder = mdnsWanted ? await startMdns({ name: config.mdnsName, log, service }) : null;
 

@@ -73,7 +73,9 @@ export function peerBaseUrl(typed, defaultPort) {
     return null;
   }
   if (url.protocol !== 'http:' || !url.hostname || url.username || url.password) return null;
-  const port = url.port ? Number(url.port) : defaultPort;
+  // URL drops a typed :80 (http's default), so look at the text for a port of its own.
+  const typedPort = /^(?:https?:\/\/)?(?:\[[^\]]*\]|[^/:]*):(\d+)/i.exec(text)?.[1];
+  const port = url.port ? Number(url.port) : typedPort ? Number(typedPort) : defaultPort;
   const host =
     url.hostname.includes(':') && !url.hostname.startsWith('[')
       ? `[${url.hostname}]`
@@ -152,6 +154,7 @@ export function createStandbyService({
    * @property {string} installId
    * @property {import('../standby/crypto.js').PeerKeys} keys
    * @property {string} check
+   * @property {number} clockOffset The main computer's clock minus this one's.
    * @property {'comparing' | 'waiting' | 'paired' | 'refused' | 'failed'} state
    * @property {string | null} problem
    */
@@ -161,7 +164,15 @@ export function createStandbyService({
   const windowOpen = () => windowUntil !== null && clock() < windowUntil;
 
   function dropStaleIncoming() {
-    if (incoming && incoming.state === 'waiting' && clock() - incoming.at > REQUEST_TTL_MS) {
+    // A request nobody has confirmed yet ends after a few minutes, so another computer can try;
+    // one that either person confirmed waits for the window.
+    if (
+      incoming &&
+      incoming.state === 'waiting' &&
+      !incoming.mainConfirmed &&
+      !incoming.spareConfirmed &&
+      clock() - incoming.at > REQUEST_TTL_MS
+    ) {
       incoming = null;
     }
     if (!windowOpen() && incoming?.state === 'waiting') incoming = null;
@@ -261,7 +272,13 @@ export function createStandbyService({
     if (body.installId === install.id) {
       throw new StandbyError('validation', 'A computer can’t be its own backup');
     }
-    if (incoming && incoming.state === 'waiting' && incoming.installId !== body.installId) {
+    // The same spare starting again replaces its own request (new keys, new number); the main
+    // computer's "They match" names the number it saw, so a swapped-in request isn't confirmed.
+    if (
+      incoming &&
+      incoming.state === 'waiting' &&
+      (incoming.installId !== body.installId || incoming.mainConfirmed)
+    ) {
       throw new StandbyError(
         'conflict',
         `Another computer is pairing with ${install.name}. Try again in a minute.`,
@@ -291,6 +308,7 @@ export function createStandbyService({
       name: install.name,
       installId: install.id,
       version,
+      time: clock(),
     };
   }
 
@@ -339,6 +357,7 @@ export function createStandbyService({
       keys: /** @type {import('../standby/crypto.js').PeerKeys} */ (incoming.keys),
       term: node.term,
       pairedAt: clock(),
+      clockOffset: 0,
     };
     saveNode(dataDir, node);
     incoming.state = 'paired';
@@ -346,11 +365,22 @@ export function createStandbyService({
     log?.info(`Paired with ${incoming.name} as this computer's backup`);
   }
 
-  /** The person at the main computer compares the numbers. @param {boolean} match */
-  function confirmHere(match) {
+  /**
+   * The person at the main computer compares the numbers.
+   * @param {boolean} match
+   * @param {string} check The number on their screen when they pressed.
+   */
+  function confirmHere(match, check) {
     dropStaleIncoming();
     if (incoming?.state !== 'waiting' || !incoming.check) {
       throw new StandbyError('not_found', 'No computer is asking to pair right now');
+    }
+    if (incoming.check !== check) {
+      throw new StandbyError(
+        'conflict',
+        'The number changed: the other computer started again. Compare the new number.',
+        'changed',
+      );
     }
     if (!match) {
       // A wrong number may be a stranger guessing: close the window, the person opens it again.
@@ -365,11 +395,15 @@ export function createStandbyService({
 
   /**
    * The spare's person compared the numbers (signed with the pairing's keys).
-   * @param {{ id: string, match: boolean }} body
+   * @param {{ id: string, match: boolean, cancel?: boolean }} body
    */
   function spareConfirmed(body) {
     const req = incomingById(body.id);
     if (req.state !== 'waiting') return { state: req.state };
+    if (body.cancel) {
+      incoming = null;
+      return { state: 'refused' };
+    }
     if (!body.match) {
       req.state = 'refused';
       windowUntil = null;
@@ -413,7 +447,8 @@ export function createStandbyService({
     const time = Number(req.headers['x-axtime-time']);
     const nonce = String(req.headers['x-axtime-nonce'] ?? '');
     const signature = String(req.headers['x-axtime-signature'] ?? '');
-    const now = clock();
+    // Signed times are in the main computer's clock.
+    const now = clock() + node.clockOffset;
     if (!Number.isFinite(time) || Math.abs(now - time) > SIGNATURE_WINDOW_MS) return false;
     if (!/^[\w-]{16,64}$/.test(nonce) || seenNonces.has(nonce)) return false;
     if (
@@ -425,8 +460,9 @@ export function createStandbyService({
     ) {
       return false;
     }
-    for (const [n, until] of seenNonces) if (until < now) seenNonces.delete(n);
-    seenNonces.set(nonce, now + 2 * SIGNATURE_WINDOW_MS);
+    const here = clock();
+    for (const [n, until] of seenNonces) if (until < here) seenNonces.delete(n);
+    seenNonces.set(nonce, here + 2 * SIGNATURE_WINDOW_MS);
     return true;
   }
 
@@ -436,8 +472,9 @@ export function createStandbyService({
    * @param {string} route Under /api/v1.
    * @param {object} body
    * @param {import('../standby/crypto.js').PeerKeys | null} [keys]
+   * @param {number} [clockOffset] Added to this clock for the signed time (the main computer's).
    */
-  async function peerPost(baseUrl, route, body, keys = null) {
+  async function peerPost(baseUrl, route, body, keys = null, clockOffset = node.clockOffset) {
     const pathname = `/api/v1${route}`;
     const text = JSON.stringify(body);
     /** @type {Record<string, string>} */
@@ -446,7 +483,7 @@ export function createStandbyService({
       'X-AXTime-Client': `axtime-rm/${version}`,
     };
     if (keys) {
-      const time = clock();
+      const time = clock() + clockOffset;
       const nonce = newNonce();
       headers['X-AXTime-Time'] = String(time);
       headers['X-AXTime-Nonce'] = nonce;
@@ -521,6 +558,7 @@ export function createStandbyService({
       installId: install.id,
       version,
       port: ownPort(),
+      time: clock(),
     });
     await peerPost(baseUrl, '/replica/pair/reveal', {
       id: hi.id,
@@ -540,6 +578,7 @@ export function createStandbyService({
       installId: String(hi.installId),
       keys: deriveKeys(pair.privateKey, t.mainKey, t),
       check: checkNumber(t),
+      clockOffset: Number.isSafeInteger(hi.time) ? hi.time - clock() : 0,
       state: 'comparing',
       problem: null,
     };
@@ -553,7 +592,13 @@ export function createStandbyService({
       throw new StandbyError('not_found', 'This computer isn’t comparing a check number right now');
     }
     try {
-      await peerPost(out.baseUrl, '/replica/pair/confirm', { id: out.id, match }, out.keys);
+      await peerPost(
+        out.baseUrl,
+        '/replica/pair/confirm',
+        { id: out.id, match },
+        out.keys,
+        out.clockOffset,
+      );
     } catch (err) {
       out.state = 'failed';
       out.problem = err instanceof Error ? err.message : String(err);
@@ -573,6 +618,7 @@ export function createStandbyService({
           '/replica/pair/status',
           { id: out.id },
           out.keys,
+          out.clockOffset,
         );
         if (answer.state === 'paired') return finishJoin(out, answer.secretKey ?? null);
         if (answer.state === 'refused') {
@@ -585,6 +631,7 @@ export function createStandbyService({
       if (clock() - startedAt > PAIRING_WINDOW_MS) {
         out.state = 'failed';
         out.problem = `${out.name} didn’t confirm in time. Start again.`;
+        void abandon(out);
         return;
       }
       setTimer(() => void poll(), POLL_MS);
@@ -618,20 +665,42 @@ export function createStandbyService({
       keys: out.keys,
       term: 0,
       pairedAt: clock(),
+      clockOffset: out.clockOffset,
     };
     saveNode(dataDir, node);
     out.state = 'paired';
     log?.info(`Paired as the backup computer for ${out.name}`);
   }
 
-  function cancelJoin() {
+  /**
+   * Tells the main computer this spare gave up on a request it may have confirmed, so the main
+   * computer doesn't pair with a computer that no longer waits (best effort).
+   * @param {Outgoing} out
+   */
+  async function abandon(out) {
+    try {
+      await peerPost(
+        out.baseUrl,
+        '/replica/pair/confirm',
+        { id: out.id, match: false, cancel: true },
+        out.keys,
+        out.clockOffset,
+      );
+    } catch {
+      // The main computer's request ends with its window anyway.
+    }
+  }
+
+  async function cancelJoin() {
+    const out = outgoing;
     outgoing = null;
+    if (out && (out.state === 'comparing' || out.state === 'waiting')) await abandon(out);
     return status();
   }
 
   /** Unpairs here, and tells the partner when it can be reached. */
   async function unpair() {
-    const { peer, keys } = node;
+    const { peer, keys, clockOffset } = node;
     node = { ...singleNode(), term: node.term };
     saveNode(dataDir, node);
     outgoing = null;
@@ -639,7 +708,13 @@ export function createStandbyService({
     windowUntil = null;
     if (peer && keys) {
       try {
-        await peerPost(peer.address, '/replica/unpair', { installId: install.id }, keys);
+        await peerPost(
+          peer.address,
+          '/replica/unpair',
+          { installId: install.id },
+          keys,
+          clockOffset,
+        );
       } catch (err) {
         log?.info(
           `Unpaired here; ${peer.name} couldn't be told (${err instanceof Error ? err.message : err})`,

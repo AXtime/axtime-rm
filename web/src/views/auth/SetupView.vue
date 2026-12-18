@@ -63,6 +63,19 @@ function paired(status) {
   backupFor.value = status.peer?.name ?? '';
 }
 
+async function unpairHere() {
+  busy.value = true;
+  try {
+    await backupApi.unpairFromSetup();
+    backupFor.value = null;
+    asBackup.value = false;
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    busy.value = false;
+  }
+}
+
 /** @param {string} drive */
 async function restoreUsb(drive) {
   error.value = '';
@@ -163,6 +176,10 @@ function printCard() {
         Paired with <strong>{{ backupFor }}</strong>. Leave this computer on and on the same Wi-Fi.
         It keeps a copy of everything on {{ backupFor }}, and can take over if that one stops.
       </p>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
+      <div class="form-actions">
+        <button class="btn" type="button" :disabled="busy" @click="unpairHere">Unpair</button>
+      </div>
     </div>
 
     <SetupBackupComputer v-else-if="asBackup" @back="asBackup = false" @paired="paired" />

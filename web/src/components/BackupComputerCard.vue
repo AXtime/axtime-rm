@@ -69,7 +69,11 @@ async function act(call) {
 
 async function match(/** @type {boolean} */ yes) {
   const name = request.value?.name ?? 'the backup computer';
-  if (!(await act(() => api.confirmPairing(yes)))) return;
+  const check = request.value?.check ?? '';
+  if (!(await act(() => api.confirmPairing(yes, check)))) {
+    await load();
+    return;
+  }
   if (!yes) toasts.error(`Didn’t pair with ${name}. Open pairing again to try once more.`);
   else if (status.value?.role === 'primary') toasts.success(`${name} is the backup computer`);
 }

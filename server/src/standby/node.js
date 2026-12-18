@@ -24,11 +24,13 @@ export const NODE_FILE = 'node.json';
  * @property {import('./crypto.js').PeerKeys | null} keys
  * @property {number} term Goes up at each takeover (P12.8).
  * @property {number | null} pairedAt Epoch ms.
+ * @property {number} clockOffset Milliseconds to add to this computer's clock to get the main
+ *   computer's: signed times are in the main computer's clock (0 on the main computer).
  */
 
 /** @returns {NodeState} */
 export function singleNode() {
-  return { role: 'single', peer: null, keys: null, term: 0, pairedAt: null };
+  return { role: 'single', peer: null, keys: null, term: 0, pairedAt: null, clockOffset: 0 };
 }
 
 /**
@@ -51,6 +53,7 @@ export function loadNode(dataDir) {
         keys: { enc: String(raw.keys.enc), mac: String(raw.keys.mac) },
         term: Number.isSafeInteger(raw.term) && raw.term >= 0 ? raw.term : 0,
         pairedAt: Number.isSafeInteger(raw.pairedAt) ? raw.pairedAt : null,
+        clockOffset: Number.isSafeInteger(raw.clockOffset) ? raw.clockOffset : 0,
       };
     }
   } catch {

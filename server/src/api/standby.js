@@ -11,6 +11,7 @@ import {
   ConfirmSchema,
   HelloSchema,
   JoinSchema,
+  MainConfirmSchema,
   PairStatusSchema,
   PeerConfirmSchema,
   RevealSchema,
@@ -77,14 +78,15 @@ export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = 
     res.json({ status });
   });
 
-  router.delete('/backup-computer/window', manage, (_req, res) => {
+  router.delete('/backup-computer/window', manage, (req, res) => {
+    parseBody(NoBodySchema, req.body ?? {});
     res.json({ status: standby.closeWindow() });
   });
 
   router.post('/backup-computer/confirm', manage, async (req, res) => {
-    const { match } = parseBody(ConfirmSchema, req.body);
+    const { match, check } = parseBody(MainConfirmSchema, req.body);
     const before = standby.status().window?.request ?? null;
-    const status = await answer(() => standby.confirmHere(match));
+    const status = await answer(() => standby.confirmHere(match, check));
     audit.record({
       actor: actorOf(req),
       action: match ? 'standby.pair.confirm' : 'standby.pair.refuse',
@@ -94,6 +96,7 @@ export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = 
   });
 
   router.delete('/backup-computer', manage, async (req, res) => {
+    parseBody(NoBodySchema, req.body ?? {});
     const peer = standby.status().peer;
     const status = await standby.unpair();
     audit.record({
@@ -148,9 +151,18 @@ export function standbyRouter({ db, standby, defaultPort = () => 5181, browse = 
     res.json({ status: await answer(() => standby.confirmJoin(match)) });
   });
 
-  router.delete('/setup/backup-computer', (_req, res) => {
+  router.delete('/setup/backup-computer', async (req, res) => {
     emptyOnly();
-    res.json({ status: standby.cancelJoin() });
+    parseBody(NoBodySchema, req.body ?? {});
+    res.json({ status: await standby.cancelJoin() });
+  });
+
+  // The spare has no accounts until the copy arrives (P12.7), so it unpairs from here; the main
+  // computer is told when it can be reached.
+  router.delete('/setup/backup-computer/pair', async (req, res) => {
+    emptyOnly();
+    parseBody(NoBodySchema, req.body ?? {});
+    res.json({ status: await standby.unpair() });
   });
 
   // --- Between the two computers ----------------------------------------------------------

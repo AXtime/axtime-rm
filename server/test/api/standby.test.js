@@ -5,11 +5,13 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
 import { loadSecretKey, SECRET_KEY_FILE } from '../../src/integrations/secretBox.js';
+import { createStandbyService } from '../../src/services/standby.js';
 import { newNonce, signRequest } from '../../src/standby/crypto.js';
 import { NODE_FILE } from '../../src/standby/node.js';
 import { aClub, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
+import { tempDir } from '../helpers/tmp.js';
 
 const PASSWORD = 'a long test password';
 
@@ -67,7 +69,11 @@ test('backup computer: who may see, open the window, confirm and unpair', async 
   assert.equal(opened.status, 200);
   assert.ok(opened.body.status.window.until > Date.now());
   // Nothing to compare yet.
-  assert.equal((await keeper.post('/backup-computer/confirm', { match: true })).status, 404);
+  const nothing = await keeper.post('/backup-computer/confirm', { match: true, check: '123456' });
+  assert.equal(nothing.status, 404);
+  assert.equal((await keeper.post('/backup-computer/confirm', { match: true })).status, 400);
+  assert.equal((await keeper.del('/backup-computer/window', { x: 1 })).status, 400);
+  assert.equal((await keeper.del('/backup-computer', { x: 1 })).status, 400);
   const closed = await keeper.del('/backup-computer/window');
   assert.equal(closed.body.status.window, null);
 });
@@ -98,7 +104,7 @@ test('backup computer: pairing copies the key and saves the pair on both compute
   assert.equal(asked.check, check);
 
   // Both say they match, in either order.
-  assert.equal((await keeper.post('/backup-computer/confirm', { match: true })).status, 200);
+  assert.equal((await keeper.post('/backup-computer/confirm', { match: true, check })).status, 200);
   const spareSaid = await spareApi.post('/setup/backup-computer/confirm', { match: true });
   assert.equal(spareSaid.status, 200);
   await until(
@@ -166,8 +172,11 @@ test('backup computer: "They don’t match" on the main computer refuses and clo
   const { mainAddress, loginAs, spareApi } = await twoComputers(t);
   const keeper = await loginAs('keeper');
   await keeper.post('/backup-computer/window');
-  await spareApi.post('/setup/backup-computer', { address: mainAddress });
-  const refused = await keeper.post('/backup-computer/confirm', { match: false });
+  const joined = await spareApi.post('/setup/backup-computer', { address: mainAddress });
+  const refused = await keeper.post('/backup-computer/confirm', {
+    match: false,
+    check: joined.body.status.joining.check,
+  });
   assert.equal(refused.status, 200);
   assert.equal(refused.body.status.window, null);
   const spareSaid = await spareApi.post('/setup/backup-computer/confirm', { match: true });
@@ -207,5 +216,114 @@ test('backup computer: the spare side only works while the spare has no accounts
   assert.equal((await api.post('/setup/backup-computer', { address: '10.0.0.1' })).status, 409);
   assert.equal((await api.post('/setup/backup-computer/confirm', { match: true })).status, 409);
   assert.equal((await api.del('/setup/backup-computer')).status, 409);
+  assert.equal((await api.del('/setup/backup-computer/pair')).status, 409);
   assert.equal(existsSync(path.join(spare.dataDir, NODE_FILE)), false);
+});
+
+test('backup computer: a request swapped in after the number was shown is not the one confirmed', async (t) => {
+  const { main, spare, mainAddress, loginAs, spareApi } = await twoComputers(t);
+  const keeper = await loginAs('keeper');
+  await keeper.post('/backup-computer/window');
+  const first = await spareApi.post('/setup/backup-computer', { address: mainAddress });
+  const seen = first.body.status.joining.check;
+  // The same spare (or someone using its public install id) starts again: new keys, new number.
+  await spareApi.del('/setup/backup-computer');
+  const second = await spareApi.post('/setup/backup-computer', { address: mainAddress });
+  assert.equal(second.status, 200);
+  const now = second.body.status.joining.check;
+  // One in a million, both numbers are the same; the check below then has nothing to catch.
+  if (now !== seen) {
+    const stale = await keeper.post('/backup-computer/confirm', { match: true, check: seen });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.error.reason, 'changed');
+  }
+  const ok = await keeper.post('/backup-computer/confirm', { match: true, check: now });
+  assert.equal(ok.status, 200);
+  // Once the main computer confirmed, nobody replaces the request, not even with the same id.
+  const { installId } = (await apiClient(spare.url).get('/replica/pair/info')).body;
+  const { version } = (await apiClient(main.url).get('/replica/pair/info')).body;
+  const swap = await apiClient(main.url).post('/replica/pair/hello', {
+    commit: 'b'.repeat(64),
+    name: 'Imposter',
+    installId,
+    version,
+    port: 5181,
+  });
+  assert.equal(swap.status, 409);
+  assert.equal(swap.body.error.reason, 'busy');
+});
+
+test('backup computer: pairs although the spare’s clock is 20 minutes out, and the spare unpairs from setup', async (t) => {
+  const { main, mainAddress, loginAs, spare, spareApi } = await twoComputers(t);
+  const keeper = await loginAs('keeper');
+  await keeper.post('/backup-computer/window');
+  // A spare service with a wrong clock, on its own data folder, talking to the real main server.
+  const skewed = createStandbyService({
+    dataDir: tempDir(t),
+    install: { id: '00000000-0000-4000-8000-0000000000aa', name: 'Pi with no clock' },
+    version: (await apiClient(main.url).get('/replica/pair/info')).body.version,
+    clock: () => Date.now() - 20 * 60_000,
+  });
+  const joined = await skewed.join(`http://${mainAddress}`);
+  const check = /** @type {any} */ (joined.joining).check;
+  await keeper.post('/backup-computer/confirm', { match: true, check });
+  const done = await skewed.confirmJoin(true);
+  assert.equal(done.role, 'standby');
+  // The main computer's signed requests check out against its own clock, not the Pi's.
+  const keys = /** @type {any} */ (skewed.node().keys);
+  /** @param {number} time */
+  const signedAt = (time) => {
+    const nonce = newNonce();
+    const body = '{}';
+    const signature = signRequest(keys.mac, { method: 'POST', path: '/x', time, nonce, body });
+    return {
+      method: 'POST',
+      path: '/x',
+      body,
+      headers: {
+        'x-axtime-time': String(time),
+        'x-axtime-nonce': nonce,
+        'x-axtime-signature': signature,
+      },
+    };
+  };
+  assert.equal(skewed.verify(keys, signedAt(Date.now())), true);
+  assert.equal(skewed.verify(keys, signedAt(Date.now() - 20 * 60_000)), false);
+  await keeper.del('/backup-computer');
+
+  // The real spare: pair, then unpair from its setup screen (it has no accounts to sign in with).
+  await keeper.post('/backup-computer/window');
+  const j = await spareApi.post('/setup/backup-computer', { address: mainAddress });
+  await keeper.post('/backup-computer/confirm', {
+    match: true,
+    check: j.body.status.joining.check,
+  });
+  await spareApi.post('/setup/backup-computer/confirm', { match: true });
+  await until(
+    async () => (await spareApi.get('/setup/backup-computer')).body.status.role === 'standby',
+    'the pair',
+  );
+  assert.equal((await spareApi.del('/setup/backup-computer/pair', { x: 1 })).status, 400);
+  const off = await spareApi.del('/setup/backup-computer/pair');
+  assert.equal(off.body.status.role, 'single');
+  await until(
+    async () => (await keeper.get('/backup-computer')).body.status.role === 'single',
+    'the main computer to hear about it',
+  );
+  assert.equal(existsSync(path.join(spare.dataDir, NODE_FILE)), true);
+});
+
+test('backup computer: the spare giving up after confirming stops the main computer pairing', async (t) => {
+  const { mainAddress, loginAs, spareApi } = await twoComputers(t);
+  const keeper = await loginAs('keeper');
+  await keeper.post('/backup-computer/window');
+  const j = await spareApi.post('/setup/backup-computer', { address: mainAddress });
+  await spareApi.post('/setup/backup-computer/confirm', { match: true });
+  await spareApi.del('/setup/backup-computer');
+  const late = await keeper.post('/backup-computer/confirm', {
+    match: true,
+    check: j.body.status.joining.check,
+  });
+  assert.equal(late.status, 404);
+  assert.equal((await keeper.get('/backup-computer')).body.status.role, 'single');
 });
