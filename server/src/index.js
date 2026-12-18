@@ -16,9 +16,8 @@ import {
   schemaVersion as currentSchema,
   listMigrations,
   MigrationError,
-  migrate,
 } from './db/migrate.js';
-import { followAsCopy, stopFollowing } from './db/replicaCopy.js';
+import { followAsCopy, migrateCopyAware, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
 import { replicaCopyRepo } from './db/repos/replicaCopy.js';
@@ -135,7 +134,8 @@ export async function startServer({
         'before-upgrade',
       );
     }
-    ({ version: schemaVersion } = migrate(db, { log }));
+    // A backup computer's database is a copy: migrations run with its triggers back in (P12.7).
+    ({ version: schemaVersion } = migrateCopyAware(db, { log }));
   } catch (err) {
     log.error(`Cannot open the database ${dbPath}`, { err });
     db?.close();

@@ -630,3 +630,30 @@ test('photos (phase-13) stay out of backups, and a restore leaves the photos fol
   assert.equal(readFileSync(photo, 'utf8'), 'jpeg bytes');
   assert.equal(readFileSync(later, 'utf8'), 'taken after the backup');
 });
+
+test('a backup of a backup computer’s copy is an ordinary database, not a copy', (t) => {
+  const { db, clubs } = setup(t);
+  clubs.create({ name: 'Bay Solo', shortName: 'bay' });
+  // The backup computer's own data folder, holding a copy as its database (P12.7).
+  const spareDir = tempDir(t);
+  const file = path.join(spareDir, 'axtime.db');
+  makeCopy({ source: db, target: file, sourceInstall: 'main', now: T0 });
+  const copy = openDatabase(file, { clock: () => T0 });
+  t.after(() => copy.close());
+  const spare = createBackupService({
+    db: copy,
+    dataDir: spareDir,
+    version: '3.0.0-test',
+    log: memoryLogger(),
+    clock: () => T0,
+  });
+  const files = unzipSync(fileIn(spareDir, spare.create('before-unpair').name));
+  const restored = path.join(tempDir(t), 'restored.db');
+  writeFileSync(restored, files['axtime.db']);
+  assert.equal(readCopyMeta(restored), null, 'not a copy: restoring it keeps the data');
+  const check = openDatabase(restored);
+  t.after(() => check.close());
+  const triggers = check.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'");
+  assert.ok(Number(triggers.get()?.n) > 0, 'its triggers are back');
+  assert.equal(clubsRepo(check).list()[0]?.shortName, 'bay');
+});

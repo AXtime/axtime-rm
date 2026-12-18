@@ -85,6 +85,8 @@ export function createReplicaSource({ db, dataDir, clock = Date.now, waitMs = WA
     const needsSnapshot = after > lastSeq || (first > 0 && after < first - 1);
     if (needsSnapshot) {
       startingOver = true;
+      // What it acknowledged before no longer holds the log: a whole copy needs none of it.
+      acked = false;
       return { sealed: sealJson(key, { snapshot: true, now: clock() }) };
     }
     ackSeq = after;
@@ -140,6 +142,7 @@ export function createReplicaSource({ db, dataDir, clock = Date.now, waitMs = WA
   function snapshot({ key }) {
     heardAt = clock();
     startingOver = true;
+    acked = false;
     const dir = path.join(dataDir, 'standby');
     mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `snapshot-${process.pid}-${clock()}.db`);

@@ -120,6 +120,8 @@ test('replica source: answers entries after the ack, and a snapshot when the cop
   const ahead = unseal((await main.source.changes({ after: last + 5 }, { key: KEY })).sealed);
   assert.equal(ahead.snapshot, true);
   assert.equal(main.source.health().state, 'catching-up');
+  // …nor does the old ack hold the log back while it copies again (or never manages to).
+  assert.equal(main.source.keepFromSeq(), Number.POSITIVE_INFINITY);
   main.source.snapshot({ key: KEY });
   assert.equal(main.source.health().state, 'catching-up');
   await main.source.changes({ after: last }, { key: KEY });
