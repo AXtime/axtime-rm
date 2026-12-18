@@ -360,10 +360,11 @@ export function migrateCopyAware(db, options = {}) {
  * carries on the main computer's numbering and hash chain from the copy's last change, under the
  * new term. Call with the copy stream stopped.
  * @param {import('./sqlite.js').Db} db
- * @param {{ term: number }} options
+ * @param {{ term: number, also?: () => void }} options `also` runs in the same transaction, so if
+ *   it fails the database stays a copy (the takeover's timer settings, P12.8b).
  * @returns {CopyMeta} Where the copy was.
  */
-export function promoteInPlace(db, { term }) {
+export function promoteInPlace(db, { term, also }) {
   const repo = replicaCopyRepo(db);
   const meta = repo.getMeta();
   if (!meta) throw new Error('This computer has no copy of the main computer to take over with.');
@@ -387,6 +388,7 @@ export function promoteInPlace(db, { term }) {
           counters: log.counters(),
         });
       }
+      also?.();
     }),
   );
   db.exec('PRAGMA foreign_keys = ON');

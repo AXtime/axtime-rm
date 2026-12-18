@@ -18,10 +18,14 @@ import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
 import { replicaCopyRepo } from './db/repos/replicaCopy.js';
 import { replicaLogRepo } from './db/repos/replicaLog.js';
-import { machineSettingsRepo } from './db/repos/settings.js';
+import { machineSettingsRepo, settingsRepo } from './db/repos/settings.js';
 import { usersRepo } from './db/repos/users.js';
 import { DB_FILE_NAME, openDatabase } from './db/sqlite.js';
-import { createHardwareManager } from './hardware/manager.js';
+import {
+  createHardwareManager,
+  DEFAULT_SETTINGS as HARDWARE_DEFAULTS,
+  SETTINGS_KEY as HARDWARE_KEY,
+} from './hardware/manager.js';
 import { createRecorder } from './hardware/recorder.js';
 import { createCaptureSessions } from './hardware/session.js';
 import { loadInstall } from './install.js';
@@ -592,8 +596,13 @@ export async function startServer({
    * when it next starts.
    * @param {'took-over' | 'handed-over'} [kind]
    */
-  async function takeOver(kind = 'took-over') {
-    const term = await becomeMain(kind);
+  /**
+   * @param {'took-over' | 'handed-over'} [kind]
+   * @param {import('./api/standby.js').TakeOverTimer | null} [timer] The timer cable, moved here
+   *   (null: none).
+   */
+  async function takeOver(kind = 'took-over', timer) {
+    const term = await becomeMain(kind, timer);
     // The old main computer hears at once, before this one's timer and senders start, so the
     // two are never both taking changes for long.
     if (kind === 'took-over') {
@@ -610,8 +619,11 @@ export async function startServer({
    * its copy or a main computer whose data needs nothing more (a copy saved as the main computer
    * is finished at the next start, never emptied).
    * @param {'took-over' | 'handed-over'} kind
+   * @param {import('./api/standby.js').TakeOverTimer | null} [timer] Saved as this computer's
+   *   timer settings before the role, so the timer starts with them; null turns its timer off
+   *   (no timer cable).
    */
-  async function becomeMain(kind) {
+  async function becomeMain(kind, timer) {
     const node = standby.node();
     if (node.role !== 'standby') throw new Error('This computer is not the backup computer.');
     if (!replicaCopyRepo(openDb).getMeta()) {
@@ -619,10 +631,35 @@ export async function startServer({
     }
     await follower.stop();
     copiedPush.reset();
+    const previousTimer = machineSettings.get(HARDWARE_KEY, null);
     /** @type {import('./db/repos/replicaCopy.js').CopyMeta} */
     let meta;
     try {
-      meta = promoteInPlace(openDb, { term: node.term + 1 });
+      // The timer settings are written in the promote's own transaction: if they can't be, the
+      // database is still the copy and this computer follows again.
+      meta = promoteInPlace(openDb, {
+        term: node.term + 1,
+        also: () => {
+          if (timer === undefined) return;
+          const current = /** @type {Partial<import('./hardware/manager.js').HardwareSettings>} */ (
+            previousTimer ?? {}
+          );
+          machineSettings.set(
+            HARDWARE_KEY,
+            timer === null
+              ? // No timer cable: times come from the Manual Timer, so no old port is opened.
+                { ...HARDWARE_DEFAULTS, ...current, enabled: false }
+              : {
+                  ...HARDWARE_DEFAULTS,
+                  ...current,
+                  enabled: true,
+                  port: timer.port,
+                  interface: timer.interface,
+                  baud: timer.baud,
+                },
+          );
+        },
+      });
     } catch (err) {
       // Still the backup computer: it follows again.
       followAsCopy(openDb);
@@ -633,7 +670,15 @@ export async function startServer({
       return standby.becomePrimary(kind, meta.seq);
     } catch (err) {
       // The role couldn't be saved (a full disk): still a backup computer on paper, so it must
-      // take no changes. Its data is kept; at the next start it is the backup computer again.
+      // take no changes, and its timer settings go back to what they were. Its data is kept; at
+      // the next start it is the backup computer again.
+      if (timer !== undefined) {
+        try {
+          machineSettings.set(HARDWARE_KEY, previousTimer ?? {});
+        } catch {
+          // Nothing more to do: the role says backup computer, which runs no timer.
+        }
+      }
       openDb.setReadOnly('standby');
       log.error('Could not save this computer as the main computer', { err });
       throw err;
@@ -792,7 +837,30 @@ export async function startServer({
     replicaHealth,
     takeOver: {
       offer: () => takeOverOffer(standby.node().role, follower.health(), hasWholeCopy()),
-      takeOver: () => takeOver('took-over'),
+      takeOver: (timer) => takeOver('took-over', timer),
+      ports: async () => {
+        const listed = await hardware.listPorts();
+        const peerId = standby.node().peer?.installId;
+        const stored = peerId
+          ? /** @type {Partial<import('./hardware/manager.js').HardwareSettings> | null} */ (
+              settingsRepo(openDb).get(`${HARDWARE_KEY}@${peerId}`, null)
+            )
+          : null;
+        return {
+          ports: listed.ok
+            ? listed.ports.map((p) => ({ path: p.path, manufacturer: p.manufacturer }))
+            : [],
+          error: 'error' in listed ? listed.error : null,
+          mainTimer: stored
+            ? {
+                port: stored.port ?? '',
+                interface: stored.interface ?? '',
+                baud: stored.baud ?? HARDWARE_DEFAULTS.baud,
+                enabled: stored.enabled === true,
+              }
+            : null,
+        };
+      },
       handOver,
       heardPeerTerm,
       /**

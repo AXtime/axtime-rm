@@ -103,3 +103,59 @@ export function rememberBackupScreen(screen) {
     // Private browsing: it just isn't remembered.
   }
 }
+
+// --- Take over (P12.8b) ----------------------------------------------------------------------
+
+/**
+ * Which serial port the Take over checklist chooses for the timer: one that appeared while the
+ * checklist was open (the cable just moved), else, when the cable was moved first, the only port
+ * or the one named like the main computer's.
+ * @param {{ path: string, manufacturer?: string }[]} ports Present now.
+ * @param {string[] | null} atOpen Present when the checklist opened (null before the first list).
+ * @param {string} mainPort The main computer's timer port.
+ * @returns {{ path: string, found: boolean } | null} found: it appeared while the checklist was open.
+ */
+export function pickTimerPort(ports, atOpen, mainPort) {
+  if (atOpen) {
+    const appeared = ports.find((p) => !atOpen.includes(p.path));
+    if (appeared) return { path: appeared.path, found: true };
+  }
+  if (ports.length === 1) return { path: ports[0].path, found: false };
+  const same = ports.find((p) => p.path === mainPort);
+  return same ? { path: same.path, found: false } : null;
+}
+
+/**
+ * What changed the last time this computer's part in the pair did (P12.8), in words.
+ * @typedef {object} RoleNotice
+ * @property {'took-over' | 'rejoined' | 'handed-over'} kind
+ * @property {number} at Epoch ms.
+ * @property {number} extra Changes made here that the other computer never received.
+ * @property {string | null} backup The backup they are kept in.
+ *
+ * @param {RoleNotice | null | undefined} notice
+ * @param {string} otherName The other computer.
+ * @returns {{ tone: 'ok' | 'warn', text: string, kept: string | null } | null}
+ */
+export function noticeLine(notice, otherName) {
+  if (!notice) return null;
+  const at = timeOf(notice.at);
+  if (notice.kind === 'took-over') {
+    return { tone: 'ok', text: `This computer took over from ${otherName} at ${at}.`, kept: null };
+  }
+  if (notice.kind === 'handed-over') {
+    return { tone: 'ok', text: `${otherName} handed over to this computer at ${at}.`, kept: null };
+  }
+  const kept =
+    notice.extra > 0
+      ? `This computer had ${notice.extra} ${notice.extra === 1 ? 'change' : 'changes'} ${otherName} never received. ${notice.extra === 1 ? 'It is' : 'They are'} kept in the backup ${notice.backup ?? 'made before rejoining'} (Backups page).`
+      : null;
+  return {
+    tone: kept ? 'warn' : 'ok',
+    text: `${otherName} took over at ${at}. This computer is now its backup.`,
+    kept,
+  };
+}
+
+/** The words typed to take over while the main computer still answers. */
+export const TAKE_OVER_WORDS = 'TAKE OVER';

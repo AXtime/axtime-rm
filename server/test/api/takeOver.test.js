@@ -20,8 +20,35 @@ test('take over: refused while the main computer talks, a wrong PIN writes nothi
     expiresAt: Date.now() + 4 * 60 * 60 * 1000,
   });
   const { pin } = made.body.items[0];
+  // The main computer's timer settings reach the backup computer as the checklist's defaults.
+  const timerSet = await keeper.put('/hardware', {
+    enabled: false,
+    port: '/dev/ttyUSB0',
+    interface: 'jacircuits-normal',
+    recordRaw: false,
+    baud: 19200,
+  });
+  assert.equal(timerSet.status, 200, JSON.stringify(timerSet.body));
   await until(caughtUp, 'the first copy');
   const spareApi = apiClient(spare.url);
+  const ports = await spareApi.get('/backup-computer/take-over/ports');
+  assert.equal(ports.status, 200);
+  assert.ok(Array.isArray(ports.body.ports));
+  assert.deepEqual(ports.body.mainTimer, {
+    port: '/dev/ttyUSB0',
+    interface: 'jacircuits-normal',
+    baud: 19200,
+    enabled: false,
+  });
+  // Not on the main computer.
+  assert.equal((await apiClient(main.url).get('/backup-computer/take-over/ports')).status, 409);
+  // A timer step with a speed off the list is refused before anything else.
+  const badTimer = await spareApi.post('/backup-computer/take-over', {
+    pin,
+    anyway: true,
+    timer: { port: 'COM4', interface: 'jacircuits-normal', baud: 1234 },
+  });
+  assert.equal(badTimer.status, 400);
 
   // The main computer is still talking: Take over isn't offered.
   assert.equal((await stateOf(spare.url)).takeOver.reason, 'talking');
@@ -40,7 +67,11 @@ test('take over: refused while the main computer talks, a wrong PIN writes nothi
   assert.equal(spare.running.db.readOnly, 'standby');
 
   // Take over anyway (the main computer answers but can't time), with today's Time Keeper PIN.
-  const took = await spareApi.post('/backup-computer/take-over', { pin, anyway: true });
+  const took = await spareApi.post('/backup-computer/take-over', {
+    pin,
+    anyway: true,
+    timer: { port: '/dev/ttyAXTIME-TEST', interface: 'jacircuits-normal', baud: 19200 },
+  });
   assert.equal(took.status, 200, JSON.stringify(took.body));
   assert.equal(took.body.term, 1);
   assert.equal(took.body.me.role, 'time_keeper');
@@ -51,6 +82,12 @@ test('take over: refused while the main computer talks, a wrong PIN writes nothi
   // Signed in as the Time Keeper on the new main computer, which times.
   const queued = await spareApi.post(`/events/${event.id}/queue`, { carNumber, session: 1 });
   assert.ok(queued.status < 300, JSON.stringify(queued.body));
+  // The timer cable step became this computer's timer settings.
+  const hw = await spareApi.get('/hardware');
+  assert.equal(hw.status, 200);
+  assert.equal(hw.body.status.settings.port, '/dev/ttyAXTIME-TEST');
+  assert.equal(hw.body.status.settings.enabled, true);
+  assert.equal(hw.body.status.settings.baud, 19200);
 
   // The old main computer hears the higher term at once and becomes the backup computer.
   await until(() => main.running.db.readOnly === 'standby', 'the old main computer to stand down');
@@ -88,12 +125,18 @@ test('take over: the old main computer started again with changes the new one ne
     dataDir: spareDir,
   });
   assert.equal((await stateOf(again.url)).takeOver.reason, 'never-heard');
-  const took = await apiClient(again.url).post('/backup-computer/take-over', {
+  const againApi = apiClient(again.url);
+  const took = await againApi.post('/backup-computer/take-over', {
     username: 'admin',
     password: PASSWORD,
     anyway: true,
+    // No timer cable: this computer's timer is turned off, whatever it had.
+    timer: null,
   });
   assert.equal(took.status, 200, JSON.stringify(took.body));
+  const hw = await againApi.get('/hardware');
+  assert.equal(hw.status, 200, JSON.stringify(hw.body));
+  assert.equal(hw.body.status.settings.enabled, false);
 
   // The old main computer comes back: it asks who is in charge before it times, keeps its own
   // change in a backup and becomes the backup computer.

@@ -5,10 +5,11 @@
      number. Shown on the Backups page and on the live event's home page to the club admin, event
      admin and Time Keeper (Chris, 2026-12-18). -->
 <script setup>
-import { Laptop, LinkOff, MonitorSmartphone } from '@lucide/vue';
+import { ArrowRightLeft, Laptop, LinkOff, MonitorSmartphone } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import * as api from '../api/backupComputer.js';
-import { mainHealthLine } from '../backupComputer.js';
+import { mainHealthLine, noticeLine } from '../backupComputer.js';
+import { useBackupComputerStore } from '../stores/backupComputer.js';
 import { useConfirmStore } from '../stores/confirm.js';
 import { useToastsStore } from '../stores/toasts.js';
 
@@ -19,6 +20,7 @@ const props = defineProps({
 
 const toasts = useToastsStore();
 const confirm = useConfirmStore();
+const backupStore = useBackupComputerStore();
 /** @type {import('vue').Ref<import('../api/backupComputer.js').BackupComputerStatus | null>} */
 const status = ref(null);
 const busy = ref(false);
@@ -35,6 +37,8 @@ async function load() {
 }
 onMounted(() => {
   load();
+  // The notice of the last switch comes with the public state.
+  backupStore.load();
   // Quick while the window is open (the spare's request and its check number appear here),
   // slow otherwise.
   let ticks = 0;
@@ -52,6 +56,16 @@ const health = computed(() =>
   status.value?.role === 'primary' && status.value.health
     ? mainHealthLine(status.value.health)
     : null,
+);
+/** The last switch (P12.8): this computer took over, or was handed over to. */
+const notice = computed(() => {
+  const n = backupStore.notice;
+  if (status.value?.role !== 'primary' || !n || n.kind === 'rejoined') return null;
+  return noticeLine(n, status.value.peer?.name ?? 'the other computer');
+});
+/** A planned hand over needs a backup computer that has everything. */
+const canHandOver = computed(
+  () => status.value?.role === 'primary' && status.value.health?.state === 'in-sync',
 );
 const minutesLeft = computed(() => {
   const until = status.value?.window?.until;
@@ -95,6 +109,28 @@ async function unpair() {
   if (ok && (await act(api.unpairBackupComputer))) toasts.success('Unpaired');
 }
 
+async function handOver() {
+  const name = status.value?.peer?.name ?? 'the backup computer';
+  const ok = await confirm.ask({
+    title: `Hand over to ${name}?`,
+    message: `Changes wait a few seconds while ${name} copies the last of them, then it becomes the main computer and this one its backup. Move the timer cable to ${name} after, and tablets follow it.`,
+    confirmLabel: 'Hand over',
+  });
+  if (!ok) return;
+  busy.value = true;
+  try {
+    await api.handOver();
+    toasts.successAfterReload(`${name} is now the main computer. Move the timer cable to it.`);
+    // This computer is the backup computer now: its home page is the backup screen.
+    window.location.assign('/');
+  } catch (err) {
+    toasts.error(err instanceof Error ? err.message : String(err));
+    await load();
+  } finally {
+    busy.value = false;
+  }
+}
+
 const when = (/** @type {number} */ ms) =>
   new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 </script>
@@ -129,7 +165,18 @@ const when = (/** @type {number} */ ms) =>
       <p v-if="health" class="health" :class="`health-${health.tone}`" data-testid="backup-computer-health">
         {{ health.text }}
       </p>
+      <p v-if="notice" class="muted" data-testid="backup-computer-notice">{{ notice.text }}</p>
       <p class="row">
+        <button
+          v-if="canHandOver && !props.compact"
+          class="btn"
+          type="button"
+          :disabled="busy"
+          data-testid="backup-computer-hand-over"
+          @click="handOver"
+        >
+          <ArrowRightLeft :size="16" aria-hidden="true" /> Hand over to {{ status.peer.name }}
+        </button>
         <button class="btn" type="button" :disabled="busy" @click="unpair">
           <LinkOff :size="16" aria-hidden="true" /> Unpair
         </button>

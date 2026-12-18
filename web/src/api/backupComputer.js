@@ -23,10 +23,35 @@ import { del, get, post } from './client.js';
  * @property {import('../backupComputer.js').BackupHealth | null} health On a backup computer.
  * @property {{ id: number, name: string, clubShort: string } | null} liveEvent On a backup
  *   computer: the event its screen follows.
+ * @property {import('../backupComputer.js').RoleNotice | null} [notice] The last switch (P12.8).
+ * @property {{ offered: boolean, reason: 'talking' | 'never-heard' | 'problem' | 'no-copy' | 'not-backup' | null, behindBy: number, heardAt: number | null } | null} [takeOver]
+ *   On a backup computer: whether Take over is offered now, or why not.
  */
 
 /** @returns {Promise<BackupState>} */
 export const getBackupState = () => get('/backup-computer/state');
+
+// --- Take over and hand over (P12.8) --------------------------------------------------------
+
+/**
+ * @typedef {object} TakeOverPorts
+ * @property {{ path: string, manufacturer?: string }[]} ports
+ * @property {string | null} error
+ * @property {{ port: string, interface: string, baud: number, enabled: boolean } | null} mainTimer
+ */
+
+/** On the backup computer, before anyone signs in. @returns {Promise<TakeOverPorts>} */
+export const getTakeOverPorts = () => get('/backup-computer/take-over/ports');
+
+/**
+ * @param {{ pin?: string, username?: string, password?: string, anyway?: boolean,
+ *   timer?: { port: string, interface: string, baud: number } | null }} body
+ * @returns {Promise<{ term: number, me: import('./auth.js').Me }>}
+ */
+export const takeOver = (body) => post('/backup-computer/take-over', body);
+
+/** On the main computer. @returns {Promise<{ term: number }>} */
+export const handOver = () => post('/backup-computer/hand-over', {});
 
 /**
  * An AXti.me computer found on the Wi-Fi.

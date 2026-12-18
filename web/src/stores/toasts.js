@@ -11,6 +11,8 @@ import { ref } from 'vue';
  *   runs it and closes the toast.
  */
 
+const AFTER_RELOAD_KEY = 'axtime.toastAfterReload';
+
 /** Short messages that confirm an action or report a failure, shown by ToastHost. */
 export const useToastsStore = defineStore('toasts', () => {
   /** @type {import('vue').Ref<Toast[]>} */
@@ -35,10 +37,33 @@ export const useToastsStore = defineStore('toasts', () => {
     items.value = items.value.filter((toast) => toast.id !== id);
   }
 
+  /**
+   * A success shown once the page has loaded again (the page is about to be replaced, as after a
+   * takeover or hand over), kept for this tab only.
+   * @param {string} message
+   */
+  function successAfterReload(message) {
+    try {
+      sessionStorage.setItem(AFTER_RELOAD_KEY, message);
+    } catch {
+      // Private browsing: the page that opens says what happened anyway.
+    }
+  }
+  try {
+    const waiting = sessionStorage.getItem(AFTER_RELOAD_KEY);
+    if (waiting) {
+      sessionStorage.removeItem(AFTER_RELOAD_KEY);
+      push(waiting, { kind: 'success', timeoutMs: 8000 });
+    }
+  } catch {
+    // No session storage: nothing waits.
+  }
+
   return {
     items,
     push,
     dismiss,
+    successAfterReload,
     /** @param {string} message */
     success: (message) => push(message, { kind: 'success' }),
     /** @param {unknown} err */

@@ -22,6 +22,10 @@ export const useBackupComputerStore = defineStore('backupComputer', () => {
   const health = ref(null);
   /** @type {import('vue').Ref<{ id: number, name: string, clubShort: string } | null>} */
   const liveEvent = ref(null);
+  /** @type {import('vue').Ref<import('../backupComputer.js').RoleNotice | null>} */
+  const notice = ref(null);
+  /** @type {import('vue').Ref<import('../api/backupComputer.js').BackupState['takeOver']>} */
+  const takeOver = ref(null);
   /** @type {Promise<void> | null} */
   let first = null;
   let watchers = 0;
@@ -33,6 +37,8 @@ export const useBackupComputerStore = defineStore('backupComputer', () => {
       const state = await api.getBackupState();
       role.value = state.role;
       peerName.value = state.peerName;
+      notice.value = state.notice ?? null;
+      takeOver.value = state.takeOver ?? null;
       if (state.role === 'standby') {
         health.value = state.health;
         liveEvent.value = state.liveEvent ?? null;
@@ -85,5 +91,16 @@ export const useBackupComputerStore = defineStore('backupComputer', () => {
   }
 
   const isBackup = computed(() => role.value === 'standby');
-  return { role, peerName, health, liveEvent, isBackup, ensureLoaded, load, watch };
+  return {
+    role,
+    peerName,
+    health,
+    liveEvent,
+    notice,
+    takeOver,
+    isBackup,
+    ensureLoaded,
+    load,
+    watch,
+  };
 });
