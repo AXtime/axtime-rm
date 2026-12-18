@@ -319,6 +319,7 @@ export async function runCli(argv, io) {
               }),
               dataDir,
               exists: existsSync,
+              isSetUp: service.dataDirIsSetUp,
             })
           : null;
       const steps =

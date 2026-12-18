@@ -23,7 +23,8 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { defaultDataDir } from '../dataDir.js';
-import { DB_FILE_NAME } from '../db/sqlite.js';
+import { usersRepo } from '../db/repos/users.js';
+import { DB_FILE_NAME, openDatabase } from '../db/sqlite.js';
 import { LINUX_OTHER_MOUNTS, LINUX_SERVICE_MOUNT, USB_LABEL } from '../usb/drives.js';
 
 export const LINUX_USER = 'axtime';
@@ -273,15 +274,18 @@ export function handStartedDataDir({ platform, env, home, cwd, packaged, homeOf 
 }
 
 /**
- * The note install-service prints when AXti.me started by hand already has a database and the
- * service's folder has none yet, or null.
- * @param {{ handStarted: string | null, dataDir: string, exists: (file: string) => boolean }} input
+ * The note install-service prints when AXti.me started by hand was set up (its database has a
+ * user) and the service's folder has no database yet, or null.
+ * @param {{ handStarted: string | null, dataDir: string, exists: (file: string) => boolean,
+ *   isSetUp: (dataDir: string) => boolean }} input
  * @returns {string | null}
  */
-export function earlierDataNote({ handStarted, dataDir, exists }) {
+export function earlierDataNote({ handStarted, dataDir, exists, isSetUp }) {
   if (!handStarted || path.resolve(handStarted) === path.resolve(dataDir)) return null;
-  if (!exists(path.join(handStarted, DB_FILE_NAME))) return null;
   if (exists(path.join(dataDir, DB_FILE_NAME))) return null;
+  // Starting `./axtime` makes the database before the setup wizard is filled in (the Pi guide
+  // has you do just that to try it), so only a database with a user counts.
+  if (!exists(path.join(handStarted, DB_FILE_NAME)) || !isSetUp(handStarted)) return null;
   return [
     `Note: AXti.me started by hand already has data in ${handStarted}`,
     `(a club set up before installing the service, for example). The service keeps its data in`,
@@ -292,6 +296,25 @@ export function earlierDataNote({ handStarted, dataDir, exists }) {
 
 const MOVE_GUIDE =
   'https://docs.axti.me/raspberry-pi#moving-data-from-a-hand-started-copy-into-the-service';
+
+/**
+ * Whether the database in a data folder has been through the setup wizard (has a user). One
+ * that can't be read counts as set up, so the note still points at it.
+ * @param {string} dataDir
+ * @returns {boolean}
+ */
+export function dataDirIsSetUp(dataDir) {
+  try {
+    const db = openDatabase(path.join(dataDir, DB_FILE_NAME), { readOnly: true });
+    try {
+      return usersRepo(db).count() > 0;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return true;
+  }
+}
 
 /**
  * A user's home folder from /etc/passwd, or null.
