@@ -639,24 +639,35 @@ export async function startServer({
       follower.start();
       throw err;
     }
-    if (timer) {
-      const current = /** @type {Partial<import('./hardware/manager.js').HardwareSettings>} */ (
-        machineSettings.get(HARDWARE_KEY, {}) ?? {}
-      );
-      machineSettings.set(HARDWARE_KEY, {
-        ...HARDWARE_DEFAULTS,
-        ...current,
-        enabled: true,
-        port: timer.port,
-        interface: timer.interface,
-        baud: timer.baud,
-      });
-    }
+    /** @type {unknown} */
+    let previousTimer;
     try {
+      if (timer) {
+        previousTimer = machineSettings.get(HARDWARE_KEY, null);
+        const current = /** @type {Partial<import('./hardware/manager.js').HardwareSettings>} */ (
+          previousTimer ?? {}
+        );
+        machineSettings.set(HARDWARE_KEY, {
+          ...HARDWARE_DEFAULTS,
+          ...current,
+          enabled: true,
+          port: timer.port,
+          interface: timer.interface,
+          baud: timer.baud,
+        });
+      }
       return standby.becomePrimary(kind, meta.seq);
     } catch (err) {
       // The role couldn't be saved (a full disk): still a backup computer on paper, so it must
-      // take no changes. Its data is kept; at the next start it is the backup computer again.
+      // take no changes, and its timer settings go back to what they were. Its data is kept; at
+      // the next start it is the backup computer again.
+      if (timer) {
+        try {
+          machineSettings.set(HARDWARE_KEY, previousTimer ?? {});
+        } catch {
+          // Nothing more to do: the role says backup computer, which runs no timer.
+        }
+      }
       openDb.setReadOnly('standby');
       log.error('Could not save this computer as the main computer', { err });
       throw err;
