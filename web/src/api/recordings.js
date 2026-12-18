@@ -4,13 +4,14 @@ import { get, post, put } from './client.js';
 // Event-day recordings (phase-17 P17.6): the event page card and Server settings.
 
 /**
- * @typedef {{ name: string, date: string, bytes: number, sent: { id: string, sentAt: string } | null }} RecordingFile
+ * @typedef {{ name: string, date: string, bytes: number, sent: { id: string, sentAt: string } | null, email: import('./timerTest.js').EmailDraft | null }} RecordingFile
  * @typedef {{
  *   recording: { name: string, startedAt: number, inputs: number } | null,
  *   files: RecordingFile[],
  *   clubRecords: boolean,
  *   eventRecords: boolean,
  *   canSend: boolean,
+ *   cannotSend: import('./timerTest.js').CannotSend,
  *   consentText: string,
  * }} EventRecordings
  */

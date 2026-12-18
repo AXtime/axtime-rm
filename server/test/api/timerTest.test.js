@@ -10,6 +10,7 @@ import { isLoopbackAddress } from '../../src/api/timerTest.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
 import { settingsRepo } from '../../src/db/repos/settings.js';
+import { syncRepo } from '../../src/db/repos/sync.js';
 import { timerEventsRepo } from '../../src/db/repos/timerEvents.js';
 import { startServer } from '../../src/index.js';
 import { DEMO_SETTINGS_KEY } from '../../src/services/demo.js';
@@ -307,7 +308,9 @@ test('a recording zips, and sends to live.axti.me only with the box ticked', asy
   await new Promise((resolve) => live.listen(0, '127.0.0.1', () => resolve(undefined)));
   t.after(() => live.close());
   const address = /** @type {import('node:net').AddressInfo} */ (live.address());
-  const { url, ports } = await start(t, { AXTIME_LIVE_URL: `http://127.0.0.1:${address.port}` });
+  const { url, ports, db } = await start(t, {
+    AXTIME_LIVE_URL: `http://127.0.0.1:${address.port}`,
+  });
   const api = apiClient(url);
   const started = await api.post('/timer-test/start', { port: 'COM3', device: 'tlink-direct' });
   const file = started.body.session.file;
@@ -341,18 +344,62 @@ test('a recording zips, and sends to live.axti.me only with the box ticked', asy
     404,
   );
   assert.equal(received.length, 0);
-  const sent = await api.post(`/timer-test/recordings/${file}/send`, {
+  // Only an RM paired with the club on live sends; otherwise Download and email.
+  const unpaired = await api.get('/timer-test/recordings');
+  assert.equal(unpaired.body.canSend, false);
+  assert.equal(unpaired.body.cannotSend, 'not-paired');
+  assert.equal(unpaired.body.items[0].email.to, 'captures@axti.me');
+  assert.match(unpaired.body.items[0].email.subject, /\.zip$/);
+  const refused = await api.post(`/timer-test/recordings/${file}/send`, { consent: true });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error.message, /captures@axti\.me/);
+  assert.equal(received.length, 0);
+  // The only club with a key sends, never the demo club, and only for its admins: sending
+  // speaks for the club, so not a Time Keeper.
+  const club = aClub(db);
+  const demo = aClub(db);
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(db, { clubId: club.id, username: 'admin', role: 'club_admin', passwordHash });
+  // Club roles reach the timer test while their club's event is live.
+  eventsRepo(db).setLive(anEvent(db, { clubId: club.id, seasonId: aSeason(db, club.id).id }).id);
+  aUser(db, { clubId: club.id, username: 'keeper', role: 'time_keeper', passwordHash });
+  /** @param {string} username */
+  const loginAs = async (username) => {
+    const signedIn = apiClient(url);
+    const res = await signedIn.post('/auth/login', { username, password: PASSWORD });
+    assert.equal(res.status, 200);
+    return signedIn;
+  };
+  const admin = await loginAs('admin');
+  const keeper = await loginAs('keeper');
+  syncRepo(db).setClubKey(demo.id, 'demo-key');
+  settingsRepo(db).set(DEMO_SETTINGS_KEY, { clubId: demo.id });
+  assert.equal((await admin.get('/timer-test/recordings')).body.cannotSend, 'not-paired');
+  syncRepo(db).setClubKey(club.id, 'club-key-1');
+  assert.equal((await keeper.get('/timer-test/recordings')).body.cannotSend, 'not-allowed');
+  assert.equal(
+    (await keeper.post(`/timer-test/recordings/${file}/send`, { consent: true })).status,
+    403,
+  );
+  // Two clubs with keys: a recording doesn't say whose it is, so it is emailed.
+  const second = aClub(db);
+  syncRepo(db).setClubKey(second.id, 'club-key-2');
+  assert.equal((await admin.get('/timer-test/recordings')).body.cannotSend, 'not-paired');
+  syncRepo(db).setClubKey(second.id, null);
+  assert.equal(received.length, 0);
+  const sent = await admin.post(`/timer-test/recordings/${file}/send`, {
     consent: true,
     club: 'Bay Solo',
   });
   assert.equal(sent.status, 200);
   assert.equal(sent.body.id, 'CAP-7K3Q-M9XA');
   assert.equal(received[0].headers['x-capture-consent'], 'test-data');
+  assert.equal(received[0].headers.authorization, 'Bearer club-key-1');
   // A plain recording, as its header says.
   assert.equal(received[0].headers['x-capture-mode'], 'live');
   assert.equal(received[0].headers['x-capture-club'], 'Bay%20Solo');
   assert.equal(received[0].headers['x-capture-timer'], 'tlink-direct');
-  const list = await api.get('/timer-test/recordings');
+  const list = await admin.get('/timer-test/recordings');
   assert.equal(list.body.canSend, true);
   assert.equal(list.body.items[0].sent.id, 'CAP-7K3Q-M9XA');
 });
@@ -434,7 +481,21 @@ test('an event day: its recordings and runs, to download or send, for that clubâ
     ['hw-20261213-163000-tlink-direct.axtcap'],
   );
   assert.equal(summary.body.timerEvents, 1);
-  assert.equal(summary.body.canSend, true);
+  // Not paired with live: Download and email, with the mail filled in.
+  assert.equal(summary.body.canSend, false);
+  assert.equal(summary.body.cannotSend, 'not-paired');
+  assert.equal(summary.body.email.to, 'captures@axti.me');
+  assert.match(summary.body.email.body, /Timer: tlink-direct/);
+  assert.match(summary.body.email.subject, new RegExp(`event-${event.date}-${event.id}\\.zip`));
+  assert.equal((await admin.post(`${path_}/send`, { consent: true })).status, 409);
+  assert.equal(received.length, 0);
+  // Another club's key doesn't count.
+  syncRepo(db).setClubKey(other.id, 'other-key');
+  assert.equal((await admin.get(path_)).body.canSend, false);
+  syncRepo(db).setClubKey(club.id, 'club-key-1');
+  const paired = (await admin.get(path_)).body;
+  assert.equal(paired.canSend, true);
+  assert.equal(paired.email.to, 'captures@axti.me');
   assert.equal(summary.body.sent, null);
   // A day with no timing has nothing to send.
   assert.deepEqual((await admin.get(`/events/${empty.id}/timer-recording`)).body.recordings, []);
@@ -458,6 +519,7 @@ test('an event day: its recordings and runs, to download or send, for that clubâ
   assert.equal(sent.status, 200);
   assert.equal(sent.body.id, 'CAP-EVNT-0001');
   assert.equal(received[0]['x-capture-mode'], 'event-day');
+  assert.equal(received[0].authorization, 'Bearer club-key-1');
   assert.equal(received[0]['x-capture-timer'], 'tlink-direct');
   const after = (await admin.get(path_)).body;
   assert.equal(after.sent.id, 'CAP-EVNT-0001');

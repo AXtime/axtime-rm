@@ -38,7 +38,7 @@ Before it's handed out, RM searches the whole copy for anyone's original name, e
 
 ## Send it to AXti.me
 
-Press **Send to AXti.me** beside a recording, tick the box to agree that it may be used as test data, and add your club's name and what happened if you like. RM sends the anonymized copy to live.axti.me, where only the AXti.me developers can see it. No account is needed. You get a **receipt** (like `CAP-7K3Q-M9XA`): quote it if you write to us about that day.
+Press **Send to AXti.me** beside a recording, tick the box to agree that it may be used as test data, and add your club's name and what happened if you like. RM sends the anonymized copy to live.axti.me with your club's key, where only the AXti.me developers can see it. The button shows only when this RM is connected to your club on live.axti.me (**Club settings**, **live.axti.me**); otherwise **Download and email** saves the anonymized copy and opens an email to captures@axti.me with the details filled in, and you attach the file. You get a **receipt** (like `CAP-7K3Q-M9XA`): quote it if you write to us about that day.
 
 It's only sent when someone presses Send. If the timing computer isn't online, download the anonymized copy and email it instead.
 

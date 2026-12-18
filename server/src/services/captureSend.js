@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Sending a timer test recording to the AXti.me developers (P5.9, part 3): a zip of the capture
-// with its draft truth and report, either downloaded (the club sends it however it likes) or
-// uploaded to live.axti.me with no account. Uploads stay private on live: a developer reads
-// them, and only one a developer picks becomes a test fixture, anonymized (Chris, 2026-12-16).
+// with its draft truth and report, either uploaded to live.axti.me or downloaded and emailed.
+// Uploads stay private on live: a developer reads them, and only one a developer picks becomes a
+// test fixture, anonymized (Chris, 2026-12-16). Only an RM paired with the club on live may
+// upload, with the club's key as sync sends it, so live knows who sent each and can stop a club
+// (Chris, 2026-12-18: "only allow the live transfer for a registered device. otherwise they send
+// it via email"). Without a key, the screens offer Download and email to CAPTURES_EMAIL.
 //
 // Online only when someone presses Send (AGENTS.md §2.2), like Check for updates.
 
@@ -19,6 +22,47 @@ import { sliceCapture } from '../hardware/capture.js';
 import { sideFiles } from '../hardware/session.js';
 
 export { CONSENT_TEXT, EVENT_CONSENT_TEXT, RECORDING_CONSENT_TEXT };
+
+/** Where a club emails a recording when this RM can't send it to live.axti.me. */
+export const CAPTURES_EMAIL = 'captures@axti.me';
+
+/**
+ * Why a recording can't be sent from here, or null when it can.
+ * @param {boolean} enabled live.axti.me is on for this computer
+ * @param {string | null} key the club's key on live, if it has one
+ * @returns {'off' | 'not-paired' | null}
+ */
+export function cannotSend(enabled, key) {
+  if (!enabled) return 'off';
+  return key ? null : 'not-paired';
+}
+
+/**
+ * A mail for the club to send with the zip attached, when this RM can't send it: who to, a
+ * subject and a body with the details live would have had, for the screens to open as a mailto.
+ * @param {{ what: string, file: string, timer?: string, version: string, consent: string }} about
+ * @returns {{ to: string, subject: string, body: string }}
+ */
+export function emailDraft({ what, file, timer, version, consent }) {
+  return {
+    to: CAPTURES_EMAIL,
+    subject: `AXti.me RM ${what}: ${file}`,
+    body: [
+      'Hello AXti.me developers,',
+      '',
+      `Here is a ${what} from AXti.me RM. The zip is attached: ${file}`,
+      '',
+      ...(timer ? [`Timer: ${timer}`] : []),
+      `RM version: ${version}`,
+      '',
+      'Club:',
+      'Anything else you should know:',
+      '',
+      consent,
+      '',
+    ].join('\n'),
+  };
+}
 
 /** live.axti.me's upload limit; a guided test is far smaller. */
 export const MAX_SEND_BYTES = 5 * 1024 * 1024;
@@ -207,6 +251,10 @@ function messageFor(status) {
   if (status === 408)
     return 'The upload took too long. Try again on a better connection, or download the zip.';
   if (status === 413) return 'This recording is too big to send. Download the zip instead.';
+  if (status === 401)
+    return 'live.axti.me didn’t accept this club’s key. Check the club’s live.axti.me settings, or download the zip and email it.';
+  if (status === 403)
+    return 'live.axti.me isn’t taking recordings from this club right now. Download the zip and email it instead.';
   if (status === 429)
     return 'live.axti.me has had a lot of recordings from here. Try again later, or download the zip.';
   return `live.axti.me couldn’t take the recording (error ${status}). Download the zip instead.`;
@@ -248,12 +296,13 @@ export function createCaptureSender({
   const base = liveUrl.slice(0, end);
 
   /**
-   * Uploads a zip (rm-live's contract: POST /api/v1/captures, the raw zip, `X-Capture-*`
-   * headers URL-encoded, 201 with a receipt) and keeps the receipt in `receiptName`. Throws an
-   * Error whose message a person can act on.
+   * Uploads a zip (rm-live's contract: POST /api/v1/captures with the club's key, the raw zip,
+   * `X-Capture-*` headers URL-encoded, 201 with a receipt) and keeps the receipt in
+   * `receiptName`. Throws an Error whose message a person can act on.
    * @param {Uint8Array} zip
    * @param {{ mode: 'guided' | 'live' | 'event-day' | 'recording', timer: string, club?: string, note?: string }} about
    * @param {string} receiptName
+   * @param {string | null} key the club's key on live
    * @param {number} [maxBytes]
    * @param {number} [timeoutMs]
    * @returns {Promise<{ id: string, sentAt: string }>}
@@ -262,15 +311,22 @@ export function createCaptureSender({
     zip,
     about,
     receiptName,
+    key,
     maxBytes = MAX_SEND_BYTES,
     timeoutMs = SEND_TIMEOUT_MS,
   ) {
     if (!enabled)
       throw new Error(
-        'Sending to live.axti.me is turned off on this computer. Download the zip instead.',
+        'Sending to live.axti.me is turned off on this computer. Download the zip and email it instead.',
       );
+    if (!key) {
+      throw new Error(
+        `Only an RM connected to the club on live.axti.me can send it. Download the zip and email it to ${CAPTURES_EMAIL} instead.`,
+      );
+    }
     if (zip.length > maxBytes) throw new Error(messageFor(413));
     const headers = {
+      authorization: `Bearer ${key}`,
       'content-type': 'application/zip',
       // The club ticked the box: live keeps what it agreed to with the upload.
       'x-capture-consent': 'test-data',
@@ -324,6 +380,22 @@ export function createCaptureSender({
     enabled,
 
     /**
+     * Why this club's recordings can't be sent from here, or null when they can.
+     * @param {string | null} key
+     */
+    cannotSend(key) {
+      return cannotSend(enabled, key);
+    },
+
+    /**
+     * The mail to send with a downloaded zip (see `emailDraft`).
+     * @param {Omit<Parameters<typeof emailDraft>[0], 'version'>} about
+     */
+    emailDraft(about) {
+      return emailDraft({ ...about, version });
+    },
+
+    /**
      * The receipt for a recording already sent, if any.
      * @param {string} file
      * @returns {{ id: string, sentAt: string } | null}
@@ -342,9 +414,10 @@ export function createCaptureSender({
      * @param {string} file
      * @param {{ mode?: 'guided' | 'live' | 'event-day', club?: string, note?: string }} about
      *   `mode` defaults to the capture header's
+     * @param {string | null} key the club's key on live
      * @returns {Promise<{ id: string, sentAt: string }>}
      */
-    send(file, about) {
+    send(file, about, key) {
       const zip = packCapture(dir, file, { version, now: clock() });
       return upload(
         zip,
@@ -355,6 +428,7 @@ export function createCaptureSender({
           note: about.note,
         },
         sentFile(file),
+        key,
       );
     },
 
@@ -376,8 +450,9 @@ export function createCaptureSender({
      * @param {number} eventId
      * @param {{ files: string[], window: { from: number, to: number }, truth: unknown }} day
      * @param {{ club?: string, note?: string }} about
+     * @param {string | null} key the club's key on live
      */
-    sendEvent(eventId, day, about) {
+    sendEvent(eventId, day, about, key) {
       if (day.files.length === 0) {
         return Promise.reject(new Error('There are no timer recordings from this event to send.'));
       }
@@ -391,6 +466,7 @@ export function createCaptureSender({
           note: about.note,
         },
         eventSentFile(eventId),
+        key,
       );
     },
 
@@ -408,14 +484,16 @@ export function createCaptureSender({
      * @param {string} name The `.axtrec` file's name.
      * @param {Uint8Array} axtrec The anonymized recording.
      * @param {{ club?: string, note?: string }} about
+     * @param {string | null} key the club's key on live
      */
-    sendRecording(name, axtrec, about) {
+    sendRecording(name, axtrec, about, key) {
       // Already compressed: stored as it is.
       const zip = zipSync({ [name]: [axtrec, { level: 0 }] });
       return upload(
         zip,
         { mode: 'recording', timer: '', club: about.club, note: about.note },
         recordingSentFile(name),
+        key,
         MAX_RECORDING_SEND_BYTES,
         RECORDING_SEND_TIMEOUT_MS,
       );

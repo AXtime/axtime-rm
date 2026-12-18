@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { download as apiDownload } from '../api/client.js';
 import * as api from '../api/recordings.js';
+import { mailtoUrl, openMail } from '../sendByEmail.js';
 import { useToastsStore } from '../stores/toasts.js';
 import AppDialog from './AppDialog.vue';
 import FormField from './FormField.vue';
@@ -37,6 +38,8 @@ const sendNote = ref('');
 const sendBusy = ref(false);
 const sendError = ref('');
 const downloading = ref('');
+/** The recording whose anonymized copy was saved for Download and email. */
+const emailed = ref('');
 
 let loads = 0;
 /** @param {boolean} [refresh] A refresh keeps what it shows when the server doesn't answer. */
@@ -71,11 +74,18 @@ watch(
 const rows = computed(() => {
   if (!data.value) return [];
   const now = data.value.recording;
-  /** @type {{ name: string, label: string, bytes: number | null, sent: { id: string, sentAt: string } | null, live: boolean }[]} */
+  /** @type {{ name: string, label: string, bytes: number | null, sent: { id: string, sentAt: string } | null, live: boolean, email: import('../api/timerTest.js').EmailDraft | null }[]} */
   const out = [];
-  if (now) out.push({ name: now.name, label: `Today, ${now.inputs} so far`, bytes: null, sent: null, live: true });
+  if (now) out.push({ name: now.name, label: `Today, ${now.inputs} so far`, bytes: null, sent: null, live: true, email: null });
   for (const f of data.value.files) {
-    out.push({ name: f.name, label: dayLabel(f), bytes: f.bytes, sent: f.sent, live: false });
+    out.push({
+      name: f.name,
+      label: dayLabel(f),
+      bytes: f.bytes,
+      sent: f.sent,
+      live: false,
+      email: f.email ?? null,
+    });
   }
   return out;
 });
@@ -141,6 +151,22 @@ async function download(url, fileName) {
   }
 }
 
+/**
+ * Saves the anonymized copy, then opens the mail to send it with (not connected to live).
+ * @param {{ name: string, email?: import('../api/timerTest.js').EmailDraft | null }} row
+ */
+async function downloadAndEmail(row) {
+  await download(
+    api.anonymizedUrl(props.eventId, row.name),
+    row.name.replace(/\.axtrec$/, '-anonymized.axtrec'),
+  );
+  if (error.value) return;
+  emailed.value = row.name;
+  // Making the copy can take a while, after which a browser may not open the mail by itself:
+  // the row then shows a link to it as well.
+  openMail(row.email);
+}
+
 /** @param {string} name */
 function openSend(name) {
   sending.value = name;
@@ -198,7 +224,11 @@ async function send() {
           <button class="btn" type="button" :disabled="downloading !== ''" @click="download(api.downloadUrl(eventId, row.name), row.name)">Download</button>
           <button class="btn" type="button" :disabled="downloading !== ''" data-testid="event-recording-anonymized" @click="download(api.anonymizedUrl(eventId, row.name), row.name.replace(/\.axtrec$/, '-anonymized.axtrec'))">Download anonymized</button>
           <button v-if="data.canSend && !row.live" class="btn" type="button" @click="openSend(row.name)">Send to AXti.me</button>
+          <button v-else-if="!row.live && row.email" class="btn" type="button" :disabled="downloading !== ''" data-testid="event-recording-email" @click="downloadAndEmail(row)">Download and email</button>
         </div>
+        <p v-if="emailed === row.name && row.email" class="small" data-testid="event-recording-email-open">
+          Saved. <a :href="mailtoUrl(row.email)">Open the email to {{ row.email.to }}</a> and attach the file.
+        </p>
         <p v-if="row.sent" class="muted small">
           Sent {{ new Date(row.sent.sentAt).toLocaleString() }}, receipt <span class="mono">{{ row.sent.id }}</span>
         </p>
@@ -208,11 +238,16 @@ async function send() {
       The full recording holds the club’s people, so keep it within the club. The anonymized copy
       gives everyone a made-up name and leaves out contact details: that one is safe to send.
     </p>
+    <p v-if="!data.canSend && rows.some((r) => !r.live)" class="muted small" data-testid="event-recording-email-why">
+      {{ data.cannotSend === 'off' ? 'Sending to live.axti.me is turned off on this computer.' : 'Only an RM connected to your club on live.axti.me can send it there (Club settings, live.axti.me).' }}
+      Download and email saves the anonymized copy and opens an email to the AXti.me developers;
+      attach the file to it.
+    </p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
 
     <AppDialog v-model:open="sendOpen" title="Send to AXti.me">
       <form class="stack" novalidate @submit.prevent="send">
-        <p>The anonymized copy goes to live.axti.me, where only the AXti.me developers can see it. No account is needed.</p>
+        <p>The anonymized copy goes to live.axti.me with your club’s key, where only the AXti.me developers can see it.</p>
         <label class="check check-top">
           <input v-model="consent" type="checkbox" data-testid="event-recording-consent" />
           {{ data.consentText }}

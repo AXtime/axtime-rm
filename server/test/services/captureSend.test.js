@@ -5,9 +5,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
 import {
+  CAPTURES_EMAIL,
   CONSENT_TEXT,
+  cannotSend,
   createCaptureSender,
   EVENT_CONSENT_TEXT,
+  emailDraft,
   eventSentFile,
   packCapture,
   recordingSpan,
@@ -92,10 +95,16 @@ test('send posts the zip to live with the agreed headers and keeps the receipt',
     clock: () => Date.UTC(2026, 11, 16, 2, 30),
   });
   assert.equal(sender.receipt(FILE), null);
-  const receipt = await sender.send(FILE, { mode: 'guided', club: 'Bay Solo', note: 'café test' });
+  const receipt = await sender.send(
+    FILE,
+    { mode: 'guided', club: 'Bay Solo', note: 'café test' },
+    'club-key-1',
+  );
   assert.deepEqual(receipt, { id: 'CAP-7K3Q-M9XA', sentAt: '2026-12-16T02:30:00.000Z' });
   assert.equal(calls[0].url, 'https://live.example/api/v1/captures');
   const headers = calls[0].init.headers;
+  // Only an RM paired with the club sends: the club's key, as sync sends it.
+  assert.equal(headers.authorization, 'Bearer club-key-1');
   assert.equal(headers['content-type'], 'application/zip');
   assert.equal(headers['x-capture-consent'], 'test-data');
   assert.equal(headers['x-capture-mode'], 'guided');
@@ -123,7 +132,7 @@ test('the mode comes from the header, and long labels are cut by character', asy
     version: 'x',
     fetch: doFetch,
   });
-  await sender.send(FILE, {});
+  await sender.send(FILE, {}, 'k');
   const headers = calls[0].init.headers;
   assert.equal(headers['x-capture-mode'], 'guided');
   assert.equal(Array.from(decodeURIComponent(headers['x-capture-timer'])).length, 100);
@@ -134,6 +143,8 @@ test('when live can’t take it, the message says to use the zip, and no receipt
     [{ status: 404 }, /isn’t taking recordings yet/],
     [{ status: 408 }, /took too long/],
     [{ status: 413 }, /too big/],
+    [{ status: 401 }, /didn’t accept this club’s key/],
+    [{ status: 403 }, /email it/],
     [{ status: 429 }, /Try again later/],
     [{ status: 503 }, /right now/],
     [{ status: 500 }, /error 500/],
@@ -149,7 +160,7 @@ test('when live can’t take it, the message says to use the zip, and no receipt
       version: 'x',
       fetch: doFetch,
     });
-    await assert.rejects(sender.send(FILE, { mode: 'guided' }), message);
+    await assert.rejects(sender.send(FILE, { mode: 'guided' }, 'k'), message);
     assert.equal(existsSync(path.join(dir, sentFile(FILE))), false);
   }
   const off = createCaptureSender({
@@ -158,7 +169,37 @@ test('when live can’t take it, the message says to use the zip, and no receipt
     enabled: false,
     version: 'x',
   });
-  await assert.rejects(off.send(FILE, { mode: 'guided' }), /turned off/);
+  await assert.rejects(off.send(FILE, { mode: 'guided' }, 'k'), /turned off/);
+  // Without the club's key nothing is sent: the club downloads the zip and emails it.
+  const { calls, doFetch } = fakeFetch();
+  const unpaired = createCaptureSender({
+    dir: folder(t),
+    liveUrl: 'https://x',
+    enabled: true,
+    version: 'x',
+    fetch: doFetch,
+  });
+  await assert.rejects(unpaired.send(FILE, { mode: 'guided' }, null), /captures@axti\.me/);
+  assert.equal(calls.length, 0);
+});
+
+test('why a send can’t go, and the mail to send with the zip instead', () => {
+  assert.equal(cannotSend(true, 'k'), null);
+  assert.equal(cannotSend(true, null), 'not-paired');
+  assert.equal(cannotSend(false, 'k'), 'off');
+  const mail = emailDraft({
+    what: 'timer test',
+    file: 'cap-1.zip',
+    timer: 'FarmTek Polaris',
+    version: '3.0.0',
+    consent: 'They may be used.',
+  });
+  assert.equal(mail.to, CAPTURES_EMAIL);
+  assert.equal(CAPTURES_EMAIL, 'captures@axti.me');
+  assert.match(mail.subject, /timer test: cap-1\.zip/);
+  assert.match(mail.body, /attached: cap-1\.zip/);
+  assert.match(mail.body, /Timer: FarmTek Polaris\nRM version: 3\.0\.0/);
+  assert.match(mail.body, /They may be used\./);
 });
 
 const HW = 'hw-20261213-160000-jacircuits-chrono.axtcap';
@@ -216,7 +257,7 @@ test('an event day zips its recordings and draft truth, and sends as event-day',
   assert.equal(strFromU8(files[HW]).trim().split('\n').length, 2);
 
   assert.equal(sender.eventReceipt(7), null);
-  const receipt = await sender.sendEvent(7, day, { club: 'Bay Solo' });
+  const receipt = await sender.sendEvent(7, day, { club: 'Bay Solo' }, 'k');
   assert.equal(receipt.id, 'CAP-7K3Q-M9XA');
   assert.equal(calls[0].url, 'https://live.example/api/v1/captures');
   assert.equal(calls[0].init.headers['x-capture-mode'], 'event-day');
@@ -226,7 +267,7 @@ test('an event day zips its recordings and draft truth, and sends as event-day',
   assert.equal(sender.eventReceipt(7)?.id, 'CAP-7K3Q-M9XA');
 
   await assert.rejects(
-    sender.sendEvent(8, { files: [], window: day.window, truth: {} }, {}),
+    sender.sendEvent(8, { files: [], window: day.window, truth: {} }, {}, 'k'),
     /no timer recordings/,
   );
   assert.equal(calls.length, 1);

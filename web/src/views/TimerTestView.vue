@@ -88,6 +88,8 @@ const showHex = ref(false);
 /** @type {import('vue').Ref<import('../api/timerTest.js').Recording[]>} */
 const recordings = ref([]);
 const canSend = ref(false);
+/** @type {import('vue').Ref<import('../api/timerTest.js').CannotSend>} */
+const cannotSend = ref(null);
 /** The recording being reviewed before it's sent. */
 const reviewing = ref('');
 const reviewed = computed(() => recordings.value.find((r) => r.name === reviewing.value) ?? null);
@@ -171,6 +173,7 @@ async function loadRecordings() {
     const list = await api.listRecordings();
     recordings.value = list.items;
     canSend.value = list.canSend;
+    cannotSend.value = list.cannotSend ?? null;
   } catch {
     recordings.value = [];
   }
@@ -425,6 +428,7 @@ async function addNote() {
         v-if="reviewed"
         :recording="reviewed"
         :can-send="canSend"
+        :cannot-send="cannotSend"
         @sent="loadRecordings"
         @sending="reviewSending = $event"
         @close="reviewOpen = false"
