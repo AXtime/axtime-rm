@@ -1,0 +1,1 @@
+- **Backup computer screens follow the copy (phase 12, P12.7).** Screens open on the backup computer (results, the Time Keeper's runs, queue and on-course lists) update with each change copied from the main computer, within half a second, without a reload.
