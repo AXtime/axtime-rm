@@ -34,7 +34,7 @@ import { createMsrIntegration } from './integrations/msr/index.js';
 import { loadSecretKey, secretBox } from './integrations/secretBox.js';
 import { lanUrls } from './lan.js';
 import { createLogger } from './log.js';
-import { serviceInstanceName, startMdns } from './mdns.js';
+import { serviceInstanceName, standbyMdnsName, startMdns } from './mdns.js';
 import { GITHUB_REPO } from './project.js';
 import { createHub } from './realtime/hub.js';
 import { attachRealtime, connectStatusWatcher } from './realtime/index.js';
@@ -45,6 +45,7 @@ import { createConnectInfo } from './services/connectInfo.js';
 import { createCopiedPush } from './services/copiedPush.js';
 import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
+import { createHandoff } from './services/handoff.js';
 import { createLiveLink } from './services/liveLink.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
@@ -175,6 +176,9 @@ export async function startServer({
   const install = loadInstall(config.dataDir);
   /** @type {import('node:net').AddressInfo | null} */
   let listening = null;
+  /** Answers for axtime.local; started once the server listens. */
+  /** @type {import('./mdns.js').MdnsResponder | null} */
+  let responder = null;
   const standby = createStandbyService({
     dataDir: config.dataDir,
     install,
@@ -194,6 +198,9 @@ export async function startServer({
       };
     },
     onRoleChange: (role, previous) => {
+      // The name and Bonjour record follow at once (P12.9): only the main computer answers
+      // axtime.local, so phones that use the name reach whichever computer is in charge.
+      advertise();
       roleChanges = roleChanges
         .then(() => roleChanged(role, previous))
         .catch((err) => log.error('Could not switch this computer’s backup role', { err }));
@@ -467,14 +474,54 @@ export async function startServer({
   // that isn't listening for them.
   const allInterfaces = config.host === '0.0.0.0' || config.host === '::';
   const mdnsWanted = mdns && allInterfaces && config.mdnsName !== '';
-  /** @type {import('./mdns.js').MdnsResponder | null} */
-  let responder = null;
   // Published only while something answers for the name, so pages and the log never offer a
   // name that doesn't work.
   const currentMdnsUrl = () =>
-    responder?.active() ? `http://${config.mdnsName}.local:${address.port}` : null;
+    responder?.active() ? `http://${responder.host()}:${address.port}` : null;
+  /**
+   * This computer's part in a pair and its partner, for `/connect`, `system:hello` and `/lan`
+   * (P12.9). The partner's role is as this computer last knew it: a device asks the partner
+   * itself before it moves.
+   * @returns {import('./services/connectInfo.js').PairInfo}
+   */
+  const pairInfo = () => {
+    const node = standby.node();
+    /** @type {Record<string, 'primary' | 'standby'>} */
+    const other = { primary: 'standby', standby: 'primary' };
+    return {
+      role: node.role,
+      term: node.term ?? 0,
+      peers:
+        node.peer && other[node.role]
+          ? [{ name: node.peer.name, url: node.peer.address, role: other[node.role] }]
+          : [],
+    };
+  };
+  /** Only the main computer (or a single one) answers the shared name (P12.9). */
+  const mdnsNameNow = () =>
+    standby.node().role === 'standby' ? standbyMdnsName(config.mdnsName) : config.mdnsName;
+  /**
+   * Also advertised as a Bonjour service, so the AXti.me app finds RM on the Wi-Fi (iOS plan A2).
+   * `iid` lets a backup computer find its partner again after an address change (P12.6); `role`
+   * lets an app label or hide a backup computer (P12.9). Paired computers keep the records short
+   * (120 s), so a dead main computer drops out of app lists quickly.
+   * @returns {import('./mdns.js').MdnsService}
+   */
+  const serviceNow = () => {
+    const node = standby.node();
+    return {
+      instance: serviceInstanceName(os.hostname()),
+      port: address.port,
+      txt: [`v=${VERSION}`, 'api=/api/v1', `iid=${installTag(install.id)}`, `role=${node.role}`],
+      ...(node.role === 'single' ? {} : { ttl: 120 }),
+    };
+  };
+  function advertise() {
+    responder?.update({ name: mdnsNameNow(), service: serviceNow() });
+  }
   const connectInfo = createConnectInfo({
     db: openDb,
+    pair: pairInfo,
     version: VERSION,
     sync,
     liveEnabled: config.liveEnabled,
@@ -818,6 +865,8 @@ export async function startServer({
     db: openDb,
     getLanUrls: () => lanUrls(config.host, address.port),
     getMdnsUrl: () => currentMdnsUrl(),
+    getPeers: () => pairInfo().peers,
+    handoff: createHandoff({ db: openDb, standby }),
     uploadsDir: path.join(config.dataDir, 'uploads'),
     importsDir: path.join(config.dataDir, 'imports'),
     backups,
@@ -956,16 +1005,9 @@ export async function startServer({
     liveLink.start();
   }
 
-  // Also advertised as a Bonjour service, so the AXti.me app finds RM on the Wi-Fi (iOS plan A2).
-  const service = {
-    instance: serviceInstanceName(os.hostname()),
-    port: address.port,
-    // `iid` lets a backup computer find its partner again after an address change (P12.6). The
-    // role isn't advertised yet: the record is built once, and pairing changes the role; P12.9
-    // announces it again on a change.
-    txt: [`v=${VERSION}`, 'api=/api/v1', `iid=${installTag(install.id)}`],
-  };
-  responder = mdnsWanted ? await startMdns({ name: config.mdnsName, log, service }) : null;
+  responder = mdnsWanted
+    ? await startMdns({ name: mdnsNameNow(), log, service: serviceNow() })
+    : null;
 
   let stopping;
   async function stop() {

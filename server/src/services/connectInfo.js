@@ -35,7 +35,20 @@ export const CAPABILITIES = Object.freeze([
   'timer-status',
   // Messages to everyone at the event or one run group (the `announcements` stream).
   'announcements',
+  // A backup computer can take over (phase 12): `role`, `term` and `peers` below, and a device
+  // moves to a peer only once that peer says it is the main computer with a higher term.
+  'backup-computer',
 ]);
+
+/**
+ * This computer's part in a pair (phase 12, P12.9).
+ * @typedef {object} PairInfo
+ * @property {'single' | 'primary' | 'standby'} role `primary` is the main computer, `standby` the
+ *   backup computer.
+ * @property {number} term Goes up at every takeover; the higher one is in charge.
+ * @property {{ name: string, url: string, role: 'primary' | 'standby' }[]} peers The other
+ *   computer, as this one last knew it.
+ */
 
 /**
  * The live sync status as a phone may see it: the status word and, once published, the
@@ -75,6 +88,9 @@ export const CAPABILITIES = Object.freeze([
  * @property {ConnectEvent | null} liveEvent
  * @property {boolean} publicDemo True on a public demo (demo.axti.me): made-up data, PINs only.
  * @property {PublicTimer | null} timer The timing hardware; null when this RM has none to run.
+ * @property {PairInfo['role']} role
+ * @property {number} term
+ * @property {PairInfo['peers']} peers
  */
 
 /**
@@ -85,6 +101,7 @@ export const CAPABILITIES = Object.freeze([
  * @param {boolean} [deps.liveEnabled] False when live.axti.me is turned off on this computer.
  * @param {boolean} [deps.publicDemo] A public demo (`config.publicDemo`).
  * @param {{ status: () => import('../hardware/manager.js').HardwareStatus }} [deps.hardware]
+ * @param {() => PairInfo} [deps.pair] A single computer without it.
  * @returns {() => ConnectInfo}
  */
 export function createConnectInfo({
@@ -94,6 +111,7 @@ export function createConnectInfo({
   liveEnabled = true,
   publicDemo = false,
   hardware,
+  pair = () => ({ role: 'single', term: 0, peers: [] }),
 }) {
   const events = eventsRepo(db);
   const clubs = clubsRepo(db);
@@ -148,6 +166,7 @@ export function createConnectInfo({
       liveEvent,
       publicDemo,
       timer: timerOf(),
+      ...pair(),
     };
   };
 }
