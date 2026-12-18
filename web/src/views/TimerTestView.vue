@@ -91,10 +91,11 @@ const canSend = ref(false);
 /** The recording being reviewed before it's sent. */
 const reviewing = ref('');
 const reviewed = computed(() => recordings.value.find((r) => r.name === reviewing.value) ?? null);
+const reviewSending = ref(false);
 const reviewOpen = computed({
   get: () => !active.value && reviewed.value !== null,
   set: (open) => {
-    if (!open) reviewing.value = '';
+    if (!open && !reviewSending.value) reviewing.value = '';
   },
 });
 /** Newest first, with what the file name says, for the list beside the page. */
@@ -419,13 +420,14 @@ async function addNote() {
       </aside>
     </div>
 
-    <AppDialog v-model:open="reviewOpen" title="Review and send" wide>
+    <AppDialog v-model:open="reviewOpen" title="Review and send" wide :locked="reviewSending">
       <TimerTestReview
         v-if="reviewed"
         :recording="reviewed"
         :can-send="canSend"
         @sent="loadRecordings"
-        @close="reviewing = ''"
+        @sending="reviewSending = $event"
+        @close="reviewOpen = false"
       />
     </AppDialog>
   </section>

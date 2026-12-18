@@ -2,7 +2,8 @@
 <!-- A modal built on <dialog>: focus trapping, Escape and the backdrop come from the browser.
      `closable` adds a Close button and closes on a tap outside the dialog, for dialogs with
      nothing to lose (a photo viewer); forms leave it off, so a stray tap can't throw away what
-     was typed. `wide` makes room for a picture. -->
+     was typed. `wide` makes room for a picture. `locked` keeps Escape from closing it while work
+     is under way. -->
 <script setup>
 import { X } from '@lucide/vue';
 import { nextTick, ref, useId, watch } from 'vue';
@@ -11,6 +12,8 @@ const props = defineProps({
   title: { type: String, required: true },
   closable: { type: Boolean, default: false },
   wide: { type: Boolean, default: false },
+  /** Escape does nothing while true: for a dialog with work under way (a send) that must finish. */
+  locked: { type: Boolean, default: false },
 });
 const open = defineModel('open', { type: Boolean, default: false });
 /** @type {import('vue').Ref<HTMLDialogElement | null>} */
@@ -69,6 +72,7 @@ watch(dialog, (el, old) => {
     class="app-dialog"
     :class="{ wide }"
     :aria-labelledby="titleId"
+    @cancel="locked && $event.preventDefault()"
     @close="open = false"
   >
     <div class="head">

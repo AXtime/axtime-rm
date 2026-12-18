@@ -16,7 +16,7 @@ const props = defineProps({
   recording: { type: Object, required: true },
   canSend: { type: Boolean, default: false },
 });
-const emit = defineEmits(['sent', 'close']);
+const emit = defineEmits(['sent', 'close', 'sending']);
 const toasts = useToastsStore();
 
 /** @type {import('vue').Ref<any>} */
@@ -27,6 +27,8 @@ const consent = ref(false);
 const club = ref('');
 const note = ref('');
 const sending = ref(false);
+// The dialog stays open while a send is under way, so its answer (and the receipt) isn't lost.
+watch(sending, (value) => emit('sending', value));
 const error = ref('');
 
 /** @param {string | null} name */
@@ -131,7 +133,7 @@ async function send() {
             {{ sending ? 'Sending…' : 'Send to AXti.me' }}
           </button>
           <a class="btn" :href="api.zipUrl(recording.name)" download data-testid="timer-test-zip">Download the zip</a>
-          <button class="btn" type="button" @click="emit('close')">Close</button>
+          <button class="btn" type="button" :disabled="sending" @click="emit('close')">Close</button>
         </div>
       </form>
       <p v-else class="muted">
