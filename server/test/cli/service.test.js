@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  dataDirIsSetUp,
+  earlierDataNote,
+  handStartedDataDir,
   LINUX_PROGRAM,
   LINUX_UNIT,
   LINUX_USB_RULE,
@@ -18,6 +21,7 @@ import {
   usbMountRule,
   windowsTask,
 } from '../../src/cli/service.js';
+import { usersRepo } from '../../src/db/repos/users.js';
 
 /** @param {Partial<import('../../src/cli/service.js').Machine>} over */
 function aMachine(over = {}) {
@@ -280,4 +284,149 @@ test('with a desktop that mounts drives itself, only the AXTIME stick is mounted
   const text = rule?.kind === 'write' ? rule.content : '';
   assert.equal(text.trim().split('\n').length, 2);
   assert.doesNotMatch(text, /ID_BUS/);
+});
+
+test("handStartedDataDir: the folder of the user who typed sudo, not root's", () => {
+  const base = {
+    platform: /** @type {NodeJS.Platform} */ ('linux'),
+    cwd: '/home/pi',
+    packaged: true,
+  };
+  const homeOf = (/** @type {string} */ user) => (user === 'pi' ? '/home/pi' : null);
+  assert.equal(
+    handStartedDataDir({
+      ...base,
+      env: { SUDO_USER: 'pi', XDG_DATA_HOME: '/root/x' },
+      home: '/root',
+      homeOf,
+    }),
+    '/home/pi/.local/share/axtime',
+  );
+  // Without sudo (root itself, or a user's own XDG_DATA_HOME).
+  assert.equal(
+    handStartedDataDir({ ...base, env: {}, home: '/root', homeOf }),
+    '/root/.local/share/axtime',
+  );
+  assert.equal(
+    handStartedDataDir({ ...base, env: { SUDO_USER: 'root' }, home: '/root', homeOf }),
+    '/root/.local/share/axtime',
+  );
+  // A user /etc/passwd doesn't know: no guess.
+  assert.equal(
+    handStartedDataDir({ ...base, env: { SUDO_USER: 'ghost' }, home: '/root', homeOf }),
+    null,
+  );
+  // From a source checkout, a hand start uses ./data.
+  assert.equal(
+    handStartedDataDir({
+      ...base,
+      packaged: false,
+      cwd: '/home/pi/axtime-rm',
+      env: { SUDO_USER: 'pi' },
+      home: '/root',
+      homeOf,
+    }),
+    '/home/pi/axtime-rm/data',
+  );
+  // A Mac service uses the same folder as a hand start; Windows gets no note.
+  assert.equal(
+    handStartedDataDir({ ...base, platform: 'darwin', env: {}, home: '/Users/c', homeOf }),
+    null,
+  );
+  assert.equal(
+    handStartedDataDir({ ...base, platform: 'win32', env: {}, home: 'C:\\Users\\c', homeOf }),
+    null,
+  );
+});
+
+test('earlierDataNote: only when the hand-started folder was set up and the service has no database', () => {
+  const files = new Set(['/home/pi/.local/share/axtime/axtime.db']);
+  const exists = (/** @type {string} */ f) => files.has(f);
+  let setUp = true;
+  const isSetUp = () => setUp;
+  const note = earlierDataNote({
+    handStarted: '/home/pi/.local/share/axtime',
+    dataDir: '/var/lib/axtime',
+    exists,
+    isSetUp,
+  });
+  assert.ok(note);
+  assert.match(note, /\/home\/pi\/\.local\/share\/axtime/);
+  assert.match(note, /\/var\/lib\/axtime/);
+  assert.match(
+    note,
+    /docs\.axti\.me\/raspberry-pi#moving-data-from-a-hand-started-copy-into-the-service/,
+  );
+
+  // The service already has a database (an update, or the data was already moved): no note.
+  files.add('/var/lib/axtime/axtime.db');
+  assert.equal(
+    earlierDataNote({
+      handStarted: '/home/pi/.local/share/axtime',
+      dataDir: '/var/lib/axtime',
+      exists,
+      isSetUp,
+    }),
+    null,
+  );
+  files.delete('/var/lib/axtime/axtime.db');
+
+  // Started by hand to try it (as the Pi guide does) but the wizard not filled in: no note.
+  setUp = false;
+  assert.equal(
+    earlierDataNote({
+      handStarted: '/home/pi/.local/share/axtime',
+      dataDir: '/var/lib/axtime',
+      exists,
+      isSetUp,
+    }),
+    null,
+  );
+  setUp = true;
+
+  // Nothing started by hand, the same folder, or no folder to look in: no note.
+  assert.equal(
+    earlierDataNote({
+      handStarted: '/home/chris/.local/share/axtime',
+      dataDir: '/var/lib/axtime',
+      exists,
+      isSetUp,
+    }),
+    null,
+  );
+  assert.equal(
+    earlierDataNote({
+      handStarted: '/var/lib/axtime',
+      dataDir: '/var/lib/axtime/',
+      exists,
+      isSetUp,
+    }),
+    null,
+  );
+  assert.equal(
+    earlierDataNote({ handStarted: null, dataDir: '/var/lib/axtime', exists, isSetUp }),
+    null,
+  );
+});
+
+test('dataDirIsSetUp: a fresh database is not set up; one with a user is; one that cannot be read counts as set up', async () => {
+  const { openDatabase } = await import('../../src/db/sqlite.js');
+  const { migrate } = await import('../../src/db/migrate.js');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'axtime-setup-'));
+  try {
+    const db = openDatabase(path.join(dir, 'axtime.db'));
+    migrate(db);
+    db.close();
+    assert.equal(dataDirIsSetUp(dir), false);
+    const again = openDatabase(path.join(dir, 'axtime.db'));
+    usersRepo(again).create({ clubId: null, username: 'chief', passwordHash: 'x', role: 'owner' });
+    again.close();
+    assert.equal(dataDirIsSetUp(dir), true);
+    writeFileSync(path.join(dir, 'axtime.db'), 'not a database');
+    rmSync(path.join(dir, 'axtime.db-wal'), { force: true });
+    rmSync(path.join(dir, 'axtime.db-shm'), { force: true });
+    assert.equal(dataDirIsSetUp(dir), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

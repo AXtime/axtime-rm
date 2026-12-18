@@ -82,7 +82,7 @@ Open AXti.me RM at:
   http://192.168.8.20:5181
   http://axtime.local:5181 (on phones and computers that support it)
 ```
-Open the `192.168…` address in a browser on your laptop: you should see the setup wizard. Don't fill it in yet. Press **Ctrl+C** in the SSH window to stop AXti.me.
+Open the `192.168…` address in a browser on your laptop: you should see the setup wizard. **Don't fill it in yet** (see the warning under step 9). Press **Ctrl+C** in the SSH window to stop AXti.me.
 
 **8. Install it as a service, so it starts by itself every time the Pi starts.**
 ```bash
@@ -98,7 +98,15 @@ It ends with `AXti.me is installed and running.`
 
 **9. Do the setup.** On your laptop, open `http://axtime.local:5181` (or the `192.168…` address from step 7). The setup wizard asks for your club's name and the owner's username and password. Write the password down. To look around first, choose **Try the demo club** on the last screen ([the demo club](demo.md)).
 
-Do the setup after step 8, not in step 7: the service keeps its data in `/var/lib/axtime`, and a copy started by hand with `./axtime` keeps its own in `~/.local/share/axtime`, so a setup done in step 7 would not be in the service.
+> [!WARNING]
+> **Install the service first, then do the setup.** AXti.me started by hand (`./axtime`) and the service keep their data in two different folders:
+>
+> | Started as | Data folder | Runs as |
+> |---|---|---|
+> | `./axtime` by hand | `~/.local/share/axtime` | you |
+> | the service (step 8) | `/var/lib/axtime` | the `axtime` user |
+>
+> So a club, users or the demo club set up while running `./axtime` by hand are **not** in the service: it starts with the setup wizard again, as if everything were gone. Nothing is lost; it is still in `~/.local/share/axtime`. To bring it over, see [Moving data from a hand-started copy into the service](#moving-data-from-a-hand-started-copy-into-the-service).
 
 **10. Check it.**
 ```bash
@@ -108,7 +116,32 @@ It should end with `No problems found.` (a `WARN` line says what to look at; a `
 
 That's it. From now on, plugging in the Pi starts AXti.me; give it about a minute after power on.
 
-> **Rather start it by hand each time?** Skip step 8 and run `./axtime` from the folder in step 6 whenever you need it. AXti.me stops when you press Ctrl+C or close the SSH window, and its data is in `~/.local/share/axtime`. For the timer's serial port, run `sudo usermod -aG dialout $USER` once, then sign out and back in.
+> **Rather start it by hand each time?** Skip step 8 and run `./axtime` from the folder in step 6 whenever you need it. AXti.me stops when you press Ctrl+C or close the SSH window, and its data is in `~/.local/share/axtime` (not the service's folder, so don't switch between the two). For the timer's serial port, run `sudo usermod -aG dialout $USER` once, then sign out and back in.
+
+### Moving data from a hand-started copy into the service
+If you set up AXti.me with `./axtime` and only then installed the service, the service shows the setup wizard. Don't fill it in. Move the data across instead. Type these on the Pi, as your own user:
+```bash
+sudo systemctl stop axtime                         # restore needs AXti.me stopped
+axtime backup --out ~/axtime-move.axtbak           # backs up ~/.local/share/axtime
+cd ~/.local/share/axtime
+sudo cp install.id axtime.config.json ~/axtime-move.axtbak /var/lib/axtime/
+sudo chown -R axtime:axtime /var/lib/axtime
+sudo -u axtime axtime restore /var/lib/axtime/axtime-move.axtbak --service
+```
+The last command should print `Restored the backup made …` with your club names. The backup holds the database and course maps; `install.id` keeps this computer's own settings (timer port, USB backup, live.axti.me link), which belong to its install id, and `axtime.config.json` keeps the port and network name.
+
+If `~/.local/share/axtime` has a `photos` folder (member car photos, event photos, the demo club's photos), copy it too:
+```bash
+sudo cp -r ~/.local/share/axtime/photos /var/lib/axtime/
+sudo chown -R axtime:axtime /var/lib/axtime/photos
+```
+Then start the service again and delete the two copies of the backup (they hold members' details):
+```bash
+cd ~
+sudo systemctl start axtime
+sudo rm /var/lib/axtime/axtime-move.axtbak ~/axtime-move.axtbak
+```
+Open `http://axtime.local:5181` and sign in with the owner's username and password from before. Once everything is there, you can delete the old folder with `rm -r ~/.local/share/axtime`, so it can't confuse anyone later (its `backups` folder goes with it; copy off any you want to keep first). If the service had already been set up, the restore replaced that setup; it is kept in `/var/lib/axtime/backups` as a `before-restore` backup.
 
 ### Installing without internet on the Pi
 Download `axtime-<version>-linux-arm64.tar.gz` and `SHA256SUMS` from the [Releases page](https://github.com/AXtime/axtime-rm/releases) on your laptop, then copy them to the Pi. On your laptop, in the folder you downloaded them to:

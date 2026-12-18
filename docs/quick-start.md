@@ -43,6 +43,8 @@ Open AXti.me RM at:
 ## 3. Set it up
 Open `http://localhost:5181` on the same computer. The first time, a setup wizard asks for your club's name and the owner's username and password. Write the password down: `axtime reset-password <username>` is the only way back in without it.
 
+Going to start it with the computer ([step 5](#5-start-it-with-the-computer-optional))? On a Pi, Linux or Windows, do step 5 first and the setup after it: the service keeps its data in its own folder, so a setup done before would not be in it.
+
 To look around before your first event, choose **Try the demo club** on the last setup screen: a made-up club with a season of results and a live event you can run with the demo timer. It sits beside your club and is removed in one click. See [the demo club](demo.md).
 
 ## 4. Phones
@@ -58,6 +60,9 @@ So nobody has to start AXti.me at the event:
 | Windows | `axtime.exe install-service` in a Command Prompt opened with **Run as administrator** |
 
 It copies the program to a fixed place and starts it now, at every start and after a crash. `uninstall-service` undoes it and leaves your data alone. As a service, the data lives in `/var/lib/axtime` (Pi, Linux) or `C:\ProgramData\AXtime` (Windows); on a Mac in `~/Library/Application Support/AXtime`.
+
+> [!WARNING]
+> **On a Pi, Linux or Windows, install the service before you do the setup in step 3.** The service keeps its data in another folder than AXti.me started by hand (`~/.local/share/axtime` on a Pi or Linux, `%LOCALAPPDATA%\AXtime` on Windows), so a club set up before installing the service won't be in it: the service starts with the setup wizard again. Nothing is lost. On a Pi, [move it into the service](raspberry-pi.md#moving-data-from-a-hand-started-copy-into-the-service) with `axtime backup` and `axtime restore`. A Mac uses the same folder either way.
 
 ## Where things are
 | | |
