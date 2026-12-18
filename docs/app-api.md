@@ -9,8 +9,10 @@ RM advertises a Bonjour (DNS-SD) service while it listens on every network addre
 |---|---|
 | Service type | `_axtime._tcp` |
 | Instance name | `AXtime RM on <computer name>` |
-| Host and port | `axtime.local` and the port RM listens on (5181 unless changed) |
-| TXT record | `v=<RM version>`, `api=/api/v1` |
+| Host and port | `axtime.local` and the port RM listens on (5181 unless changed); a backup computer (below) answers `axtime-standby.local` instead |
+| TXT record | `v=<RM version>`, `api=/api/v1`, `iid=<install tag>`, `role=single`, `primary` or `standby` |
+
+Once two computers are paired as main and backup, their records live 120 s instead of 4500 s, so a computer that dies drops out of your list quickly. Label or hide a `role=standby` entry, and confirm the role with `GET /api/v1/connect` before trusting it.
 
 An app that can't browse Bonjour, or a network that blocks multicast, can still connect by address: the QR code on the event home page, `http://axtime.local:5181`, or the computer's IP address with port 5181.
 
@@ -22,7 +24,7 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
   "app": "axtime-rm",
   "version": "3.0.0",
   "api": "/api/v1",
-  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos", "queue-check", "timer-status", "announcements"],
+  "capabilities": ["worker-pin-login", "streams:queue", "streams:runs", "streams:results", "cones", "queue", "tech", "live-status", "entry-codes", "car-photos", "event-photos", "queue-check", "timer-status", "announcements", "backup-computer"],
   "liveEvent": {
     "id": 12,
     "name": "Event 3",
@@ -34,7 +36,10 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
     "liveSync": { "status": "up_to_date", "liveUrl": "https://live.axti.me/home/event-3" }
   },
   "publicDemo": false,
-  "timer": { "state": "connected", "garbled": false, "battery": { "A": 8, "Z": 6 } }
+  "timer": { "state": "connected", "garbled": false, "battery": { "A": 8, "Z": 6 } },
+  "role": "primary",
+  "term": 0,
+  "peers": [{ "name": "Spare laptop", "url": "http://192.168.4.21:5181", "role": "standby" }]
 }
 ```
 
@@ -43,6 +48,13 @@ Public, never cached. It answers which RM this is, what it supports, and the liv
 - `publicDemo` is `true` on a public demo server such as demo.axti.me ([public-demo.md](public-demo.md)): made-up data, sign-in with the event PINs only (password sign-in and photo uploads are refused), and the demo starts over after its last heat and at midnight, which signs everyone out (the event is made again, often with the same id). Show that it's a demo. Older RMs leave it out.
 - `timer` is the timing hardware (capability `timer-status`; older RMs leave it out). `state` is `disabled` (timing hardware is off: show nothing), `stopped` (someone disconnected it), `connecting`, `connected`, `reconnecting` (the port can't be opened; RM keeps trying), `replaying` (a recording plays as if the timer sent it) or `error` (it needs setting up). `garbled` is `true` while a connected timer sends data RM can't read (wrong interface, speed or cable). `battery` holds TLink sensor battery levels, 1 to 9 (3 or less is low), or `null`. It is `null` on an RM with no timing hardware support.
 - `liveSync.status` says whether the event's results go to live.axti.me: `off` (not published, or live.axti.me is turned off on this computer), `paused`, `no_key` (the club isn't connected to live.axti.me yet), `waiting` (changes are queued and going out), `up_to_date`, `offline` (no internet) or `error` (live.axti.me refused them). `liveUrl` is the event's live.axti.me page once it's published, otherwise `null`.
+
+- `role`, `term` and `peers` (capability `backup-computer`; older RMs leave them out) say whether this RM is paired with a backup computer. `role` is `single`, `primary` (the main computer) or `standby` (the backup computer, which copies the main one and refuses changes with `503`). `term` goes up each time a backup computer takes over: of two computers that both say `primary`, the higher term is in charge. `peers` is the other computer as this one last knew it. The answer carries `Access-Control-Allow-Origin: *`.
+
+### When the main computer stops
+After a takeover the backup computer becomes the main computer, at a new address. An app that opened RM by `axtime.local` reconnects to the same name, which only the main computer answers. One connected by address does what RM's own pages do: when its socket has been down for about 10 seconds, it asks each peer's `GET /api/v1/connect`, and moves only to a peer that answers `role: "primary"` with a higher `term` than the computer it was on. A device never moves just because its computer stopped answering.
+
+To stay signed in across the move, a signed-in app fetches `GET /api/v1/lan/handoff` every few minutes: `{ "pass": "…", "expiresAt": 1797000000000 }` (or `{ "pass": null }` on a computer that isn't a paired main computer). The pass works for 10 minutes and never past the sign-in itself. On the new main computer, `POST /api/v1/lan/handoff` with `{ "pass": "…" }` signs in as the same person or role (sets the `axt_sid` cookie); it is refused (`401`) on a computer that didn't take over, after it ran out, or the second time.
 
 An app following a driver can use `liveSync` to pick where notifications come from: live.axti.me while the event is `up_to_date` or `waiting`, and RM's own `runs` stream otherwise.
 

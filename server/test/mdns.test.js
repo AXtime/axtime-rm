@@ -264,3 +264,47 @@ test('servicesIn finds AXti.me computers from browse answers, with their TXT val
   ]);
   assert.deepEqual(servicesIn([]), []);
 });
+
+test('startMdns update: the backup computer gives up axtime.local with a goodbye and announces its role', async () => {
+  /** @type {Record<string, ReturnType<typeof fakeMdns>>} */
+  const opened = {};
+  /** @type {any} */
+  const interfaces = { wlan0: [wlan] };
+  const responder = await startMdns({
+    name: 'axtime',
+    log: memoryLogger(),
+    service,
+    interfaces: () => interfaces,
+    create: async (ip) => {
+      opened[ip] = fakeMdns();
+      return /** @type {any} */ (opened[ip]);
+    },
+  });
+  const mdns = opened['192.168.4.20'];
+  responder.update({
+    name: 'axtime-standby',
+    service: { ...service, txt: [...service.txt, 'role=standby'], ttl: 120 },
+  });
+  assert.equal(responder.host(), 'axtime-standby.local');
+  const [bye, hello] = mdns.sent.slice(1).map((m) => /** @type {any} */ (m[0]));
+  assert.deepEqual(bye.answers, [
+    { name: 'axtime.local', type: 'A', class: 'IN', ttl: 0, flush: true, data: '192.168.4.20' },
+  ]);
+  assert.equal(hello.answers[3].name, 'axtime-standby.local');
+  assert.ok(hello.answers.every((/** @type {any} */ r) => r.ttl <= 120 && r.ttl > 0));
+  assert.ok(hello.answers[2].data.includes('role=standby'));
+  assert.ok(hello.answers.filter((/** @type {any} */ r) => r.type !== 'PTR').every((r) => r.flush));
+  // It answers only for its new name now.
+  const ask = (/** @type {string} */ name) => {
+    const before = mdns.sent.length;
+    mdns.emit(
+      'query',
+      { id: 0, questions: [{ name, type: 'A' }] },
+      { address: '192.168.4.101', port: 5353 },
+    );
+    return mdns.sent.length - before;
+  };
+  assert.equal(ask('axtime.local'), 0);
+  assert.equal(ask('axtime-standby.local'), 1);
+  responder.stop();
+});

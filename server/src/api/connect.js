@@ -15,6 +15,9 @@ export function connectRouter({ connectInfo }) {
   router.get('/connect', (_req, res) => {
     // The live event and its sync status change during the day: never cache.
     res.set('Cache-Control', 'no-store');
+    // A page on the other computer of a pair asks this one whether it took over (phase 12,
+    // P12.9). Public, cookie-free information, so any page may read it.
+    res.set('Access-Control-Allow-Origin', '*');
     res.json(connectInfo());
   });
   return router;

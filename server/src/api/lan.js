@@ -10,9 +10,11 @@ import { LOCAL_URL } from '../lan.js';
  * @param {object} deps
  * @param {() => string[]} deps.getLanUrls
  * @param {() => string | null} deps.getMdnsUrl
+ * @param {() => { name: string, url: string, role: string }[]} [deps.getPeers] The other computer
+ *   of a pair (phase 12, P12.9): a page moves there after a takeover.
  * @returns {import('express').Router}
  */
-export function lanRouter({ getLanUrls, getMdnsUrl }) {
+export function lanRouter({ getLanUrls, getMdnsUrl, getPeers = () => [] }) {
   const router = Router();
   router.get('/lan', (_req, res) => {
     // Addresses change when the laptop moves to another network: never cache.
@@ -20,6 +22,7 @@ export function lanRouter({ getLanUrls, getMdnsUrl }) {
     res.json({
       urls: getLanUrls().filter((url) => !LOCAL_URL.test(url)),
       mdnsUrl: getMdnsUrl(),
+      peers: getPeers(),
     });
   });
   return router;

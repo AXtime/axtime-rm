@@ -78,6 +78,8 @@ export const NOT_RECORDED_ROUTES = Object.freeze([
   'POST /events/:eventId/recordings/:name/send',
   'PUT /server/recordings',
   'POST /auth/login',
+  // A handoff pass signs in on the computer that took over (P12.9): a credential, never replayed.
+  'POST /lan/handoff',
   'POST /auth/logout',
   'POST /auth/password',
   'POST /setup',

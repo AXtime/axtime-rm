@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { apiClient } from '../helpers/client.js';
+import { PASSWORD, pairedComputers, until } from '../helpers/pair.js';
+
+test('devices follow: role, term and peers to anyone, and a handoff pass signs in on the computer that took over', async (t) => {
+  const { main, spare, keeper, caughtUp } = await pairedComputers(t);
+  await until(caughtUp, 'the first copy');
+
+  // Anyone (any page, any origin) can ask which computer is in charge.
+  const connect = await fetch(`${main.url}/api/v1/connect`);
+  assert.equal(connect.headers.get('access-control-allow-origin'), '*');
+  const info = /** @type {any} */ (await connect.json());
+  assert.equal(info.role, 'primary');
+  assert.equal(info.term, 0);
+  assert.ok(info.capabilities.includes('backup-computer'));
+  assert.deepEqual(
+    info.peers.map((/** @type {any} */ p) => p.role),
+    ['standby'],
+  );
+  const lan = (await apiClient(spare.url).get('/lan')).body;
+  assert.deepEqual(
+    lan.peers.map((/** @type {any} */ p) => [p.role, p.url]),
+    [['primary', main.url]],
+  );
+
+  // A pass only for a signed-in page; the request is checked.
+  assert.equal((await apiClient(main.url).get('/lan/handoff')).status, 401);
+  const issued = await keeper.get('/lan/handoff');
+  assert.equal(issued.status, 200);
+  assert.equal(typeof issued.body.pass, 'string');
+  assert.equal((await apiClient(main.url).post('/lan/handoff', {})).status, 400);
+  // The main computer itself doesn't accept it: nothing took over.
+  assert.equal(
+    (await apiClient(main.url).post('/lan/handoff', { pass: issued.body.pass })).status,
+    401,
+  );
+  await until(caughtUp, 'the copy of the session');
+
+  // The backup computer takes over; the page that kept the pass moves there and stays signed in.
+  const took = await apiClient(spare.url).post('/backup-computer/take-over', {
+    username: 'admin',
+    password: PASSWORD,
+    anyway: true,
+  });
+  assert.equal(took.status, 200, JSON.stringify(took.body));
+  const moved = apiClient(spare.url);
+  const redeemed = await moved.post('/lan/handoff', { pass: issued.body.pass });
+  assert.equal(redeemed.status, 200, JSON.stringify(redeemed.body));
+  assert.match(redeemed.headers.get('set-cookie') ?? '', /axt_sid=/);
+  const me = await moved.get('/auth/me');
+  assert.equal(me.body.user?.username, 'admin');
+  // Once only.
+  assert.equal(
+    (await apiClient(spare.url).post('/lan/handoff', { pass: issued.body.pass })).status,
+    401,
+  );
+
+  const after = /** @type {any} */ (await (await fetch(`${spare.url}/api/v1/connect`)).json());
+  assert.equal(after.role, 'primary');
+  assert.equal(after.term, 1);
+});

@@ -19,6 +19,7 @@ import { demoRouter } from './api/demo.js';
 import { errorBody, HttpError } from './api/errors.js';
 import { eventsRouter } from './api/events.js';
 import { exportsRouter } from './api/exports.js';
+import { handoffRouter } from './api/handoff.js';
 import { hardwareRouter } from './api/hardware.js';
 import { healthRouter } from './api/health.js';
 import { lanRouter } from './api/lan.js';
@@ -121,6 +122,10 @@ const CONTENT_SECURITY_POLICY = [
  *   served (handy for tests of the HTTP plumbing).
  * @param {() => string[]} [deps.getLanUrls] Addresses shown at the end of setup.
  * @param {() => string | null} [deps.getMdnsUrl] `http://axtime.local:<port>` when it is answered.
+ * @param {() => { name: string, url: string, role: string }[]} [deps.getPeers] The other computer of
+ *   a pair (P12.9).
+ * @param {ReturnType<typeof import('./services/handoff.js').createHandoff>} [deps.handoff] Handoff
+ *   passes (P12.9).
  * @param {string} [deps.webDist] Folder with the built web app.
  * @param {string} [deps.uploadsDir] Folder for uploaded files (course maps). `startServer`
  *   passes `<dataDir>/uploads`; the temp-folder default is only for tests of the HTTP plumbing.
@@ -193,6 +198,8 @@ export function createApp({
   db,
   getLanUrls = () => [],
   getMdnsUrl = () => null,
+  getPeers,
+  handoff,
   webDist = DEFAULT_WEB_DIST,
   uploadsDir = testTempFolder('uploads'),
   photoFiles,
@@ -275,7 +282,7 @@ export function createApp({
   // the restore wait use health). Bodies are parsed only after the rate limit below, so requests
   // over the limit cost no parsing, and bad bodies count against it too.
   api.use(healthRouter({ version, clock, startedAt, getDbInfo }));
-  api.use(lanRouter({ getLanUrls, getMdnsUrl }));
+  api.use(lanRouter({ getLanUrls, getMdnsUrl, getPeers }));
   const connect =
     connectInfo ??
     (db ? createConnectInfo({ db, version, sync, liveEnabled, publicDemo, hardware }) : null);
@@ -402,6 +409,7 @@ export function createApp({
     else api.use(activityUnavailable());
     if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
+    if (handoff) api.use(handoffRouter({ db, handoff }));
     if (standby) {
       api.use(
         standbyRouter({

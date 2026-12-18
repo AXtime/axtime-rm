@@ -50,11 +50,13 @@ test('GET /api/v1/lan lists phone addresses (no localhost) and the axtime.local 
   assert.deepEqual(await res.json(), {
     urls: ['http://192.168.4.20:5181'],
     mdnsUrl: 'http://axtime.local:5181',
+    peers: [],
   });
   const off = await start(t);
   assert.deepEqual(await (await fetch(`${off.base}/api/v1/lan`)).json(), {
     urls: [],
     mdnsUrl: null,
+    peers: [],
   });
 });
 

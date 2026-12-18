@@ -28,7 +28,12 @@ const ALL_SERVICES = '_services._dns-sd._udp.local';
  * @property {string} instance One DNS label, no dots: `AXtime RM on laptop`.
  * @property {number} port
  * @property {string[]} txt For example `v=3.1.0`, `api=/api/v1`.
+ * @property {number} [ttl] Seconds caches keep the PTR and TXT records (default 4500). Paired
+ *   computers use 120 (phase 12, P12.9), so a dead main computer drops out of app lists quickly.
  */
+
+/** How long caches keep our PTR and TXT records unless the service says otherwise. */
+export const LONG_TTL = 4500;
 
 /**
  * The service instance's own label for this computer. A DNS label can't hold dots and is at
@@ -84,14 +89,27 @@ export function mdnsAnswer(query, { host, addresses, remote, service }) {
       data: { priority: 0, weight: 0, port: service.port, target: host },
     };
   const txt = () =>
-    service && { name: full, type: 'TXT', class: 'IN', ttl: 4500, flush: true, data: service.txt };
+    service && {
+      name: full,
+      type: 'TXT',
+      class: 'IN',
+      ttl: service.ttl ?? LONG_TTL,
+      flush: true,
+      data: service.txt,
+    };
   for (const q of query.questions ?? []) {
     const name = q.name.toLowerCase();
     const any = q.type === 'ANY';
     if (name === wanted && (q.type === 'A' || any)) answers.push(...aRecords());
     if (!service) continue;
     if (name === SERVICE_TYPE && (q.type === 'PTR' || any)) {
-      answers.push({ name: SERVICE_TYPE, type: 'PTR', class: 'IN', ttl: 4500, data: full });
+      answers.push({
+        name: SERVICE_TYPE,
+        type: 'PTR',
+        class: 'IN',
+        ttl: service.ttl ?? LONG_TTL,
+        data: full,
+      });
       additionals.push(srv(), txt(), ...aRecords());
     } else if (name === ALL_SERVICES && (q.type === 'PTR' || any)) {
       answers.push({ name: ALL_SERVICES, type: 'PTR', class: 'IN', ttl: 4500, data: SERVICE_TYPE });
@@ -129,7 +147,13 @@ export function serviceAnnouncement({ host, ip, service, goodbye = false }) {
   const life = (ttl) => (goodbye ? 0 : ttl);
   return {
     answers: [
-      { name: SERVICE_TYPE, type: 'PTR', class: 'IN', ttl: life(4500), data: full },
+      {
+        name: SERVICE_TYPE,
+        type: 'PTR',
+        class: 'IN',
+        ttl: life(service.ttl ?? LONG_TTL),
+        data: full,
+      },
       {
         name: full,
         type: 'SRV',
@@ -138,7 +162,14 @@ export function serviceAnnouncement({ host, ip, service, goodbye = false }) {
         flush: true,
         data: { priority: 0, weight: 0, port: service.port, target: host },
       },
-      { name: full, type: 'TXT', class: 'IN', ttl: life(4500), flush: true, data: service.txt },
+      {
+        name: full,
+        type: 'TXT',
+        class: 'IN',
+        ttl: life(service.ttl ?? LONG_TTL),
+        flush: true,
+        data: service.txt,
+      },
       { name: host, type: 'A', class: 'IN', ttl: life(120), flush: true, data: ip },
     ],
   };
@@ -147,6 +178,12 @@ export function serviceAnnouncement({ host, ip, service, goodbye = false }) {
 /**
  * @typedef {object} MdnsResponder
  * @property {() => boolean} active Whether at least one network is being answered on right now.
+ * @property {() => string} host The name answered now (`axtime.local`).
+ * @property {(next: { name?: string, service?: MdnsService }) => void} update Answers for another
+ *   name or with other service records from now on (phase 12, P12.9: only the main computer
+ *   answers `axtime.local`, and the role is in the TXT record), and announces them at once with
+ *   the cache-flush bit, so phones drop the old address and role in seconds. The old name gets
+ *   a goodbye.
  * @property {() => void} stop
  */
 
@@ -169,16 +206,17 @@ export function serviceAnnouncement({ host, ip, service, goodbye = false }) {
 export async function startMdns({
   name,
   log,
-  service,
+  service: firstService,
   interfaces = networkInterfaces,
   create = open,
   rescanMs = 30_000,
 }) {
-  const host = `${name}.local`;
+  let host = `${name}.local`;
   /** @type {Map<string, import('multicast-dns').MulticastDNS>} */
   const responders = new Map();
   let stopped = false;
   let warned = false;
+  let service = firstService;
 
   /**
    * Sends our service records from one responder; a socket that has already failed just skips it.
@@ -250,6 +288,29 @@ export async function startMdns({
   if (responders.size > 0) log.info(`Answering for ${host} on the local network`);
   return {
     active: () => !stopped && responders.size > 0,
+    host: () => host,
+    update: (next) => {
+      const nextHost = next.name ? `${next.name}.local` : host;
+      if (nextHost !== host) {
+        // The name we gave up: our goodbye for it, so caches drop this computer's address
+        // (the other computer announces it for itself).
+        for (const [ip, mdns] of responders) {
+          try {
+            mdns.respond(
+              /** @type {any} */ ({
+                answers: [{ name: host, type: 'A', class: 'IN', ttl: 0, flush: true, data: ip }],
+              }),
+            );
+          } catch (err) {
+            log.debug(`Could not say goodbye for ${host} on ${ip}`, { err });
+          }
+        }
+        log.info(`Answering for ${nextHost} on the local network instead of ${host}`);
+        host = nextHost;
+      }
+      if (next.service) service = next.service;
+      for (const [ip, mdns] of responders) announce(ip, mdns, false);
+    },
     stop: () => {
       stopped = true;
       clearInterval(timer);
