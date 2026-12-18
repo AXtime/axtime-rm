@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { replaceDatabase, snapshotDatabase } from '../../src/db/backup.js';
@@ -374,6 +382,40 @@ test('a folder named on the drive is used instead of AXtime Backup', async (t) =
   assert.equal('field' in refused && refused.field, 'folder');
   assert.ok(!existsSync(path.join(root, 'escape')));
   assert.equal(usb.status().folder, named, 'a refused choice leaves the backup as it was');
+
+  // Inside a backup folder: its uploads and photos are mirrored, and the search would miss it.
+  const nested = await usb.choose({ drive: stick, folder: 'Club/Live backup/2026' });
+  assert.match('problem' in nested ? nested.problem : '', /inside another USB backup/);
+});
+
+test('the backup folder never overlaps the data folder, links resolved', async (t) => {
+  const db = testDb(t);
+  const root = tempDir(t);
+  const stick = path.join(root, 'SSD');
+  const dataDir = path.join(stick, 'data');
+  mkdirSync(path.join(dataDir, 'uploads'), { recursive: true });
+  const usb = createUsbBackupService({
+    db,
+    dataDir,
+    install: INSTALL,
+    listDrives: () => listDrives({ env: {}, extraRoots: [root], systemMounts: false }),
+  });
+  t.after(() => usb.stop());
+  for (const folder of ['data', 'data/uploads/Live']) {
+    const result = await usb.choose({ drive: stick, folder });
+    assert.match('problem' in result ? result.problem : '', /outside/, folder);
+  }
+  // A link to the data folder from elsewhere is the data folder.
+  const elsewhere = tempDir(t);
+  const link = path.join(elsewhere, 'link');
+  symlinkSync(dataDir, link, 'junction');
+  const viaLink = await usb.choose({ folder: path.join(link, 'Live') });
+  assert.match('problem' in viaLink ? viaLink.problem : '', /outside/);
+  // The drive's own top: the drive search only looks in folders on it.
+  const top = await usb.choose({ folder: stick });
+  assert.match('problem' in top ? top.problem : '', /not the whole drive/);
+  assert.ok(!existsSync(path.join(dataDir, 'uploads', 'Live')));
+  assert.equal(usb.status().state, 'off');
 });
 
 test('a folder typed in full is used when the drive is not in the list', async (t) => {
@@ -399,7 +441,7 @@ test('a folder typed in full is used when the drive is not in the list', async (
   assert.match((await problemOf('relative/folder')) ?? '', /whole path/);
   assert.match((await problemOf(path.parse(elsewhere).root)) ?? '', /not a whole drive/);
   assert.match((await problemOf(path.join(dataDir, 'inside'))) ?? '', /outside/);
-  assert.match((await problemOf(path.dirname(dataDir))) ?? '', /outside/);
+  assert.match((await problemOf(path.dirname(dataDir))) ?? '', /outside|whole drive/);
   assert.match((await problemOf(path.join(elsewhere, 'no', 'such'))) ?? '', /There is no folder/);
   mkdirSync(path.join(elsewhere, 'Holiday'));
   writeFileSync(path.join(elsewhere, 'Holiday', 'beach.jpg'), 'jpg');

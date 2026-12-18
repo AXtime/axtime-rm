@@ -58,8 +58,17 @@ test('a backup in a folder someone named is found, up to three folders down', as
     new Date(2025, 5, 1),
   );
   assert.equal((await findDriveBackup(stick))?.folder, named);
+  assert.equal(
+    /** @type {any} */ (await findUsbBackup(stick)).folder,
+    named,
+    'axtime restore <drive> too',
+  );
   utimesSync(path.join(named, COPY_FILE), new Date(2024, 5, 1), new Date(2024, 5, 1));
   assert.equal((await findDriveBackup(stick))?.folder, path.join(stick, BACKUP_FOLDER));
+  assert.equal(
+    /** @type {any} */ (await findUsbBackup(stick)).folder,
+    path.join(stick, BACKUP_FOLDER),
+  );
 
   const deep = tempDir(t);
   const tooDeep = path.join(deep, 'a', 'b', 'c', 'd');

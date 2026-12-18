@@ -3,7 +3,7 @@
 // Finding USB drives for the live backup (phase 12, P12.3). Only mounted drives that the OS
 // shows as separate volumes are offered; nothing here mounts, formats or writes.
 
-import { access, readdir, readFile, stat, statfs } from 'node:fs/promises';
+import { access, readdir, readFile, realpath, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 
 /** The folder made on a drive chosen for the live backup, unless another is named. */
@@ -76,7 +76,7 @@ async function isDir(dir) {
  * on another device than its parent.
  * @param {string} dir
  */
-async function isMountPoint(dir) {
+export async function isMountPoint(dir) {
   try {
     const [own, parent] = await Promise.all([stat(dir), stat(path.dirname(dir))]);
     return own.isDirectory() && own.dev !== parent.dev;
@@ -238,9 +238,8 @@ export async function describeUsbBackup(folder) {
 export async function findUsbBackup(location) {
   const info = await stat(location).catch(() => null);
   if (!info) return { problem: `Nothing at ${location}.` };
-  const candidates = info.isDirectory()
-    ? [path.join(location, COPY_FILE), path.join(location, BACKUP_FOLDER, COPY_FILE)]
-    : [location];
+  // A folder is the backup itself, or a drive searched for its newest backup (below).
+  const candidates = info.isDirectory() ? [path.join(location, COPY_FILE)] : [location];
   for (const dbFile of candidates) {
     if (
       await access(dbFile).then(
@@ -350,6 +349,59 @@ export async function folderState(folder) {
     if (readme.startsWith('This is a live copy of AXti.me data')) return 'backup';
   }
   return 'other';
+}
+
+/**
+ * A folder with symbolic links resolved, as far as it exists (a folder not made yet is resolved
+ * through its nearest existing parent), so two paths can be compared for overlap.
+ * @param {string} dir
+ */
+export async function canonicalPath(dir) {
+  const missing = [];
+  let at = path.resolve(dir);
+  for (;;) {
+    try {
+      return path.join(await realpath(at), ...missing.reverse());
+    } catch {
+      const up = path.dirname(at);
+      if (up === at) return path.resolve(dir);
+      missing.push(path.basename(at));
+      at = up;
+    }
+  }
+}
+
+/**
+ * Whether `a` is `b` or inside it.
+ * @param {string} a
+ * @param {string} b
+ */
+export function isInside(a, b) {
+  const rel = path.relative(b, a);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * A USB backup folder that `dir` would sit inside (its photos and uploads are mirrored, and a
+ * backup inside another is hidden from the drive search), or null.
+ * @param {string} dir
+ * @returns {Promise<string | null>}
+ */
+export async function backupAbove(dir) {
+  let at = path.dirname(path.resolve(dir));
+  for (;;) {
+    if (
+      await stat(path.join(at, COPY_FILE)).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      return at;
+    }
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
 }
 
 /**

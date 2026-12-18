@@ -5,9 +5,13 @@ import { changeLogOf } from '../db/changeLog.js';
 import { machineSettingsRepo } from '../db/repos/settings.js';
 import {
   BACKUP_FOLDER,
+  backupAbove,
+  canonicalPath,
   checkFolderName,
   driveLabel,
   folderState,
+  isInside,
+  isMountPoint,
   listDrives as listMountedDrives,
   sameDevice,
 } from '../usb/drives.js';
@@ -408,16 +412,14 @@ export function createUsbBackupService({
         if (path.parse(target).root === target) {
           return { ok: false, field: 'folder', problem: 'Choose a folder, not a whole drive' };
         }
-        const data = path.resolve(dataDir);
-        const inside = (/** @type {string} */ a, /** @type {string} */ b) => {
-          const rel = path.relative(b, a);
-          return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-        };
-        if (inside(target, data) || inside(data, target)) {
+        // A drive's own top (/Volumes/STICK): the drive search only looks in folders on it.
+        const listed = await listDrives();
+        if (listed.some((d) => path.resolve(d.path) === target) || (await isMountPoint(target))) {
           return {
             ok: false,
             field: 'folder',
-            problem: 'Choose a folder outside this computer’s AXti.me data folder',
+            problem:
+              'Choose a folder on the drive, not the whole drive (like …/STICK/AXtime Backup)',
           };
         }
         // Only the last folder is made: a typo must not build a tree of folders somewhere.
@@ -428,6 +430,24 @@ export function createUsbBackupService({
             problem: `There is no folder ${path.dirname(target)}. Is the drive plugged in?`,
           };
         }
+      }
+      // The writer mirrors the data folder's uploads and photos into the backup folder: the two
+      // must not overlap, links resolved, whichever way the folder was chosen.
+      const [real, data] = await Promise.all([canonicalPath(target), canonicalPath(dataDir)]);
+      if (isInside(real, data) || isInside(data, real)) {
+        return {
+          ok: false,
+          field: 'folder',
+          problem: 'Choose a folder outside this computer’s AXti.me data folder',
+        };
+      }
+      const outer = await backupAbove(target);
+      if (outer) {
+        return {
+          ok: false,
+          field: 'folder',
+          problem: `That folder is inside another USB backup (${outer}). Choose a folder beside it.`,
+        };
       }
       const state = await folderState(target);
       if (state === 'other' || state === 'not-folder') {
