@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { hashPassword } from '../../src/auth/password.js';
+import { replicaLogRepo } from '../../src/db/repos/replicaLog.js';
+import { aClub, anEvent, aParticipant, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
+import { apiClient } from '../helpers/client.js';
+import { dumpTables } from '../helpers/replica.js';
+import { startTestServer } from '../helpers/server.js';
+import { removeWhenFree } from '../helpers/tmp.js';
+
+const PASSWORD = 'a long test password';
+const ENV = { AXTIME_RATE_LIMIT: '0' };
+
+/** @param {() => Promise<boolean> | boolean} ready @param {string} what */
+async function until(ready, what) {
+  const deadline = Date.now() + 20_000;
+  while (!(await ready())) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/**
+ * A main computer with a club, its staff and an event, paired with a backup computer.
+ * @param {import('node:test').TestContext} t
+ */
+async function pairedComputers(t) {
+  const main = await startTestServer(t, { env: ENV });
+  // The backup's folder outlives its first server: the last test starts it again.
+  const spareDir = mkdtempSync(path.join(tmpdir(), 'axtime-spare-'));
+  const spare = await startTestServer(t, { env: ENV, dataDir: spareDir });
+  const { db } = main.running;
+  const club = aClub(db);
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(db, { clubId: club.id, username: 'admin', role: 'club_admin', passwordHash });
+  const season = aSeason(db, club.id);
+  const event = anEvent(db, { clubId: club.id, seasonId: season.id });
+  aParticipant(db, event.id);
+  const keeper = apiClient(main.url);
+  assert.equal(
+    (await keeper.post('/auth/login', { username: 'admin', password: PASSWORD })).status,
+    200,
+  );
+  const spareApi = apiClient(spare.url);
+  await keeper.post('/backup-computer/window');
+  const joined = await spareApi.post('/setup/backup-computer', {
+    address: main.url.replace(/^http:\/\//, ''),
+  });
+  const check = joined.body.status.joining.check;
+  await keeper.post('/backup-computer/confirm', { match: true, check });
+  await spareApi.post('/setup/backup-computer/confirm', { match: true });
+  await until(
+    async () => (await apiClient(spare.url).get('/backup-computer/state')).body.role === 'standby',
+    'the spare to become the backup computer',
+  );
+  const lastSeq = () => replicaLogRepo(db).last()?.seq ?? 0;
+  /** The backup computer has applied everything the main computer logged. */
+  const caughtUp = async () => {
+    const state = (await apiClient(spare.url).get('/backup-computer/state')).body;
+    return state.health?.state === 'in-sync' && state.health.seq === lastSeq();
+  };
+  return { main, spare, spareDir, keeper, event, club, caughtUp };
+}
+
+test('copy stream: the backup computer copies the main computer and follows each change', async (t) => {
+  const { main, spare, keeper, event, caughtUp } = await pairedComputers(t);
+  await until(caughtUp, 'the first copy');
+  assert.deepEqual(dumpTables(spare.running.db), dumpTables(main.running.db));
+
+  // Changes made through the API and straight in the database both arrive.
+  const renamed = await keeper.patch(`/events/${event.id}`, { name: 'Renamed on the main' });
+  assert.equal(renamed.status, 200);
+  aParticipant(main.running.db, event.id);
+  await until(caughtUp, 'the changes');
+  assert.deepEqual(dumpTables(spare.running.db), dumpTables(main.running.db));
+  const copied = spare.running.db.prepare('SELECT name FROM events WHERE id = ?').get(event.id);
+  assert.equal(copied?.name, 'Renamed on the main');
+
+  // Both computers show how it's going.
+  const mainHealth = (await keeper.get('/backup-computer')).body.status.health;
+  assert.equal(mainHealth.role, 'primary');
+  assert.equal(mainHealth.state, 'in-sync');
+  const spareState = (await apiClient(spare.url).get('/backup-computer/state')).body;
+  assert.equal(spareState.health.role, 'standby');
+  assert.ok(spareState.peerName);
+});
+
+test('copy stream: the backup computer refuses changes of its own, and its reads change nothing', async (t) => {
+  const { main, spare, caughtUp } = await pairedComputers(t);
+  await until(caughtUp, 'the first copy');
+  assert.equal(spare.running.db.readOnly, 'standby');
+
+  const api = apiClient(spare.url);
+  const login = await api.post('/auth/login', { username: 'admin', password: PASSWORD });
+  assert.equal(login.status, 503);
+  assert.equal(login.body.error.reason, 'standby');
+  assert.match(login.body.error.message, /backup computer/);
+  // Its own backups, restores and setup are refused too.
+  assert.equal((await api.post('/setup', {})).status, 503);
+
+  const before = dumpTables(spare.running.db);
+  for (const route of ['/health', '/connect', '/backup-computer/state', '/clubs']) {
+    await api.get(route);
+  }
+  assert.deepEqual(dumpTables(spare.running.db), before);
+  // The main computer was left alone, so the copy still matches it.
+  assert.deepEqual(before, dumpTables(main.running.db));
+});
+
+test('copy stream: requests not signed by the paired computer are refused', async (t) => {
+  const { main } = await pairedComputers(t);
+  const stranger = apiClient(main.url);
+  assert.equal((await stranger.post('/replica/changes', { after: 0 })).status, 401);
+  assert.equal((await stranger.post('/replica/snapshot', {})).status, 401);
+});
+
+test('copy stream: a backup computer starts again as one, and unpairing empties it', async (t) => {
+  const { main, spare, spareDir, keeper, event, caughtUp } = await pairedComputers(t);
+  await until(caughtUp, 'the first copy');
+
+  // Restarted (a power cut): it carries on from its copy.
+  // Same port: the main computer tells it about the unpair at the address it paired with.
+  const port = String(spare.running.port);
+  await spare.running.stop();
+  const again = await startTestServer(t, { env: { ...ENV, AXTIME_PORT: port }, dataDir: spareDir });
+  t.after(() => removeWhenFree(spareDir));
+  assert.equal(again.running.db.readOnly, 'standby');
+  await keeper.patch(`/events/${event.id}`, { name: 'After the restart' });
+  const restartedCaughtUp = async () => {
+    const state = (await apiClient(again.url).get('/backup-computer/state')).body;
+    return (
+      state.health?.state === 'in-sync' &&
+      state.health.seq === (replicaLogRepo(main.running.db).last()?.seq ?? 0)
+    );
+  };
+  await until(restartedCaughtUp, 'the restarted backup to catch up');
+  assert.deepEqual(dumpTables(again.running.db), dumpTables(main.running.db));
+
+  // Unpaired on the main computer: the copy is kept as a backup, and it is an empty install.
+  assert.equal((await keeper.del('/backup-computer')).status, 200);
+  await until(
+    () => again.running.db.readOnly === null,
+    'the backup computer to hear about the unpair',
+  );
+  const db = again.running.db;
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM users').get()?.n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM events').get()?.n, 0);
+  const kept = readdirSync(path.join(spareDir, 'backups')).filter((f) =>
+    f.endsWith('-before-unpair.axtbak'),
+  );
+  assert.equal(kept.length, 1);
+  // It changes its own data again, and logs it.
+  const seq = replicaLogRepo(db).last()?.seq ?? 0;
+  aClub(db);
+  assert.ok((replicaLogRepo(db).last()?.seq ?? 0) > seq);
+});

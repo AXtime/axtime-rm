@@ -127,12 +127,15 @@ export function sessionStore(db) {
         endsWithPin = expiresAt < limit;
         expiresAt = Math.min(expiresAt, limit);
       }
+      // A backup computer's database changes only by the copy stream (P12.7): its sessions are
+      // read, never cleaned up or touched.
+      const readOnly = Boolean(db.readOnly);
       if (expiresAt <= now) {
-        repo.remove(row.id);
+        if (!readOnly) repo.remove(row.id);
         return null;
       }
       let renewed = false;
-      if (touch && now - row.lastSeenAt >= TOUCH_INTERVAL_MS) {
+      if (touch && !readOnly && now - row.lastSeenAt >= TOUCH_INTERVAL_MS) {
         // Worker sessions keep their fixed end (PIN or sign-in limit); only user sessions slide.
         if (row.userId != null) {
           expiresAt = now + USER_SESSION_TTL_MS;

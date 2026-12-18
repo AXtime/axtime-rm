@@ -33,7 +33,7 @@ import { rmImportRouter } from './api/rmImport.js';
 import { seasonsRouter } from './api/seasons.js';
 import { serverRouter } from './api/server.js';
 import { setupRouter } from './api/setup.js';
-import { standbyRouter } from './api/standby.js';
+import { replicaStreamRouter, standbyRouter } from './api/standby.js';
 import { standingsRouter } from './api/standings.js';
 import { syncRouter } from './api/sync.js';
 import { timerTestRouter } from './api/timerTest.js';
@@ -49,6 +49,7 @@ import { DEFAULT_LIVE_URL, DEFAULT_MSR_URL } from './config.js';
 import { eventsRepo } from './db/repos/events.js';
 import { recordingsRepo } from './db/repos/recordings.js';
 import { machineSettingsRepo } from './db/repos/settings.js';
+import { ReadOnlyDatabaseError } from './db/sqlite.js';
 import { listPorts as listSerialPorts } from './hardware/ports.js';
 import { msrClient } from './integrations/msr/client.js';
 import { createMsrIntegration } from './integrations/msr/index.js';
@@ -64,6 +65,11 @@ import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
 import { createTimingService } from './services/timing.js';
 import { BUILD } from './version.js';
+
+// On a backup computer (P12.7): the main computer's pairing requests, and unpairing this one.
+const STANDBY_ALLOWED = /^\/(?:replica\/|setup\/backup-computer\/pair\/?$)/i;
+const STANDBY_REFUSAL =
+  'This is the backup computer. Make changes on the main computer; this one copies them.';
 
 // The restore requests themselves (local and cloud, P10.6): the restore waits for every other
 // request. Matched the way the router matches (any case, an optional trailing slash), or a
@@ -130,6 +136,10 @@ const CONTENT_SECURITY_POLICY = [
  *   Backups (P8.5); the backup API is only mounted with it.
  * @param {ReturnType<typeof import('./services/standby.js').createStandbyService>} [deps.standby]
  *   Pairing a backup computer (P12.6).
+ * @param {ReturnType<typeof import('./services/replica.js').createReplicaSource>} [deps.replicaSource]
+ *   The copy stream the backup computer pulls (P12.7).
+ * @param {() => object | null} [deps.replicaHealth] How the copy stream is doing, on either
+ *   computer (P12.7).
  * @param {() => number} [deps.listenPort] The port this server listens on.
  * @param {ReturnType<typeof createDemoService>} [deps.demo] The demo club; made here when not given.
  * @param {ReturnType<typeof createDemoTimer>} [deps.demoTimer] The demo timer; made here when not
@@ -190,6 +200,8 @@ export function createApp({
   backups,
   usbBackup,
   standby,
+  replicaSource,
+  replicaHealth,
   listenPort,
   demo = db && timing
     ? createDemoService({ db, timing, clock, uploadsDir, photoFiles })
@@ -277,6 +289,17 @@ export function createApp({
     res.once('close', backups.holdRequest());
     next();
   });
+  // A backup computer's data changes only by the copy stream (P12.7): every other write is
+  // refused here, before it costs anything, with a message the screens can show. Pairing
+  // requests from the main computer and unpairing this one still go through.
+  api.use((req, _res, next) => {
+    if (!db?.readOnly || req.method === 'GET' || req.method === 'HEAD') return next();
+    if (STANDBY_ALLOWED.test(req.path)) return next();
+    throw new HttpError('conflict', STANDBY_REFUSAL, { status: 503, reason: 'standby' });
+  });
+  // The copy stream answers the paired computer's signed requests before sessions, the activity
+  // log and the rate limit: one request every 2 s from one address, all day.
+  if (standby && replicaSource) api.use(replicaStreamRouter({ standby, source: replicaSource }));
   if (db) {
     api.use(loadSession(db));
     // Who did what, from which app (phase-17 P17.1): before the rate limit, so a 429 is logged.
@@ -368,7 +391,9 @@ export function createApp({
     else api.use(activityUnavailable());
     if (server) api.use(serverRouter({ db, version, build: BUILD, clock, photoFiles, ...server }));
     if (usbBackup) api.use(usbBackupRouter({ db, usb: usbBackup, backups }));
-    if (standby) api.use(standbyRouter({ db, standby, defaultPort: listenPort }));
+    if (standby) {
+      api.use(standbyRouter({ db, standby, defaultPort: listenPort, health: replicaHealth }));
+    }
     if (sync && syncSender) {
       api.use(
         syncRouter({
@@ -502,6 +527,10 @@ function securityHeaders(_req, res, next) {
 export function toErrorResponse(err) {
   if (err instanceof HttpError) {
     return { status: err.status, body: errorBody(err.code, err.message, err.fields, err.reason) };
+  }
+  // A write that got past the backup computer's guard (a route that writes on a GET).
+  if (err instanceof ReadOnlyDatabaseError) {
+    return { status: 503, body: errorBody('conflict', STANDBY_REFUSAL, undefined, 'standby') };
   }
   // Errors raised by express.json() carry a `type`.
   if (err?.type === 'entity.parse.failed') {

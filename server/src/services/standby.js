@@ -40,6 +40,9 @@ export const PAIRING_WINDOW_MS = 10 * 60_000;
 const REQUEST_TTL_MS = 3 * 60_000;
 /** Each request to the other computer gives up after this. */
 const PEER_TIMEOUT_MS = 5_000;
+/** A copy-stream request waits up to 2 s for a change; a snapshot can be large. */
+const CHANGES_TIMEOUT_MS = 10_000;
+const SNAPSHOT_TIMEOUT_MS = 120_000;
 /** The spare asks the main computer whether the person there confirmed, this often. */
 const POLL_MS = 1_000;
 
@@ -166,6 +169,8 @@ export async function isLocalTarget(
  *   computer (it has no accounts of its own); checked again when the pair is saved.
  * @param {(baseUrl: string) => Promise<boolean>} [deps.allowTarget] Whether a typed address
  *   may be contacted (local network only).
+ * @param {(role: 'single' | 'primary' | 'standby', previous: 'single' | 'primary' | 'standby') => void} [deps.onRoleChange]
+ *   Called after this computer's role changed and was saved (P12.7 starts or stops copying).
  */
 export function createStandbyService({
   dataDir,
@@ -180,8 +185,27 @@ export function createStandbyService({
   setTimer = (fn, ms) => setTimeout(fn, ms).unref(),
   canStandby = () => true,
   allowTarget = (baseUrl) => isLocalTarget(baseUrl),
+  onRoleChange = () => {},
 }) {
   let node = loadNode(dataDir);
+
+  /**
+   * Saves a new role and tells the server (after saving, so a crash in between leaves the file
+   * right).
+   * @param {import('../standby/node.js').NodeState} next
+   */
+  function setNode(next) {
+    const previous = node.role;
+    node = next;
+    saveNode(dataDir, node);
+    if (previous !== node.role) {
+      try {
+        onRoleChange(node.role, previous);
+      } catch (err) {
+        log?.warn(`Couldn't switch to the new role: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+  }
   /** @type {Map<string, number>} nonce → expires at, for signed requests. */
   const seenNonces = new Map();
 
@@ -413,15 +437,14 @@ export function createStandbyService({
   function completeIfBoth() {
     if (incoming?.state !== 'waiting' || !incoming.mainConfirmed || !incoming.spareConfirmed)
       return;
-    node = {
+    setNode({
       role: 'primary',
       peer: { installId: incoming.installId, name: incoming.name, address: incoming.address },
       keys: /** @type {import('../standby/crypto.js').PeerKeys} */ (incoming.keys),
       term: node.term,
       pairedAt: clock(),
       clockOffset: 0,
-    };
-    saveNode(dataDir, node);
+    });
     incoming.state = 'paired';
     windowUntil = null;
     log?.info(`Paired with ${incoming.name} as this computer's backup`);
@@ -535,8 +558,16 @@ export function createStandbyService({
    * @param {object} body
    * @param {import('../standby/crypto.js').PeerKeys | null} [keys]
    * @param {number} [clockOffset] Added to this clock for the signed time (the main computer's).
+   * @param {number} [timeoutMs]
    */
-  async function peerPost(baseUrl, route, body, keys = null, clockOffset = node.clockOffset) {
+  async function peerPost(
+    baseUrl,
+    route,
+    body,
+    keys = null,
+    clockOffset = node.clockOffset,
+    timeoutMs = PEER_TIMEOUT_MS,
+  ) {
     const pathname = `/api/v1${route}`;
     const text = JSON.stringify(body);
     /** @type {Record<string, string>} */
@@ -563,7 +594,7 @@ export function createStandbyService({
         method: 'POST',
         headers,
         body: text,
-        signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new StandbyError(
@@ -737,15 +768,14 @@ export function createStandbyService({
         );
       }
     }
-    node = {
+    setNode({
       role: 'standby',
       peer: { installId: out.installId, name: out.name, address: out.baseUrl },
       keys: out.keys,
       term: 0,
       pairedAt: clock(),
       clockOffset: out.clockOffset,
-    };
-    saveNode(dataDir, node);
+    });
     out.state = 'paired';
     log?.info(`Paired as the backup computer for ${out.name}`);
   }
@@ -797,8 +827,7 @@ export function createStandbyService({
   /** Unpairs here, and tells the partner when it can be reached. */
   async function unpair() {
     const { peer, keys, clockOffset } = node;
-    node = { ...singleNode(), term: node.term };
-    saveNode(dataDir, node);
+    setNode({ ...singleNode(), term: node.term });
     outgoing = null;
     incoming = null;
     windowUntil = null;
@@ -824,8 +853,7 @@ export function createStandbyService({
   function peerUnpaired(body) {
     if (!node.peer || node.peer.installId !== body.installId) return { ok: false };
     log?.info(`${node.peer.name} unpaired from this computer`);
-    node = { ...singleNode(), term: node.term };
-    saveNode(dataDir, node);
+    setNode({ ...singleNode(), term: node.term });
     return { ok: true };
   }
 
@@ -849,5 +877,16 @@ export function createStandbyService({
     peerUnpaired,
     /** The pair as saved (role, partner, keys). */
     node: () => node,
+    /**
+     * A signed request to the paired computer (the copy stream, P12.7).
+     * @param {string} route Under /api/v1.
+     * @param {object} body
+     */
+    signedPost(route, body) {
+      const { peer, keys, clockOffset } = node;
+      if (!peer || !keys) return Promise.reject(new StandbyError('conflict', 'Not paired'));
+      const timeout = route === '/replica/snapshot' ? SNAPSHOT_TIMEOUT_MS : CHANGES_TIMEOUT_MS;
+      return peerPost(peer.address, route, body, keys, clockOffset, timeout);
+    },
   };
 }

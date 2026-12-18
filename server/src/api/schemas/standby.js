@@ -54,3 +54,8 @@ export const PairStatusSchema = v.strictObject({ id: token('Pairing id') });
 export const UnpairSchema = v.strictObject({
   installId: v.pipe(v.string(), v.regex(/^[0-9a-f-]{36}$/)),
 });
+
+/** The copy stream (P12.7): what the backup computer has applied. */
+export const ChangesSchema = v.strictObject({
+  after: v.pipe(v.number(), v.integer(), v.minValue(0)),
+});

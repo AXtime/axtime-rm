@@ -9,6 +9,7 @@ export const KIND_LABELS = Object.freeze({
   'before-upgrade': 'Before an upgrade',
   'before-restore': 'Before a restore',
   'before-import': 'Before an RM 2 import',
+  'before-unpair': 'Before this backup computer was unpaired',
 });
 
 /** The word to type before a restore replaces everything. */
