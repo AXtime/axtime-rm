@@ -46,9 +46,10 @@ const AUTOMATIC = new Set([
   'before-restore',
   'before-import',
   'before-unpair',
+  'before-rejoin',
 ]);
 const NAME =
-  /^axtime-(\d{8})-(\d{6})(?:-(\d+))?-(manual|daily|before-upgrade|before-restore|before-import|before-unpair)\.axtbak$/;
+  /^axtime-(\d{8})-(\d{6})(?:-(\d+))?-(manual|daily|before-upgrade|before-restore|before-import|before-unpair|before-rejoin)\.axtbak$/;
 // Upload paths inside a backup: our own generated names only, never `..` or absolute paths.
 const UPLOAD = /^uploads\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 const FORMAT = 'axtime-backup';
@@ -73,6 +74,7 @@ const ManifestSchema = v.object({
     'before-restore',
     'before-import',
     'before-unpair',
+    'before-rejoin',
   ]),
   clubs: v.array(v.object({ shortName: v.string(), name: v.string() })),
   files: v.record(
@@ -84,7 +86,7 @@ const ManifestSchema = v.object({
   ),
 });
 
-/** @typedef {'manual' | 'daily' | 'before-upgrade' | 'before-restore' | 'before-import' | 'before-unpair'} BackupKind */
+/** @typedef {'manual' | 'daily' | 'before-upgrade' | 'before-restore' | 'before-import' | 'before-unpair' | 'before-rejoin'} BackupKind */
 
 /**
  * @typedef {object} BackupInfo

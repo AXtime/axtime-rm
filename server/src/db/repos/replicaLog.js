@@ -72,6 +72,19 @@ export function replicaLogRepo(db) {
       return Number(result.lastInsertRowid);
     },
 
+    /**
+     * Puts an entry at a given seq: a backup computer that takes over carries on the main
+     * computer's numbering and hash chain from the last change its copy had (P12.8).
+     * @param {{ seq: number, term: number, at: number, hash: Uint8Array, changeset: Uint8Array,
+     *   counters: { name: string, seq: number }[] }} entry
+     */
+    appendAt({ seq, term, at, hash, changeset, counters }) {
+      db.prepare(
+        `INSERT INTO replica_log (seq, term, at, hash, changeset, counters)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      ).run(seq, term, at, hash, changeset, JSON.stringify(counters));
+    },
+
     /** @returns {{ seq: number, term: number, hash: Uint8Array } | null} The newest entry. */
     last() {
       const row = db

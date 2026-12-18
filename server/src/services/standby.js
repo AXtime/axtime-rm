@@ -445,7 +445,8 @@ export function createStandbyService({
       role: 'primary',
       peer: { installId: incoming.installId, name: incoming.name, address: incoming.address },
       keys: /** @type {import('../standby/crypto.js').PeerKeys} */ (incoming.keys),
-      term: node.term,
+      // Terms count takeovers within one pair: both computers start a new pair at 0 (P12.8).
+      term: 0,
       pairedAt: clock(),
       clockOffset: 0,
     });
@@ -864,6 +865,75 @@ export function createStandbyService({
     return { ok: true };
   }
 
+  // --- Take over, rejoin (P12.8) ----------------------------------------------------------
+
+  /**
+   * This backup computer becomes the main computer: the term goes up, so the old main computer,
+   * when it next hears from this one, knows it was replaced. The clock offset stays: both
+   * computers keep signing in the clock they agreed on.
+   * @param {'took-over' | 'handed-over'} kind
+   * @param {number | null} atSeq The last change the copy had.
+   * @returns {number} The new term.
+   */
+  function becomePrimary(kind = 'took-over', atSeq = null) {
+    if (node.role !== 'standby') {
+      throw new StandbyError('conflict', 'This computer is not the backup computer.');
+    }
+    const term = node.term + 1;
+    setNode({
+      ...node,
+      role: 'primary',
+      term,
+      notice: { kind, at: clock(), extra: 0, backup: null, atSeq },
+    });
+    return term;
+  }
+
+  /**
+   * The partner took over (its term is higher): this computer stops being the main computer and
+   * becomes its backup.
+   * @param {number} term The partner's term.
+   * @param {{ extra?: number, backup?: string | null }} [kept] Changes made here the partner never
+   *   received, and the backup that keeps them.
+   */
+  function rejoinAsBackup(term, { extra = 0, backup = null } = {}) {
+    if (node.role !== 'primary' || !(term > node.term)) return false;
+    setNode({
+      ...node,
+      role: 'standby',
+      term,
+      notice: { kind: 'rejoined', at: clock(), extra, backup, atSeq: null },
+    });
+    return true;
+  }
+
+  /**
+   * Asks the partner who is in charge (signed): its role and term.
+   * @returns {Promise<{ role: string, term: number, atSeq: number | null }>}
+   */
+  async function askTerm() {
+    const { peer, keys, clockOffset } = node;
+    if (!peer || !keys) throw new StandbyError('conflict', 'Not paired');
+    const answer = await peerPost(
+      peer.address,
+      '/replica/term',
+      // A main computer that took over says where its copy ended, so the old one can keep the
+      // changes made after that (take over anyway, while it was still running).
+      {
+        role: node.role,
+        term: node.term,
+        atSeq: node.role === 'primary' ? (node.notice?.atSeq ?? null) : null,
+      },
+      keys,
+      clockOffset,
+    );
+    return {
+      role: String(answer.role),
+      term: Number(answer.term),
+      atSeq: Number.isSafeInteger(answer.atSeq) ? Number(answer.atSeq) : null,
+    };
+  }
+
   return {
     info,
     status,
@@ -882,6 +952,9 @@ export function createStandbyService({
     cancelJoin,
     unpair,
     peerUnpaired,
+    becomePrimary,
+    rejoinAsBackup,
+    askTerm,
     /** The pair as saved (role, partner, keys). */
     node: () => node,
     /** This computer's idea of the main computer's clock (its own, on the main computer). */

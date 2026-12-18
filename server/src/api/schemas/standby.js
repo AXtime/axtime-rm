@@ -65,3 +65,32 @@ export const SnapshotSchema = v.strictObject({
 export const ChangesSchema = v.strictObject({
   after: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
+
+/** Take over on the backup computer (P12.8): today's Time Keeper PIN, or a sign-in. */
+export const TakeOverSchema = v.pipe(
+  v.strictObject({
+    pin: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(20))),
+    username: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100))),
+    password: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
+    // The main computer still answers but can't time (typed TAKE OVER on the screen).
+    anyway: v.optional(v.boolean()),
+  }),
+  v.check(
+    (body) =>
+      body.pin !== undefined || (body.username !== undefined && body.password !== undefined),
+    'Enter the Time Keeper PIN, or a username and password',
+  ),
+);
+
+/** Between the two computers (P12.8): who is in charge. */
+export const TermSchema = v.strictObject({
+  role: v.picklist(['single', 'primary', 'standby']),
+  term: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  atSeq: v.optional(v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0)))),
+});
+
+/** The main computer hands over (P12.8): its term and its last change. */
+export const HandOverSchema = v.strictObject({
+  term: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  seq: v.pipe(v.number(), v.integer(), v.minValue(0)),
+});

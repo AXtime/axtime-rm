@@ -24,9 +24,19 @@ test('a pair is saved and read back', (t) => {
     term: 2,
     pairedAt: 1_700_000_000_000,
     clockOffset: -1_200_000,
+    notice: {
+      kind: /** @type {const} */ ('rejoined'),
+      at: 1_700_000_100_000,
+      extra: 2,
+      backup: 'b.axtbak',
+      atSeq: null,
+    },
   };
   saveNode(dir, state);
   assert.deepEqual(loadNode(dir), state);
+  // A notice that doesn't read right is dropped; the pair stays.
+  saveNode(dir, { ...state, notice: /** @type {any} */ ({ kind: 'nonsense', at: 'soon' }) });
+  assert.deepEqual(loadNode(dir), { ...state, notice: null });
 });
 
 test('a damaged or half-filled node.json is a single computer', (t) => {

@@ -1,0 +1,1 @@
+The backup computer can take over from the main computer, confirmed with today's Time Keeper PIN or a sign-in that may run timing; the main computer can hand over at a break with nothing lost; and an old main computer that comes back becomes the backup, keeping any changes the new one never received in a backup (P12.8a; the screens come next).

@@ -68,9 +68,12 @@ import { createTimingService } from './services/timing.js';
 import { BUILD } from './version.js';
 
 // On a backup computer (P12.7): the main computer's pairing requests, and unpairing this one.
-const STANDBY_ALLOWED = /^\/(?:replica\/|setup\/backup-computer\/pair\/?$)/i;
+const STANDBY_ALLOWED =
+  /^\/(?:replica\/|setup\/backup-computer\/pair\/?$|backup-computer\/take-over\/?$)/i;
 const STANDBY_REFUSAL =
   'This is the backup computer. Make changes on the main computer; this one copies them.';
+const HANDOVER_REFUSAL =
+  'Handing over to the backup computer: changes wait a few seconds, then go to the backup computer.';
 
 // The restore requests themselves (local and cloud, P10.6): the restore waits for every other
 // request. Matched the way the router matches (any case, an optional trailing slash), or a
@@ -141,6 +144,8 @@ const CONTENT_SECURITY_POLICY = [
  *   The copy stream the backup computer pulls (P12.7).
  * @param {() => object | null} [deps.replicaHealth] How the copy stream is doing, on either
  *   computer (P12.7).
+ * @param {import('./api/standby.js').TakeOverDeps} [deps.takeOver] Take over, hand over and the
+ *   partner's term (P12.8).
  * @param {() => number} [deps.listenPort] The port this server listens on.
  * @param {ReturnType<typeof createDemoService>} [deps.demo] The demo club; made here when not given.
  * @param {ReturnType<typeof createDemoTimer>} [deps.demoTimer] The demo timer; made here when not
@@ -203,6 +208,7 @@ export function createApp({
   standby,
   replicaSource,
   replicaHealth,
+  takeOver,
   listenPort,
   demo = db && timing
     ? createDemoService({ db, timing, clock, uploadsDir, photoFiles })
@@ -296,6 +302,9 @@ export function createApp({
   api.use((req, _res, next) => {
     if (!db?.readOnly || req.method === 'GET' || req.method === 'HEAD') return next();
     if (STANDBY_ALLOWED.test(req.path)) return next();
+    if (db.readOnly === 'handover') {
+      throw new HttpError('conflict', HANDOVER_REFUSAL, { status: 503, reason: 'handover' });
+    }
     throw new HttpError('conflict', STANDBY_REFUSAL, { status: 503, reason: 'standby' });
   });
   // The copy stream answers the paired computer's signed requests before sessions, the activity
@@ -402,6 +411,7 @@ export function createApp({
           health: replicaHealth,
           unpairedByMain: () =>
             Boolean(/** @type {{ unpaired?: boolean } | null} */ (replicaHealth?.())?.unpaired),
+          takeOver,
         }),
       );
     }
