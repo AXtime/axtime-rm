@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readChangeset } from '../../src/db/changeset.js';
+import { announcementsRepo } from '../../src/db/repos/announcements.js';
 import { copiedRowsRepo } from '../../src/db/repos/copiedRows.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
 import { multiDayRepo } from '../../src/db/repos/multiDay.js';
@@ -197,6 +198,42 @@ test('copied push: a driver registered on the main computer refreshes the regist
   push.applied(since());
   const reg = hub.sent.find((m) => m.name === EVENTS.REG_INIT);
   assert.ok(reg?.payload.items.some((/** @type {any} */ p) => p.carNumber === '42'));
+});
+
+test('copied push: an announcement made or removed on the main computer reaches the screens', (t) => {
+  const { db, event, since } = setup(t);
+  const hub = recordingHub();
+  /** @type {(() => void)[]} */
+  const timers = [];
+  const push = createCopiedPush({
+    db,
+    timing: createTimingService({ db, hub }),
+    hub,
+    setTimer: (fn) => timers.push(fn),
+    clearTimer: () => {},
+  });
+  const announcements = announcementsRepo(db);
+  since();
+  const made = announcements.insert({
+    eventId: event.id,
+    text: 'Lunch at noon',
+    runGroupId: null,
+    showMs: 60_000,
+  });
+  push.applied(since());
+  const texts = () =>
+    hub.sent
+      .filter((m) => m.name === EVENTS.ANNOUNCEMENTS_UPDATE)
+      .map((m) => m.payload.items.map((/** @type {any} */ a) => a.text));
+  assert.deepEqual(texts(), [['Lunch at noon']]);
+
+  // Inside the window, with another change after it: still sent at the window's end.
+  announcements.remove(made.id);
+  push.applied(since());
+  aParticipant(db, event.id, { carNumber: '42' });
+  push.applied(since());
+  timers.shift()?.();
+  assert.deepEqual(texts(), [['Lunch at noon'], []]);
 });
 
 test('copied push: a batch it can’t read starts every screen again instead of staying stale', (t) => {
