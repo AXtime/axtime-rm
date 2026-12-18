@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { readChangeset } from '../../src/db/changeset.js';
 import { copiedRowsRepo } from '../../src/db/repos/copiedRows.js';
 import { eventsRepo } from '../../src/db/repos/events.js';
+import { multiDayRepo } from '../../src/db/repos/multiDay.js';
+import { participantsRepo } from '../../src/db/repos/participants.js';
 import { replicaLogRepo } from '../../src/db/repos/replicaLog.js';
 import { runsRepo } from '../../src/db/repos/runs.js';
 import { seasonsRepo } from '../../src/db/repos/seasons.js';
@@ -91,6 +93,37 @@ test('changedEvents: a season change counts for the live event; private tables f
   since();
   seasonsRepo(db).update(season.id, { year: 2099 });
   assert.deepEqual([...changedEvents(db, rows, since()).keys()], [event.id]);
+});
+
+test('changedEvents: a finish rescoring drivers is no registration change; an edit is', (t) => {
+  const { db, event, timing, since } = setup(t);
+  const rows = copiedRowsRepo(db);
+  since();
+  timing.apply(event.id, 'queueAdd', { carNumber: '1', session: 1 }, who);
+  timing.apply(event.id, 'finishNext', { rawMs: 45000 }, who);
+  assert.equal(changedEvents(db, rows, since()).get(event.id)?.reg, false);
+  const [driver] = participantsRepo(db).listByEvent(event.id);
+  participantsRepo(db).update(driver.id, { className: 'STR' });
+  assert.equal(changedEvents(db, rows, since()).get(event.id)?.reg, true);
+});
+
+test('changedEvents: a multi-day rule change names every day, whichever event is live', (t) => {
+  const { db, season, event, other, since } = setup(t);
+  const rows = copiedRowsRepo(db);
+  const days = multiDayRepo(db);
+  const group = days.create({
+    eventId: event.id,
+    clubId: season.clubId,
+    seasonId: season.id,
+    name: 'Two days',
+  });
+  days.appendDay(group.id, other.id);
+  const live = anEvent(db, { clubId: season.clubId, seasonId: season.id });
+  eventsRepo(db).setLive(live.id);
+  since();
+  days.update(group.id, { pointsFrom: 'each_day', missingDay: 'after' });
+  const changed = changedEvents(db, rows, since());
+  assert.deepEqual([...changed.keys()].sort(), [event.id, other.id].sort());
 });
 
 test('copied push: tells the streams at once, then at most every 500 ms with the last change', (t) => {
