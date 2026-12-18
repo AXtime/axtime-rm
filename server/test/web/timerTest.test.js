@@ -12,6 +12,7 @@ import {
   messageText,
   msToWrap,
   parseDisplayTime,
+  recordingTitle,
   reportLines,
   scoreboardText,
   verdictText,
@@ -194,4 +195,20 @@ test('scoreboard readings, for a person', () => {
       tone: 'warn',
     },
   ]);
+});
+
+test('a recording file name reads as when it started and how it was read', () => {
+  assert.deepEqual(recordingTitle('cap-20261218-002135-jacircuits-chrono.axtcap'), {
+    startedAt: Date.UTC(2026, 11, 18, 0, 21, 35),
+    timer: 'JaCircuits Chrono',
+  });
+  assert.deepEqual(recordingTitle('cap-20261218-002135-raw-2.axtcap'), {
+    startedAt: Date.UTC(2026, 11, 18, 0, 21, 35),
+    timer: 'Raw bytes',
+  });
+  assert.deepEqual(recordingTitle('cap-20261218-002135-tlink-direct-3.axtcap').timer, 'RA TLink');
+  assert.deepEqual(recordingTitle('something.axtcap'), {
+    startedAt: null,
+    timer: 'something.axtcap',
+  });
 });

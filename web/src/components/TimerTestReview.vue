@@ -3,19 +3,20 @@
 import { computed, ref, watch } from 'vue';
 import * as api from '../api/timerTest.js';
 import { useToastsStore } from '../stores/toasts.js';
-import { CONSENT_TEXT, reportLines, verdictText } from '../timerTest.js';
+import { CONSENT_TEXT, reportLines, sizeText, verdictText } from '../timerTest.js';
 import FormField from './FormField.vue';
 
 // Review a timer test recording before it goes anywhere (P5.9, part 3): what RM made of it,
 // then a zip to download, or Send to AXti.me, which uploads it to live.axti.me with no account.
-// Uploads stay private there; nothing goes to GitHub (Chris, 2026-12-16).
+// Uploads stay private there; nothing goes to GitHub (Chris, 2026-12-16). Shown in a dialog by
+// TimerTestView: below the form it was off screen, so Review and send seemed to do nothing.
 
 const props = defineProps({
   /** @type {import('vue').PropType<import('../api/timerTest.js').Recording>} */
   recording: { type: Object, required: true },
   canSend: { type: Boolean, default: false },
 });
-const emit = defineEmits(['sent', 'close']);
+const emit = defineEmits(['sent', 'close', 'sending']);
 const toasts = useToastsStore();
 
 /** @type {import('vue').Ref<any>} */
@@ -26,6 +27,8 @@ const consent = ref(false);
 const club = ref('');
 const note = ref('');
 const sending = ref(false);
+// The dialog stays open while a send is under way, so its answer (and the receipt) isn't lost.
+watch(sending, (value) => emit('sending', value));
 const error = ref('');
 
 /** @param {string | null} name */
@@ -77,48 +80,49 @@ async function send() {
 </script>
 
 <template>
-  <div class="card stack review" data-testid="timer-test-review">
-    <div class="head">
-      <h2>Review and send</h2>
-      <button class="btn" type="button" @click="emit('close')">Close</button>
-    </div>
-    <p class="mono">{{ recording.name }}</p>
+  <div class="stack review" data-testid="timer-test-review">
+    <p class="muted small">
+      <span class="mono">{{ recording.name }}</span> · {{ sizeText(recording.size) }}
+    </p>
 
-    <ul v-if="lines.length" class="facts" data-testid="timer-test-review-report">
-      <li v-for="line in lines" :key="line.label" :class="`tone-${line.tone}`">
-        <strong>{{ line.label }}:</strong> {{ line.text }}
-      </li>
-    </ul>
-    <p v-else class="muted">No report for this recording: it has only what the timer sent.</p>
-
-    <details v-if="steps.length">
-      <summary>{{ steps.length }} steps</summary>
-      <ol class="steps">
-        <li v-for="(s, i) in steps" :key="i">
-          <span class="mono">{{ s.script }} / {{ s.button?.label ?? s.step }}</span>
-          <span :class="`tone-${verdictText(s).tone}`">{{ verdictText(s).label }}</span>
-          <span class="muted">{{ verdictText(s).detail }}</span>
-          <span v-if="s.note" class="muted">“{{ s.note }}”</span>
+    <section class="stack tight">
+      <h3>What RM made of it</h3>
+      <ul v-if="lines.length" class="facts" data-testid="timer-test-review-report">
+        <li v-for="line in lines" :key="line.label" :class="`tone-${line.tone}`">
+          <strong>{{ line.label }}:</strong> {{ line.text }}
         </li>
-      </ol>
-    </details>
+      </ul>
+      <p v-else class="muted">No report for this recording: it has only what the timer sent.</p>
 
-    <div class="send stack">
-      <a class="btn" :href="api.zipUrl(recording.name)" download data-testid="timer-test-zip">Download the zip</a>
-      <template v-if="recording.sent">
-        <p class="tone-ok" data-testid="timer-test-sent">
-          Sent {{ new Date(recording.sent.sentAt).toLocaleString() }}. Receipt
-          <strong class="mono">{{ recording.sent.id }}</strong>: quote it if you write to us about this
-          recording.
-        </p>
-      </template>
+      <details v-if="steps.length">
+        <summary>{{ steps.length }} steps</summary>
+        <ol class="steps">
+          <li v-for="(s, i) in steps" :key="i">
+            <span class="mono">{{ s.script }} / {{ s.button?.label ?? s.step }}</span>
+            <span :class="`tone-${verdictText(s).tone}`">{{ verdictText(s).label }}</span>
+            <span class="muted">{{ verdictText(s).detail }}</span>
+            <span v-if="s.note" class="muted">“{{ s.note }}”</span>
+          </li>
+        </ol>
+      </details>
+    </section>
+
+    <section class="stack tight send">
+      <h3>Send it</h3>
+      <p v-if="recording.sent" class="tone-ok" data-testid="timer-test-sent">
+        Sent {{ new Date(recording.sent.sentAt).toLocaleString() }}. Receipt
+        <strong class="mono">{{ recording.sent.id }}</strong>: quote it if you write to us about this
+        recording.
+      </p>
       <form v-else-if="canSend" class="stack" novalidate @submit.prevent="send">
         <label class="check">
           <input v-model="consent" type="checkbox" data-testid="timer-test-consent" />
           {{ CONSENT_TEXT }}
         </label>
-        <FormField v-model="club" label="Club (optional)" hint="So we can thank you, or ask about it." />
-        <FormField v-model="note" label="Anything else we should know (optional)" />
+        <div class="two-up">
+          <FormField v-model="club" label="Club (optional)" hint="So we can thank you, or ask about it." />
+          <FormField v-model="note" label="Anything else we should know (optional)" hint="A time that looked wrong, a button that did nothing." />
+        </div>
         <p class="muted small">
           It goes to live.axti.me, where only the AXti.me developers can see it. No account is
           needed.
@@ -126,30 +130,40 @@ async function send() {
         <p v-if="error" class="alert" role="alert">{{ error }}</p>
         <div class="form-actions">
           <button class="btn btn-primary" type="submit" :disabled="!consent || sending" data-testid="timer-test-send">
-            Send to AXti.me
+            {{ sending ? 'Sending…' : 'Send to AXti.me' }}
           </button>
+          <a class="btn" :href="api.zipUrl(recording.name)" download data-testid="timer-test-zip">Download the zip</a>
+          <button class="btn" type="button" :disabled="sending" @click="emit('close')">Close</button>
         </div>
       </form>
       <p v-else class="muted">
         Sending to live.axti.me is turned off on this computer. Download the zip and email it to
         the AXti.me developers instead.
       </p>
-    </div>
+      <div v-if="recording.sent || !canSend" class="form-actions">
+        <a class="btn" :href="api.zipUrl(recording.name)" download data-testid="timer-test-zip">Download the zip</a>
+        <button class="btn" type="button" @click="emit('close')">Close</button>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.review {
-  max-width: none;
+.review h3 {
+  margin: 0;
+  font-size: var(--font-size-2);
 }
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.tight {
   gap: var(--space-2);
 }
-.head h2 {
-  margin: 0;
+.send {
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
+.two-up {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
 }
 .mono {
   font-family: var(--font-mono);
@@ -167,13 +181,11 @@ async function send() {
   flex-wrap: wrap;
   gap: 0 var(--space-2);
 }
-.send > .btn {
-  justify-self: start;
-}
 .check {
   display: flex;
   gap: var(--space-2);
   align-items: start;
+  font-weight: 400;
 }
 .small {
   font-size: var(--font-size-1);

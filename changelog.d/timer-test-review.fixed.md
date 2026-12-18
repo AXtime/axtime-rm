@@ -1,0 +1,1 @@
+- **Timer test recordings:** Review and send opens in a dialog on top of the page (it opened below the form, out of sight, so the button seemed to do nothing), and the Recordings list shows each one's timer, start time, size and whether it was sent, with the files tucked under Files.

@@ -308,6 +308,30 @@ export function sizeText(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+const TIMER_NAMES = {
+  'jacircuits-chrono': 'JaCircuits Chrono',
+  'jacircuits-normal': 'JaCircuits Normal',
+  'tlink-direct': 'RA TLink',
+  raw: 'Raw bytes',
+};
+
+/**
+ * What a recording's file name says, for the list: when it started and how it was read. The name
+ * is `cap-YYYYMMDD-HHMMSS-<timer>[-n].axtcap`, the time in UTC (hardware/session.js).
+ * @param {string} name
+ * @returns {{ startedAt: number | null, timer: string }}
+ */
+export function recordingTitle(name) {
+  const m = /^cap-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(.+?)(?:-\d+)?\.axtcap$/.exec(name);
+  if (!m) return { startedAt: null, timer: name };
+  const [, y, mo, d, h, mi, s, timer] = m;
+  const startedAt = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s);
+  return {
+    startedAt: Number.isNaN(startedAt) ? null : startedAt,
+    timer: TIMER_NAMES[/** @type {keyof typeof TIMER_NAMES} */ (timer)] ?? timer,
+  };
+}
+
 /**
  * The report saved beside a recording, as a few lines a person can read.
  * @param {{ durationMs?: number, line?: { bytes: number, unreadable: number, portClosed: number, endings: { crlf: number, cr: number, lf: number } }, steps?: Record<string, number>, display?: { readings: number, noTime?: number, agree: number, maxDiffMs: number | null }, scoreboard?: { readings: number, noTime: number, agree: number }, timeFrames?: { count: number, agree: number }, clock?: { runs: number, driftPpm: number | null } }} report
