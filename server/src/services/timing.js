@@ -975,6 +975,50 @@ export function createTimingService({ db, hub, clock = Date.now }) {
     },
 
     /**
+     * Drops what is kept in memory for one event (a backup computer, after the main computer's
+     * changes to it were copied in, P12.7b).
+     * @param {number} eventId
+     */
+    forget(eventId) {
+      loaded.delete(eventId);
+      chrono.forget(eventId);
+    },
+
+    /**
+     * Tells an event's screens about changes copied in from the main computer (a backup
+     * computer, P12.7b), the way an operation here would: the runs that changed as upserts and
+     * removals, so the Time Keeper's loaded history and **Show all runs** stay, and fresh queue,
+     * results and on-course snapshots.
+     * @param {number} eventId
+     * @param {{ runIds: Iterable<number>, removedRunIds: Iterable<number> }} changed
+     */
+    publishCopied(eventId, { runIds, removedRunIds }) {
+      this.forget(eventId);
+      if (!hub) return;
+      const wanted = new Set(runIds);
+      const removed = new Set(removedRunIds);
+      /** @type {ReturnType<typeof runItem>[]} */
+      const upserted = [];
+      if (wanted.size > 0) {
+        for (const run of runs.listByEvent(eventId)) {
+          if (!wanted.has(run.id)) continue;
+          // A run back in the queue (a reset finish) leaves the runs list, as it does here.
+          if (run.status === 'F') upserted.push(runItem(run));
+          else removed.add(run.id);
+        }
+      }
+      if (removed.size > 0) {
+        hub.publish(eventId, STREAMS.RUNS, EVENTS.RUNS_REMOVE, { ids: [...removed] });
+      }
+      if (upserted.length > 0) {
+        hub.publish(eventId, STREAMS.RUNS, EVENTS.RUNS_UPSERT, { items: upserted });
+      }
+      this.publishQueue(eventId);
+      this.publishResults(eventId);
+      hub.publish(eventId, STREAMS.CHRONO, EVENTS.CHRONO_STATE, chronoMessage(eventId));
+    },
+
+    /**
      * Drops everything kept in memory, so the next operation reads the database again: after a
      * backup was restored underneath (P8.5), event data counters can repeat with other data.
      */

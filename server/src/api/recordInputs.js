@@ -111,6 +111,8 @@ export const NOT_RECORDED_ROUTES = Object.freeze([
   'POST /replica/pair/confirm',
   'POST /replica/pair/status',
   'POST /replica/unpair',
+  'POST /replica/changes',
+  'POST /replica/snapshot',
   'POST /clubs/:clubId/cloud-backups',
   'DELETE /clubs/:clubId/cloud-backups/:id',
   'POST /clubs/:clubId/cloud-backups/:id/restore',

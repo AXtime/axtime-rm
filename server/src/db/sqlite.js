@@ -34,8 +34,19 @@ const COPY_PRAGMAS = [
  *   `synchronous = NORMAL` instead of FULL (see `openDatabase`).
  * @property {(recorder: ChangeRecorder | null) => void} setChangeRecorder Start (or, with null,
  *   stop) recording every write transaction's changes (see `openDatabase`).
+ * @property {(reason: string | null) => void} setReadOnly Refuse every data write from now on
+ *   (with null, allow them again): a backup computer's database changes only by the copy stream
+ *   (phase 12, P12.7), so a write anywhere else fails loudly instead of quietly diverging.
+ * @property {string | null} readOnly Why writes are refused, or null.
+ * @property {<T>(fn: () => T) => T} replicaWrite Run `fn` with writes allowed (the copy stream's
+ *   own apply).
  * @property {() => void} close
  */
+
+/** A data write on a database that only the copy stream may change (phase 12, P12.7). */
+export class ReadOnlyDatabaseError extends Error {
+  name = 'ReadOnlyDatabaseError';
+}
 
 /**
  * Receives each write transaction's changes, inside that transaction just before COMMIT, so the
@@ -105,6 +116,13 @@ export function openDatabase(file, { clock = Date.now, readOnly = false, copy = 
   let depth = 0;
   /** @type {ChangeRecorder | null} */
   let recorder = null;
+  /** @type {string | null} */
+  let readOnlyReason = null;
+  let replicaWriting = 0;
+
+  function refuseWrite() {
+    if (readOnlyReason && replicaWriting === 0) throw new ReadOnlyDatabaseError(readOnlyReason);
+  }
 
   /** @param {string} sql */
   function prepare(sql) {
@@ -129,10 +147,12 @@ export function openDatabase(file, { clock = Date.now, readOnly = false, copy = 
         const value = Reflect.get(target, prop, target);
         if (typeof value !== 'function') return value;
         if (!WRAPPED_CALLS.has(/** @type {string} */ (prop))) return value.bind(target);
-        return (/** @type {any[]} */ ...args) =>
-          recorder && depth === 0
+        return (/** @type {any[]} */ ...args) => {
+          refuseWrite();
+          return recorder && depth === 0
             ? transaction(() => value.apply(target, args))
             : value.apply(target, args);
+        };
       },
     });
   }
@@ -243,6 +263,20 @@ export function openDatabase(file, { clock = Date.now, readOnly = false, copy = 
     setChangeRecorder(next) {
       if (depth > 0) throw new Error('setChangeRecorder() cannot be called inside a transaction');
       recorder = next;
+    },
+    setReadOnly(reason) {
+      readOnlyReason = reason;
+    },
+    get readOnly() {
+      return readOnlyReason;
+    },
+    replicaWrite(fn) {
+      replicaWriting++;
+      try {
+        return fn();
+      } finally {
+        replicaWriting--;
+      }
     },
     close() {
       statements.clear();
