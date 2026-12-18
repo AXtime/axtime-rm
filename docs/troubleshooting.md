@@ -2,7 +2,7 @@
 
 ## Start with `axtime doctor`
 ```bash
-axtime doctor            # add --service for an installed service's data
+axtime doctor            # an installed service's data: sudo axtime doctor on Linux, --service on Windows
 ```
 It prints a report to paste when asking for help: version, data folder, database, whether the port is free, the addresses phones should use, serial ports and, on Linux, the `dialout` group. It changes nothing.
 

@@ -225,7 +225,7 @@ Downloaded it with a browser instead? Run `xattr -d com.apple.quarantine axtime`
 
    | Computer | Command |
    |---|---|
-   | Pi, Linux service | `sudo -u axtime axtime doctor --service` |
+   | Pi, Linux service | `sudo axtime doctor` (before 3.0.0-alpha.8: `sudo -u axtime axtime doctor --service`) |
    | Windows service (Command Prompt as administrator) | `"C:\Program Files\AXtime\axtime.exe" doctor --service` |
    | Mac service | `~/Applications/AXtime/axtime doctor` |
    | Started by hand | `./axtime doctor` (`axtime.exe doctor` on Windows) in the new folder, while AXti.me runs |
