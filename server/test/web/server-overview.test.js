@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  backupComputerTile,
   backupTile,
   clubsTile,
   diskTile,
@@ -178,4 +179,18 @@ test('the clubs tile counts and names the clubs', () => {
     value: '2 clubs',
     detail: 'Demo Autocross Club, Valley Autocross',
   });
+});
+
+test('backupComputerTile: none, waiting, paired, and on the backup computer itself', () => {
+  const base = { role: 'single', peer: null, pairedAt: null, window: null, joining: null };
+  assert.equal(backupComputerTile(null).value, 'Can’t be read');
+  assert.equal(backupComputerTile(/** @type {any} */ (base)).value, 'None');
+  const waiting = { ...base, window: { until: 1, request: null } };
+  assert.equal(backupComputerTile(/** @type {any} */ (waiting)).value, 'Waiting');
+  const peer = { name: 'Spare laptop', address: 'http://10.0.0.2:5181', installId: 'x' };
+  const paired = backupComputerTile(/** @type {any} */ ({ ...base, role: 'primary', peer }));
+  assert.deepEqual([paired.tone, paired.value], ['ok', 'Paired']);
+  assert.match(paired.detail, /Spare laptop/);
+  const standby = backupComputerTile(/** @type {any} */ ({ ...base, role: 'standby', peer }));
+  assert.equal(standby.value, 'This is the backup');
 });

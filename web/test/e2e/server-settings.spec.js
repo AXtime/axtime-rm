@@ -29,6 +29,7 @@ test('server settings: the overview, its menu, the data folder, and an update ch
     'Timer',
     'Backups',
     'USB live backup',
+    'Backup computer',
     'Updates',
     'Disk and photos',
     'Clubs',

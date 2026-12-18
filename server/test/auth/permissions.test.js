@@ -24,6 +24,7 @@ const MATRIX = {
   'server.manage': '1 0 0 0 0 0 0 0 0 0',
   'photos.upload': '1 1 1 1 1 1 1 1 1 1',
   'photos.moderate': '1 1 0 0 0 0 0 0 1 0',
+  'standby.manage': '1 1 1 0 0 0 0 0 0 0',
 };
 const COLUMNS = [
   'club_admin',

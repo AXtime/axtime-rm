@@ -178,6 +178,33 @@ export function usbTile(status) {
 }
 
 /**
+ * The Backup computer tile (phase 12, P12.6; health comes with P12.7).
+ * @param {import('./api/backupComputer.js').BackupComputerStatus | null} status
+ * @returns {Tile}
+ */
+export function backupComputerTile(status) {
+  if (!status) return { tone: 'muted', value: 'Can’t be read', detail: 'Try again in a moment.' };
+  if (status.role === 'standby') {
+    return {
+      tone: 'ok',
+      value: 'This is the backup',
+      detail: `Keeps a copy of ${status.peer?.name ?? 'the main computer'}.`,
+    };
+  }
+  if (status.peer) {
+    return { tone: 'ok', value: 'Paired', detail: `${status.peer.name} is the backup computer.` };
+  }
+  if (status.window) {
+    return { tone: 'muted', value: 'Waiting', detail: 'Waiting for a backup computer to pair.' };
+  }
+  return {
+    tone: 'muted',
+    value: 'None',
+    detail: 'A second laptop or Pi on this Wi-Fi can keep a copy and take over.',
+  };
+}
+
+/**
  * The Updates tile. Nothing is asked of GitHub here: the check runs only when pressed.
  * @param {Pick<import('./api/server.js').ServerInfo, 'version' | 'updates' | 'eventsNow'>} info
  * @returns {Tile}

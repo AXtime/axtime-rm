@@ -36,6 +36,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ApiError } from '../../api/client.js';
 import * as eventsApi from '../../api/events.js';
 import AppDialog from '../../components/AppDialog.vue';
+import BackupComputerCard from '../../components/BackupComputerCard.vue';
 import DemoTimerCard from '../../components/DemoTimerCard.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import EventRecordingCard from '../../components/EventRecordingCard.vue';
@@ -395,6 +396,7 @@ async function saveNextDay() {
             :settings-path="club && auth.can('club.manage', { clubId: club.id }) ? `/c/${club.shortName}/admin/settings#live` : ''"
           />
           <UsbBackupLine v-if="auth.loggedIn" />
+          <BackupComputerCard v-if="event.isLive && may('standby.manage')" compact />
           <EventRecordingCard v-if="may('events.manage')" :event-id="event.id" :club-name="club?.name ?? ''" />
           <DemoTimerCard v-if="demoTimerShown" />
           <PhoneQrCard :path="base" title="Open this event on a phone" />
