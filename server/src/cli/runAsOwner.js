@@ -33,7 +33,8 @@ const DATA_COMMANDS = new Set([
  * @param {{ platform: NodeJS.Platform, uid: number, command: string, folderGiven: boolean,
  *   packaged: boolean, installedDir: string | null, defaultDir: string,
  *   ownerOf: (dir: string) => { uid: number, gid: number } | null }} input
- * @returns {{ dataDir: string, switchTo: { uid: number, gid: number } | null }}
+ * @returns {{ dataDir: string, switchTo: { uid: number, gid: number } | null,
+ *   problem: string | null }}
  */
 export function planForRoot({
   platform,
@@ -46,12 +47,21 @@ export function planForRoot({
   ownerOf,
 }) {
   if (platform !== 'linux' || uid !== 0 || !packaged || !DATA_COMMANDS.has(command)) {
-    return { dataDir: defaultDir, switchTo: null };
+    return { dataDir: defaultDir, switchTo: null, problem: null };
   }
   // root's own folder (/root/.local/share/axtime) is never the one anybody means.
-  const dataDir = folderGiven || !installedDir ? defaultDir : installedDir;
+  const service = !folderGiven && installedDir !== null;
+  const dataDir = service ? installedDir : defaultDir;
   const owner = ownerOf(dataDir);
-  return { dataDir, switchTo: owner && owner.uid !== 0 ? owner : null };
+  if (service && !owner) {
+    // Made now as root, the service could never open it.
+    return {
+      dataDir,
+      switchTo: null,
+      problem: `The service's data folder ${dataDir} is missing. Run sudo axtime install-service to make it again, then restore a backup into it.`,
+    };
+  }
+  return { dataDir, switchTo: owner && owner.uid !== 0 ? owner : null, problem: null };
 }
 
 /**
@@ -93,7 +103,12 @@ export function becomeOwner({ uid, gid }) {
   process.setgid?.(gid);
   process.setuid?.(uid);
   // Root's HOME, USER and LOGNAME would still be in the environment.
-  const me = userInfo();
+  let me = { homedir: '/', username: String(uid) };
+  try {
+    me = userInfo();
+  } catch {
+    // No account for that uid (a folder left by a removed user): its number will do.
+  }
   process.env.HOME = me.homedir;
   process.env.USER = me.username;
   process.env.LOGNAME = me.username;
@@ -130,12 +145,22 @@ export function canOpenDir(dir) {
  * After switching to the folder's owner: the file a command reads (restore, import-rm) or writes
  * (backup --out) may be somewhere that user can't reach, such as the home folder of the person
  * who typed sudo. The line that says so, or null.
- * @param {{ command: string, rest: string[], argv: string[], out: string | undefined, cwd: string,
- *   user: string,
- *   canRead: (file: string) => boolean, canWriteIn: (dir: string) => boolean }} input
+ * @param {{ command: string, rest: string[], argv: string[], fileIndex: number | undefined,
+ *   out: string | undefined, cwd: string, user: string,
+ *   canRead: (file: string) => boolean, canWriteTo: (file: string) => boolean }} input
  * @returns {string | null}
  */
-export function fileProblem({ command, rest, argv, out, cwd, user, canRead, canWriteIn }) {
+export function fileProblem({
+  command,
+  rest,
+  argv,
+  fileIndex,
+  out,
+  cwd,
+  user,
+  canRead,
+  canWriteTo,
+}) {
   if ((command === 'restore' || command === 'import-rm') && rest.length === 1) {
     const file = path.resolve(cwd, rest[0]);
     if (canRead(file)) return null;
@@ -143,13 +168,13 @@ export function fileProblem({ command, rest, argv, out, cwd, user, canRead, canW
     return [
       `The user ${user} can't read ${file}. Copy it where it can, then use the copy:`,
       `  sudo cp -r ${shellWord(file)} /var/tmp/ && sudo chown -R ${shellWord(user)}: ${shellWord(copy)}`,
-      `  ${['sudo', 'axtime', ...argv.map((a) => (a === rest[0] ? copy : a))].map(shellWord).join(' ')}`,
+      `  ${['sudo', 'axtime', ...argv.map((a, i) => (i === fileIndex ? copy : a))].map(shellWord).join(' ')}`,
     ].join('\n');
   }
   if (command === 'backup' && out) {
-    const dir = path.dirname(path.resolve(cwd, out));
-    if (canWriteIn(dir)) return null;
-    return `The user ${user} can't write in ${dir}. Leave out --out: the backup goes to the data folder's backups folder, and sudo cp can copy it from there.`;
+    const target = path.resolve(cwd, out);
+    if (canWriteTo(target)) return null;
+    return `The user ${user} can't write ${target}. Leave out --out: the backup goes to the data folder's backups folder, and sudo cp can copy it from there.`;
   }
   return null;
 }
@@ -172,13 +197,25 @@ export function canReadFile(file) {
   }
 }
 
-/** @param {string} dir */
-export function canWriteIn(dir) {
+/**
+ * @param {string} file True when it is a file that can be written, or isn't there and its
+ * folder is there and can be written in.
+ */
+export function canWriteTo(file) {
   try {
-    accessSync(dir, constants.W_OK | constants.X_OK);
-    return true;
+    if (statSync(file).isFile()) {
+      accessSync(file, constants.W_OK);
+      return true;
+    }
+    return false;
   } catch (err) {
-    return /** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT';
+    if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'ENOENT') return false;
+  }
+  try {
+    accessSync(path.dirname(file), constants.W_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 

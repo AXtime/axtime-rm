@@ -104,6 +104,7 @@ export async function runCli(argv, io) {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
+      tokens: true,
       options: {
         'data-dir': { type: 'string' },
         service: { type: 'boolean', default: false },
@@ -168,7 +169,7 @@ export async function runCli(argv, io) {
       canOpenDir,
       canReadFile,
       cannotOpenNote,
-      canWriteIn,
+      canWriteTo,
       fileProblem,
       installedServiceDir,
       ownerOf,
@@ -186,6 +187,10 @@ export async function runCli(argv, io) {
       ownerOf,
     });
     dataDir = plan.dataDir;
+    if (plan.problem) {
+      io.err(plan.problem);
+      return 1;
+    }
     if (plan.switchTo) {
       becomeOwner(plan.switchTo);
       const { HOME, USER, LOGNAME } = process.env;
@@ -194,11 +199,13 @@ export async function runCli(argv, io) {
         command,
         rest,
         argv,
+        // Where the file argument is in argv: an option's value may be the same text.
+        fileIndex: parsed.tokens?.filter((t) => t.kind === 'positional')[1]?.index,
         out: values.out,
         cwd: io.cwd,
-        user: os.userInfo().username,
+        user: process.env.USER ?? String(plan.switchTo.uid),
         canRead: canReadFile,
-        canWriteIn,
+        canWriteTo,
       });
       if (problem) {
         io.err(problem);
