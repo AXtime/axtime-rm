@@ -6,7 +6,14 @@
 
 export { setCones } from './cones.js';
 export { QUEUE_CHECKS, QUEUE_REFUSALS, queueRefusal } from './eligibility.js';
-export { finishNext, finishRun, leftCourse, quickChange, resetFinish } from './finish.js';
+export {
+  finishFromCourse,
+  finishNext,
+  finishRun,
+  leftCourse,
+  quickChange,
+  resetFinish,
+} from './finish.js';
 export { changeTimeMoveUp, deleteRun, deleteRunKeepTimes, swapDriver } from './fix.js';
 export { queueAdd, queueAddUnknown, queueRemove, queueReorder } from './queue.js';
 export { diffRows, diffState, queuedRuns, renumber } from './state.js';

@@ -36,6 +36,7 @@ import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { openDatabase } from '../db/sqlite.js';
 import { findUsbBackup, readUsbManifest } from '../usb/drives.js';
+import { noteTimerGap } from './timerGap.js';
 
 export const BACKUP_EXT = '.axtbak';
 export const KEEP_AUTOMATIC = 14;
@@ -504,7 +505,7 @@ export function createBackupService({
           clubs: clubsIn(incoming),
         };
       },
-      { ...who, what: 'The USB backup' },
+      { ...who, what: 'The USB backup', timerGap: true },
     );
   }
 
@@ -558,12 +559,13 @@ export function createBackupService({
    * backup of what is here, swap the database and the uploads, upgrade, and undo on failure.
    * @param {(incoming: string, staged: string) => Promise<RestoredInfo | string>} prepare Puts the
    *   database at `incoming` and the uploads in `staged`; a string is the problem.
-   * @param {{ actor: string | null, source: string, what: string, stillAllowed?: () => string | null }} who
+   * @param {{ actor: string | null, source: string, what: string, stillAllowed?: () => string | null, timerGap?: boolean }} who
    *   `stillAllowed` is asked again once other requests have finished, just before the swap
    *   (the setup wizard: nobody set the install up meanwhile); a string is why not.
+   *   `timerGap` notes the cars on course for the Time Keeper to check (a USB restore, P12.10).
    * @returns {Promise<{ ok: true, manifest: RestoredInfo, before: string } | { ok: false, code: 'validation' | 'conflict', problem: string }>}
    */
-  async function restoreFrom(prepare, { actor, source, what, stillAllowed }) {
+  async function restoreFrom(prepare, { actor, source, what, stillAllowed, timerGap = false }) {
     if (restoring) return { ok: false, code: 'conflict', problem: 'A restore is already running.' };
     const known = listMigrations(migrationsDir).at(-1)?.version ?? 0;
     mkdirSync(dir, { recursive: true });
@@ -634,6 +636,14 @@ export function createBackupService({
         detail: { source, app: info.app, createdAt: info.createdAt, before: before.name },
       });
       log.info(`Restored ${source} (made ${info.createdAt} by ${info.app})`);
+      if (timerGap) {
+        // The stick trails by moments: a car may have finished unseen while the timer moved here.
+        try {
+          noteTimerGap(db, { reason: 'usb-restore', at: clock() });
+        } catch (err) {
+          log.warn('Could not note the cars on course for the Time Keeper', { err });
+        }
+      }
       return { ok: true, manifest: info, before: before.name };
     } finally {
       try {

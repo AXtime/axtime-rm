@@ -16,7 +16,7 @@ import {
   openPort as openSerialPort,
 } from './ports.js';
 import { createReplayPort } from './replay.js';
-import { applyMessage, createTimer } from './timer.js';
+import { applyMessage, createTimer, seedTimer } from './timer.js';
 
 /** @typedef {import('./framing.js').Device} Device */
 /** @typedef {import('./ports.js').PortLike} PortLike */
@@ -80,6 +80,12 @@ export const garbledHelp = (baud) =>
   `The timer is sending data that can't be read. Check that the interface chosen here matches the timer, that the timer and this computer use the same speed (${baud} baud), and the cable.`;
 export const GARBLED_HELP = garbledHelp(BAUD);
 const UNREADABLE = new Set(['malformed', 'unknown', 'disconnected']);
+/**
+ * How far a finish of a car picked up from before may be from what its start says (P12.10): the
+ * start's time was taken by the other computer's clock, which may be off a little. A timer console
+ * turned off meanwhile restarts its clock, and its times land far outside this.
+ */
+export const SEEDED_SLACK_MS = 2 * 60_000;
 
 /**
  * @param {object} deps
@@ -144,6 +150,14 @@ export function createHardwareManager({
   let timer = null;
   /** @type {{ write: (bytes: Uint8Array) => void } | null} */
   let recorder = null;
+  /**
+   * Cars on course picked up from the database by a fresh timer (P12.10): start stamp → when it
+   * started, by the clock of the computer that stored it. Their first finish is checked against
+   * this, since a timer console turned off meanwhile restarts its clock.
+   * @type {Map<string, number>}
+   */
+  const seeded = new Map();
+  let seededAt = 0;
   /** Unreadable messages since the last readable one, and whether that passed GARBLED_AFTER. */
   let unreadable = 0;
   let garbled = false;
@@ -205,6 +219,7 @@ export function createHardwareManager({
 
   /** @param {Device} device */
   function resetPipeline(device) {
+    seeded.clear();
     // A fresh timer can't finish the cars the old one had on course (a restart, new settings or
     // a replay), so they come off the Time Keeper's on-course list too.
     if (timer && timer.starts.length > 0) {
@@ -296,12 +311,93 @@ export function createHardwareManager({
    */
   function feed(message) {
     if (!timer) return;
+    const before = timer;
     const result = applyMessage(timer, message);
     let accepted = true;
-    for (const event of result.events) accepted = route(event) && accepted;
+    let dropSeeded = false;
+    for (const event of result.events) {
+      if (event.type === 'finish' && event.start !== undefined && seeded.has(event.start)) {
+        if (!seededTimeFits(event.start, event.rawMs)) {
+          dropSeeded = true;
+          note(
+            'warn',
+            `Finish ${seconds(event.rawMs)} doesn't fit the cars on course from before the switch (was the timer turned off?), so it was not used. Enter those cars' times from the timer console on the Time Keeper.`,
+          );
+          continue;
+        }
+        seeded.delete(event.start);
+      }
+      accepted = route(event, before) && accepted;
+    }
     // An unplugged timer or a reset-all forgets its cars whatever the timing service said.
     const forgets = message.kind === 'disconnected' || message.kind === 'clear';
     if (accepted || forgets) timer = result.state;
+    if (forgets) seeded.clear();
+    if (dropSeeded) dropSeededStarts();
+  }
+
+  /**
+   * Whether a finish from a car picked up from before fits: it has been on course at least since
+   * this computer picked it up, and about as long as its start says.
+   * @param {string} stamp
+   * @param {number} rawMs
+   */
+  function seededTimeFits(stamp, rawMs) {
+    const now = clock();
+    const expected = now - /** @type {number} */ (seeded.get(stamp));
+    return rawMs >= now - seededAt - 1000 && Math.abs(rawMs - expected) <= SEEDED_SLACK_MS;
+  }
+
+  /** The timer's clock doesn't match the starts from before: the cars left from then come off. */
+  function dropSeededStarts() {
+    if (!timer) return;
+    const keep = timer.starts.map((stamp) => !seeded.has(stamp));
+    const kept = (/** @type {readonly any[]} */ list) => list.filter((_, i) => keep[i] !== false);
+    timer = { ...timer, starts: kept(timer.starts), splits: timer.splits.map(kept) };
+    seeded.clear();
+    changed();
+  }
+
+  /**
+   * A fresh timer picks up the cars on course the database has for the live event (P12.10), so
+   * a car that started before a takeover, a USB restore or a restart finishes with its time and
+   * the splits it passed. Only when every one has a start stamp from the timer: a manual start
+   * has nothing to time from, and guessing could time the wrong car.
+   */
+  function seedFromCourse() {
+    seeded.clear();
+    if (!timer || pipelineEventId === null || !timing.timerCourse) return;
+    /** @type {{ at: number, stamp: string | null, splits: Record<number, number> }[]} */
+    let cars;
+    try {
+      cars = timing.timerCourse(pipelineEventId);
+    } catch (err) {
+      note('warn', `Could not read the cars on course: ${/** @type {Error} */ (err).message}`);
+      return;
+    }
+    if (cars.length === 0) return;
+    const width = cars[0].stamp?.length ?? 0;
+    const stamped = cars.every(
+      (car) => car.stamp !== null && /^\d+$/.test(car.stamp) && car.stamp.length === width,
+    );
+    const which = cars.length === 1 ? 'The car' : `The ${cars.length} cars`;
+    if (!stamped) {
+      note(
+        'warn',
+        `${which} on course from before can't be timed by the timer (not every one has a start from it). Enter their times on the Time Keeper.`,
+      );
+      return;
+    }
+    timer = seedTimer(
+      timer,
+      cars.map((car) => ({ stamp: /** @type {string} */ (car.stamp), splits: car.splits })),
+    );
+    seededAt = clock();
+    for (const car of cars) seeded.set(/** @type {string} */ (car.stamp), car.at);
+    note(
+      'info',
+      `${which} on course from before ${cars.length === 1 ? 'is' : 'are'} back on the timer, and finish with ${cars.length === 1 ? 'its time' : 'their times'} if the timer stayed on.`,
+    );
   }
 
   /**
@@ -384,9 +480,10 @@ export function createHardwareManager({
   /**
    * Sends one timing event to the timing service for the live event.
    * @param {TimingEvent} event
+   * @param {import('./timer.js').TimerState} [before] the timer before the message, to place a split
    * @returns {boolean} whether the timing service took it (or it needed nothing from it)
    */
-  function route(event) {
+  function route(event, before) {
     if (event.type === 'finish') showOnScoreboard(event.rawMs);
     if (event.type === 'battery') {
       battery = event.levels;
@@ -399,6 +496,7 @@ export function createHardwareManager({
     }
     if (event.type === 'split') {
       note('info', `Split ${event.index}: ${seconds(event.ms)}`);
+      keepSplit(event, before);
       return true;
     }
 
@@ -460,6 +558,29 @@ export function createHardwareManager({
     } catch (err) {
       note('error', `${describe(event)} failed: ${/** @type {Error} */ (err).message}`);
       return false;
+    }
+  }
+
+  /**
+   * Stores a split as it arrives (P12.10), so a computer that takes over has it. It pairs with
+   * the car at its place among the cars on course, as the timer paired it. A split that can't be
+   * stored is only logged: it still reaches the run with the finish.
+   * @param {{ index: number, ms: number }} event
+   * @param {import('./timer.js').TimerState} [before]
+   */
+  function keepSplit(event, before) {
+    const live = getLiveEvent();
+    const position = before?.splits[event.index - 1]?.length;
+    if (!live || position === undefined || !timing.split) return;
+    try {
+      timing.split(live.id, {
+        source: replaying ? 'replay' : 'hardware',
+        index: event.index,
+        rawMs: event.ms,
+        position,
+      });
+    } catch (err) {
+      note('warn', `Split ${event.index} was not stored: ${/** @type {Error} */ (err).message}`);
     }
   }
 
@@ -561,7 +682,11 @@ export function createHardwareManager({
     port = opened;
     attempt = 0;
     const typed = /** @type {Device} */ (device);
+    // A timer this computer never had (just started, taken over, restored) picks up the cars on
+    // course from the database; a reconnect starts clean, as the old timer's cars were cleared.
+    const fresh = timer === null;
     resetPipeline(typed);
+    if (fresh) seedFromCourse();
     if (current.recordRaw && createRecorder) {
       try {
         recorder = createRecorder({

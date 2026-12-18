@@ -88,6 +88,7 @@ const OPERATIONS = {
   finishNext: queue.finishNext,
   finishRun: queue.finishRun,
   leftCourse: queue.leftCourse,
+  finishFromCourse: queue.finishFromCourse,
   quickChange: queue.quickChange,
   setCones: (s, a) => queue.setCones(s, a),
   resetFinish: (s, a) => queue.resetFinish(s, a),
@@ -445,6 +446,16 @@ export function createTimingService({ db, hub, clock = Date.now }) {
         };
       }
       removedStart = { id: start.id, index, countBefore: course.length };
+    }
+    // A car caught in a timer gap (P12.10) takes its start with it when it had one; one that
+    // started while the timer was off has none to take.
+    if (name === 'finishFromCourse') {
+      const course = chrono.get(eventId).onCourse;
+      const index = /** @type {number} */ (result.courseIndex);
+      const start = course[index];
+      if (start && start.id !== null) {
+        removedStart = { id: start.id, index, countBefore: course.length };
+      }
     }
     // A reset finish puts the car back on course: the timer must put its start back too (TK-13).
     const courseBefore = chrono.get(eventId);
@@ -884,6 +895,48 @@ export function createTimingService({ db, hub, clock = Date.now }) {
       hub?.publish(eventId, STREAMS.CHRONO, EVENTS.CHRONO_STATE, chronoMessage(eventId));
       if (kind !== 'start') tellCourseListeners({ eventId, kind, countBefore, source });
       return { ok: true };
+    },
+
+    /**
+     * A split time from the timer (P12.10), kept as a timer event naming the start of the car that
+     * passed it, so a computer that takes over can give the timer back the splits each car on
+     * course had passed. `position` is that car's place among the cars on course. Nothing else
+     * changes: the split reaches the run with its finish, as before.
+     * @param {number} eventId
+     * @param {{ source: TimerSource, index: number, rawMs: number, position: number }} args
+     * @returns {{ ok: true, recorded: boolean }}
+     */
+    split(eventId, { source, index, rawMs, position }) {
+      const start = chrono.get(eventId).onCourse[position];
+      // A car the Time Keeper's list doesn't have (a manual start mixed in) can't be named.
+      if (!start || start.id === null) return { ok: true, recorded: false };
+      try {
+        db.transaction(() => {
+          chrono.record({
+            eventId,
+            source,
+            kind: 'split',
+            rawMs,
+            startId: start.id,
+            splitIndex: index,
+            at: clock(),
+          });
+        });
+      } catch (err) {
+        chrono.forget(eventId);
+        throw err;
+      }
+      return { ok: true, recorded: true };
+    },
+
+    /**
+     * The cars on course as stored, oldest first, each with its start stamp and the splits it has
+     * passed (P12.10): what a freshly started timer is given, after a takeover, a USB restore or a
+     * restart, so cars that started before can still finish.
+     * @param {number} eventId
+     */
+    timerCourse(eventId) {
+      return chrono.course(eventId);
     },
 
     /**

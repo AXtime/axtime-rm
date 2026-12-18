@@ -31,6 +31,7 @@ import QueueBlockTag from '../../components/QueueBlockTag.vue';
 import RunningClock from '../../components/RunningClock.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
+import TimerGapNotice from '../../components/TimerGapNotice.vue';
 import { useEventEntries } from '../../composables/useEventEntries.js';
 import { timerBadge } from '../../hardware.js';
 import { isQueueRefusal, queueBlock } from '../../queueCheck.js';
@@ -110,6 +111,8 @@ const runs = ref([]);
 const showAll = ref(false);
 /** Cars on course, oldest start first. */
 const onCourse = ref(/** @type {{ at: number }[]} */ ([]));
+/** Changes with the queue, so the timer-gap notice drops cars finished meanwhile (P12.10). */
+const queueKey = computed(() => queue.value.map((/** @type {{ id: number }} */ q) => q.id).join(','));
 /** The server's clock minus this device's, for the running clocks. */
 const clockOffset = ref(0);
 /** Counted runs so far, by driver (from the results stream). */
@@ -1028,6 +1031,13 @@ function saveKeys() {
         <template v-if="readOnly">Not connected. This screen isn’t updating until the connection is back.</template>
         <template v-else>Not connected. Changes are blocked until the connection is back, so nothing is typed blind.</template>
       </p>
+
+      <TimerGapNotice
+        v-if="!readOnly && event.isLive"
+        :event-id="event.id"
+        :queue-key="queueKey"
+        :disabled="offline"
+      />
 
       <div class="tk-grid">
         <section class="panel tk-queue-panel" aria-labelledby="queue-title">

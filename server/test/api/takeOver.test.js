@@ -4,6 +4,7 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { eventsRepo } from '../../src/db/repos/events.js';
+import { aParticipant } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { ENV, PASSWORD, pairedComputers, until } from '../helpers/pair.js';
 import { dumpTables } from '../helpers/replica.js';
@@ -29,6 +30,15 @@ test('take over: refused while the main computer talks, a wrong PIN writes nothi
     baud: 19200,
   });
   assert.equal(timerSet.status, 200, JSON.stringify(timerSet.body));
+  // A car on course and one waiting when the main computer stops: the timer-gap notice (P12.10).
+  const onCourseId = aParticipant(main.running.db, event.id, { carNumber: '21' });
+  const nextId = aParticipant(main.running.db, event.id, { carNumber: '22' });
+  const laterId = aParticipant(main.running.db, event.id, { carNumber: '23' });
+  for (const participantId of [onCourseId, nextId, laterId]) {
+    const added = await keeper.post(`/events/${event.id}/queue`, { participantId });
+    assert.ok(added.status < 300, JSON.stringify(added.body));
+  }
+  main.running.timing.start(event.id, { source: 'hardware', stamp: '100000', actor: null });
   await until(caughtUp, 'the first copy');
   const spareApi = apiClient(spare.url);
   const ports = await spareApi.get('/backup-computer/take-over/ports');
@@ -79,6 +89,17 @@ test('take over: refused while the main computer talks, a wrong PIN writes nothi
   const now = await stateOf(spare.url);
   assert.equal(now.role, 'primary');
   assert.equal(now.notice.kind, 'took-over');
+  // The Time Keeper is asked to check the car that was on course and the one that was next.
+  const gap = await spareApi.get(`/events/${event.id}/timer-gap`);
+  assert.equal(gap.status, 200, JSON.stringify(gap.body));
+  assert.equal(gap.body.gap.reason, 'took-over');
+  assert.deepEqual(
+    gap.body.gap.cars.map((/** @type {any} */ c) => [c.driver.carNumber, c.onCourse]),
+    [
+      ['21', true],
+      ['22', false],
+    ],
+  );
   // Signed in as the Time Keeper on the new main computer, which times.
   const queued = await spareApi.post(`/events/${event.id}/queue`, { carNumber, session: 1 });
   assert.ok(queued.status < 300, JSON.stringify(queued.body));

@@ -265,6 +265,33 @@ export function applyMessage(state, message) {
 }
 
 /**
+ * Gives a fresh timer the cars already on course (phase 12, P12.10): after a takeover, a USB
+ * restore or a restart, the timer console's clock kept running, so a car that started before can
+ * still be timed from its start stamp. Each car brings the split times it had passed, by split
+ * number; a split it hadn't reached is still to come.
+ * @param {TimerState} state
+ * @param {readonly { stamp: string, splits: Record<number, number> }[]} cars oldest first
+ * @returns {TimerState}
+ */
+export function seedTimer(state, cars) {
+  const splits = Array.from({ length: state.splitCount }, (_, i) => {
+    // Splits pair by position, so a bucket holds one entry per car up to the last car that passed
+    // this split; a car before it that missed the split holds a null, as after a reset finish.
+    const passed = cars.map((car) => car.splits[i + 1] ?? null);
+    let last = passed.length - 1;
+    while (last >= 0 && passed[last] === null) last--;
+    return passed.slice(0, last + 1);
+  });
+  return {
+    ...state,
+    starts: cars.map((car) => car.stamp),
+    splits,
+    // TLink: the start sent again after a reconnect is a duplicate, as it was before.
+    lastStartStamp: cars.at(-1)?.stamp ?? state.lastStartStamp,
+  };
+}
+
+/**
  * Forget every car on course (unplugged timer or operator reset). Battery levels and the TLink
  * duplicate-start memory stay.
  * @param {TimerState} state

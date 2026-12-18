@@ -1,0 +1,1 @@
+Backup computer and USB restore: the timer picks up the cars that were on course, with the splits they had passed, so a car that started before the switch finishes with its time; the Time Keeper opens with the cars to check against the timer console (**Enter time**, **Give a rerun**, **It's fine**) (P12.10).

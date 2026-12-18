@@ -63,6 +63,7 @@ import {
   TERM_CHECK_MS,
   takeOverOffer,
 } from './services/takeover.js';
+import { noteTimerGap } from './services/timerGap.js';
 import { createTimingService } from './services/timing.js';
 import { createUpdates, describeInstall } from './services/updates.js';
 import { createUsbBackupService } from './services/usbBackup.js';
@@ -680,6 +681,15 @@ export async function startServer({
    */
   async function takeOver(kind = 'took-over', timer) {
     const term = await becomeMain(kind, timer);
+    if (kind === 'took-over') {
+      // The timer cable moved while nobody timed: the Time Keeper checks the cars that were on
+      // course or next (P12.10). A planned hand-over happens at a break with the cars held.
+      try {
+        noteTimerGap(openDb, { reason: 'took-over', at: Date.now() });
+      } catch (err) {
+        log.warn('Could not note the cars on course for the Time Keeper', { err });
+      }
+    }
     // The old main computer hears at once, before this one's timer and senders start, so the
     // two are never both taking changes for long.
     if (kind === 'took-over') {

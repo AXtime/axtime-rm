@@ -106,3 +106,16 @@ export const RunsQuerySchema = v.object({
 });
 
 export const KeepTimesQuerySchema = v.object({ keepTimes: v.optional(v.picklist(['0', '1'])) });
+
+/**
+ * A car caught in a timer gap (P12.10): its time from the timer console, a rerun, or nothing to
+ * do ("It's fine").
+ */
+export const TimerGapSchema = v.variant(
+  'action',
+  [
+    v.object({ action: v.literal('time'), rawMs: Ms }),
+    v.object({ action: v.picklist(['rerun', 'fine'], 'Choose time, rerun or fine') }),
+  ],
+  'Choose time, rerun or fine',
+);

@@ -11,7 +11,9 @@
  * `id` is the start's timer event id, which a `remove_start` names.
  * @typedef {{ onCourse: Start[], finished: Start[] }} ChronoState
  * `finished` keeps the starts of the last few finished cars, newest last, for reset finish.
- * @typedef {{ kind: string, at: number, id?: number, stamp?: string | null, startId?: number | null }} TimerEventLike
+ * @typedef {{ kind: string, at: number, id?: number, stamp?: string | null, startId?: number | null, rawMs?: number | null, splitIndex?: number | null }} TimerEventLike
+ * @typedef {{ id: number | null, at: number, stamp: string | null, splits: Record<number, number> }} CourseCar
+ * A car on course with the split times it has passed, by split number (1 for the first).
  */
 
 /** How many finished starts reset finish can bring back. */
@@ -62,3 +64,24 @@ export function applyTimerEvent(state, event) {
 
 /** @param {readonly TimerEventLike[]} events */
 export const chronoFrom = (events) => events.reduce(applyTimerEvent, emptyChrono());
+
+/**
+ * The cars on course after these events, oldest first, each with the split times it passed
+ * (phase 12, P12.10): a `split` event names its car by the start's timer event id. A split of a car
+ * whose start was reset or removed is dropped with it; a car put back by reset finish keeps its own.
+ * @param {readonly TimerEventLike[]} events
+ * @returns {CourseCar[]}
+ */
+export function courseWithSplits(events) {
+  /** @type {Map<number, Record<number, number>>} */
+  const splits = new Map();
+  for (const e of events) {
+    if (e.kind !== 'split' || e.startId == null || e.splitIndex == null || e.rawMs == null)
+      continue;
+    splits.set(e.startId, { ...splits.get(e.startId), [e.splitIndex]: e.rawMs });
+  }
+  return chronoFrom(events).onCourse.map((start) => ({
+    ...start,
+    splits: (start.id !== null && splits.get(start.id)) || {},
+  }));
+}
