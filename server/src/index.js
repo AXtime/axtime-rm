@@ -598,7 +598,8 @@ export async function startServer({
    */
   /**
    * @param {'took-over' | 'handed-over'} [kind]
-   * @param {import('./api/standby.js').TakeOverTimer} [timer] The timer cable, moved here.
+   * @param {import('./api/standby.js').TakeOverTimer | null} [timer] The timer cable, moved here
+   *   (null: none).
    */
   async function takeOver(kind = 'took-over', timer) {
     const term = await becomeMain(kind, timer);
@@ -618,8 +619,9 @@ export async function startServer({
    * its copy or a main computer whose data needs nothing more (a copy saved as the main computer
    * is finished at the next start, never emptied).
    * @param {'took-over' | 'handed-over'} kind
-   * @param {import('./api/standby.js').TakeOverTimer} [timer] Saved as this computer's timer
-   *   settings before the role, so the timer starts with them.
+   * @param {import('./api/standby.js').TakeOverTimer | null} [timer] Saved as this computer's
+   *   timer settings before the role, so the timer starts with them; null turns its timer off
+   *   (no timer cable).
    */
   async function becomeMain(kind, timer) {
     const node = standby.node();
@@ -629,39 +631,48 @@ export async function startServer({
     }
     await follower.stop();
     copiedPush.reset();
+    const previousTimer = machineSettings.get(HARDWARE_KEY, null);
     /** @type {import('./db/repos/replicaCopy.js').CopyMeta} */
     let meta;
     try {
-      meta = promoteInPlace(openDb, { term: node.term + 1 });
+      // The timer settings are written in the promote's own transaction: if they can't be, the
+      // database is still the copy and this computer follows again.
+      meta = promoteInPlace(openDb, {
+        term: node.term + 1,
+        also: () => {
+          if (timer === undefined) return;
+          const current = /** @type {Partial<import('./hardware/manager.js').HardwareSettings>} */ (
+            previousTimer ?? {}
+          );
+          machineSettings.set(
+            HARDWARE_KEY,
+            timer === null
+              ? // No timer cable: times come from the Manual Timer, so no old port is opened.
+                { ...HARDWARE_DEFAULTS, ...current, enabled: false }
+              : {
+                  ...HARDWARE_DEFAULTS,
+                  ...current,
+                  enabled: true,
+                  port: timer.port,
+                  interface: timer.interface,
+                  baud: timer.baud,
+                },
+          );
+        },
+      });
     } catch (err) {
       // Still the backup computer: it follows again.
       followAsCopy(openDb);
       follower.start();
       throw err;
     }
-    /** @type {unknown} */
-    let previousTimer;
     try {
-      if (timer) {
-        previousTimer = machineSettings.get(HARDWARE_KEY, null);
-        const current = /** @type {Partial<import('./hardware/manager.js').HardwareSettings>} */ (
-          previousTimer ?? {}
-        );
-        machineSettings.set(HARDWARE_KEY, {
-          ...HARDWARE_DEFAULTS,
-          ...current,
-          enabled: true,
-          port: timer.port,
-          interface: timer.interface,
-          baud: timer.baud,
-        });
-      }
       return standby.becomePrimary(kind, meta.seq);
     } catch (err) {
       // The role couldn't be saved (a full disk): still a backup computer on paper, so it must
       // take no changes, and its timer settings go back to what they were. Its data is kept; at
       // the next start it is the backup computer again.
-      if (timer) {
+      if (timer !== undefined) {
         try {
           machineSettings.set(HARDWARE_KEY, previousTimer ?? {});
         } catch {

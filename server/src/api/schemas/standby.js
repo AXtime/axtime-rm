@@ -77,21 +77,24 @@ export const TakeOverSchema = v.pipe(
     password: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
     // The main computer still answers but can't time (typed TAKE OVER on the screen).
     anyway: v.optional(v.boolean()),
-    // The timer cable, moved to this computer (P12.8b); left out for no timer cable.
+    // The timer cable, moved to this computer (P12.8b); null for no timer cable (manual timing),
+    // which turns this computer's timer off; left out to keep its timer settings.
     timer: v.optional(
-      v.strictObject({
-        port: v.pipe(
-          v.string('Choose a port'),
-          v.trim(),
-          v.minLength(1, 'Choose a port'),
-          v.maxLength(200, 'That port name is too long'),
-        ),
-        interface: v.picklist(
-          DEVICES,
-          'Choose JaCircuits Chrono, JaCircuits Normal or TLink Direct',
-        ),
-        baud: v.picklist(BAUD_RATES, 'Choose a speed from the list'),
-      }),
+      v.nullable(
+        v.strictObject({
+          port: v.pipe(
+            v.string('Choose a port'),
+            v.trim(),
+            v.minLength(1, 'Choose a port'),
+            v.maxLength(200, 'That port name is too long'),
+          ),
+          interface: v.picklist(
+            DEVICES,
+            'Choose JaCircuits Chrono, JaCircuits Normal or TLink Direct',
+          ),
+          baud: v.picklist(BAUD_RATES, 'Choose a speed from the list'),
+        }),
+      ),
     ),
   }),
   v.check(

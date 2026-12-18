@@ -368,3 +368,25 @@ test('a backup computer that takes over carries on the main computer’s change 
   assert.equal(next.term, 1);
   assert.deepEqual(dumpTables(copy).clubs.length, dumpTables(db).clubs.length + 1);
 });
+
+test('a takeover whose extra step fails leaves the database the copy it was', (t) => {
+  const { db, file } = setup(t);
+  aClub(db);
+  makeCopy({ source: db, target: file, sourceInstall: 'main', now: NOW });
+  const copy = openDatabase(file, { clock: () => NOW });
+  t.after(() => copy.close());
+  copy.setReadOnly('standby');
+  assert.throws(
+    () =>
+      promoteInPlace(copy, {
+        term: 1,
+        also: () => {
+          throw new Error('disk full');
+        },
+      }),
+    /disk full/,
+  );
+  assert.ok(readCopyMeta(file), 'still a copy');
+  const triggers = copy.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'");
+  assert.equal(Number(triggers.get()?.n), 0, 'its triggers are still disarmed');
+});

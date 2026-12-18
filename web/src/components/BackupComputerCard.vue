@@ -120,7 +120,7 @@ async function handOver() {
   busy.value = true;
   try {
     await api.handOver();
-    toasts.success(`${name} is now the main computer. Move the timer cable to it.`);
+    toasts.successAfterReload(`${name} is now the main computer. Move the timer cable to it.`);
     // This computer is the backup computer now: its home page is the backup screen.
     window.location.assign('/');
   } catch (err) {

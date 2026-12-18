@@ -11,6 +11,7 @@ import { ApiError } from '../api/client.js';
 import { pickTimerPort, TAKE_OVER_WORDS } from '../backupComputer.js';
 import { BAUD_OPTIONS, INTERFACE_OPTIONS, portOptions } from '../hardware.js';
 import { useBackupComputerStore } from '../stores/backupComputer.js';
+import { useToastsStore } from '../stores/toasts.js';
 import AppDialog from './AppDialog.vue';
 import FormField from './FormField.vue';
 import SelectField from './SelectField.vue';
@@ -22,6 +23,7 @@ const props = defineProps({
 const open = defineModel('open', { type: Boolean, default: false });
 
 const backup = useBackupComputerStore();
+const toasts = useToastsStore();
 
 const mainName = computed(() => backup.peerName ?? 'the main computer');
 const heardAt = computed(() => backup.takeOver?.heardAt ?? backup.health?.heardAt ?? null);
@@ -145,16 +147,17 @@ async function submit() {
         ? { pin: pin.value.trim() }
         : { username: username.value.trim(), password: password.value }),
       ...(props.anyway ? { anyway: true } : {}),
-      ...(cable.value === 'timer'
-        ? { timer: { port: port.value, interface: iface.value, baud: Number(baud.value) } }
-        : {}),
+      // null: no timer cable, so this computer's timer is turned off.
+      timer:
+        cable.value === 'timer'
+          ? { port: port.value, interface: iface.value, baud: Number(baud.value) }
+          : null,
     });
     const live = backup.liveEvent;
     // The page loads again as the main computer's: signed in (the answer set the cookie), with
     // every control and the registration list, and sockets that no longer follow a copy.
-    window.location.assign(
-      live ? `/c/${live.clubShort}/events/${live.id}/time-keeper?took-over=1` : '/',
-    );
+    toasts.successAfterReload('This is now the main computer. Tell the starter to go.');
+    window.location.assign(live ? `/c/${live.clubShort}/events/${live.id}/time-keeper` : '/');
   } catch (err) {
     problem.value =
       err instanceof ApiError || err instanceof Error ? err.message : String(err);

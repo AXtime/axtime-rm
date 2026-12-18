@@ -43,7 +43,7 @@ const NOT_OFFERED = {
 /**
  * @typedef {object} TakeOverDeps
  * @property {() => import('../services/takeover.js').Offer} offer
- * @property {(timer?: TakeOverTimer) => Promise<{ term: number }>} takeOver
+ * @property {(timer?: TakeOverTimer | null) => Promise<{ term: number }>} takeOver
  * @property {() => Promise<TakeOverPorts>} ports The serial ports here, and the main computer's
  *   timer settings as the defaults (P12.8b).
  * @property {() => Promise<{ term: number }>} handOver

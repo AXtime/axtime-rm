@@ -5,7 +5,7 @@
      (P12.8b); while the main computer still answers, "take over anyway" stays one tap away. -->
 <script setup>
 import { CopyCheck, X } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { backupHealthLine, noticeLine, rememberBackupScreen } from '../backupComputer.js';
 import { useBackupComputerStore } from '../stores/backupComputer.js';
@@ -63,13 +63,34 @@ function openTakeOver(isAnyway) {
   dialogOpen.value = true;
 }
 
-// One beep when contact is lost, so a busy table notices.
+// One beep when contact is lost, so a busy table notices. Browsers keep sound off until someone
+// has tapped or typed on the page, so the sound is made ready at the first tap or key.
 watch(offered, (now, before) => {
   if (now && !before) beep();
 });
-function beep() {
+/** @type {AudioContext | null} */
+let audio = null;
+function readyAudio() {
   try {
-    const audio = new AudioContext();
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+  } catch {
+    // No sound here: the panel still shows.
+  }
+}
+onMounted(() => {
+  window.addEventListener('pointerdown', readyAudio, { once: true });
+  window.addEventListener('keydown', readyAudio, { once: true });
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', readyAudio);
+  window.removeEventListener('keydown', readyAudio);
+  audio?.close().catch(() => {});
+});
+function beep() {
+  readyAudio();
+  if (!audio) return;
+  try {
     const tone = audio.createOscillator();
     const gain = audio.createGain();
     tone.frequency.value = 880;
@@ -77,7 +98,6 @@ function beep() {
     tone.connect(gain).connect(audio.destination);
     tone.start();
     tone.stop(audio.currentTime + 0.25);
-    tone.onended = () => audio.close();
   } catch {
     // No sound here: the panel still shows.
   }

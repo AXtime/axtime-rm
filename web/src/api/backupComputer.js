@@ -45,7 +45,7 @@ export const getTakeOverPorts = () => get('/backup-computer/take-over/ports');
 
 /**
  * @param {{ pin?: string, username?: string, password?: string, anyway?: boolean,
- *   timer?: { port: string, interface: string, baud: number } }} body
+ *   timer?: { port: string, interface: string, baud: number } | null }} body
  * @returns {Promise<{ term: number, me: import('./auth.js').Me }>}
  */
 export const takeOver = (body) => post('/backup-computer/take-over', body);
