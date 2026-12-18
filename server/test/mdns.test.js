@@ -288,7 +288,7 @@ test('startMdns update: the backup computer gives up axtime.local with a goodbye
   assert.equal(responder.host(), 'axtime-standby.local');
   const [bye, hello] = mdns.sent.slice(1).map((m) => /** @type {any} */ (m[0]));
   assert.deepEqual(bye.answers, [
-    { name: 'axtime.local', type: 'A', class: 'IN', ttl: 0, flush: true, data: '192.168.4.20' },
+    { name: 'axtime.local', type: 'A', class: 'IN', ttl: 0, data: '192.168.4.20' },
   ]);
   assert.equal(hello.answers[3].name, 'axtime-standby.local');
   assert.ok(hello.answers.every((/** @type {any} */ r) => r.ttl <= 120 && r.ttl > 0));

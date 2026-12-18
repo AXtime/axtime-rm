@@ -298,7 +298,9 @@ export async function startMdns({
           try {
             mdns.respond(
               /** @type {any} */ ({
-                answers: [{ name: host, type: 'A', class: 'IN', ttl: 0, flush: true, data: ip }],
+                // No cache-flush bit: that would also drop the address the other computer
+                // announced for the name (RFC 6762 §10.2); TTL 0 removes only ours.
+                answers: [{ name: host, type: 'A', class: 'IN', ttl: 0, data: ip }],
               }),
             );
           } catch (err) {

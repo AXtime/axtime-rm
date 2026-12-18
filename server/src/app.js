@@ -100,15 +100,39 @@ export const DEFAULT_WEB_DIST = fileURLToPath(new URL('../../web/dist', import.m
 
 // Only our own origin. 'self' covers same-origin WebSocket connections for socket.io. data: images
 // cover small inline SVG/PNG assets that Vite inlines. No outside host is ever allowed (offline rule).
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "img-src 'self' data:",
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'self'",
-].join('; ');
+// A paired computer's pages may also ask its partner, always on the local network (pairing
+// refuses anything else), whether it took over (phase 12, P12.9).
+/** @param {string[]} [peerOrigins] */
+export function contentSecurityPolicy(peerOrigins = []) {
+  return [
+    "default-src 'self'",
+    "img-src 'self' data:",
+    ["connect-src 'self'", ...peerOrigins].join(' '),
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+  ].join('; ');
+}
+
+/**
+ * The partners' origins (`http://host:port`), for the CSP and CORS.
+ * @param {() => { url: string }[]} [getPeers]
+ * @returns {string[]}
+ */
+export function peerOrigins(getPeers) {
+  if (!getPeers) return [];
+  /** @type {string[]} */
+  const origins = [];
+  for (const peer of getPeers()) {
+    try {
+      origins.push(new URL(peer.url).origin);
+    } catch {
+      // Not a URL: never added to a header.
+    }
+  }
+  return origins;
+}
 
 /**
  * Build the Express app. It does not listen; `index.js` (or a test) does that.
@@ -266,7 +290,7 @@ export function createApp({
   // Only a proxy on this computer is believed (Caddy in front of a public demo).
   app.set('trust proxy', trustProxy ? 'loopback' : false);
 
-  app.use(securityHeaders);
+  app.use(securityHeaders(getPeers));
   app.use(compression());
   app.use((req, res, next) => {
     const start = performance.now();
@@ -286,7 +310,8 @@ export function createApp({
   const connect =
     connectInfo ??
     (db ? createConnectInfo({ db, version, sync, liveEnabled, publicDemo, hardware }) : null);
-  if (connect) api.use(connectRouter({ connectInfo: connect }));
+  if (connect)
+    api.use(connectRouter({ connectInfo: connect, peerOrigins: () => peerOrigins(getPeers) }));
   // While a restore swaps the database, everything else waits (health still answers). Requests
   // that change data are counted, so a restore waits for those already running instead of
   // letting them write into the restored database.
@@ -536,16 +561,21 @@ function mountWebApp(app, webDist) {
 }
 
 /**
- * @param {import('express').Request} _req
- * @param {import('express').Response} res
- * @param {import('express').NextFunction} next
+ * @param {() => { url: string }[]} [getPeers]
+ * @returns {import('express').RequestHandler}
  */
-function securityHeaders(_req, res, next) {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
-  next();
+function securityHeaders(getPeers) {
+  return (
+    /** @type {import('express').Request} */ _req,
+    /** @type {import('express').Response} */ res,
+    /** @type {import('express').NextFunction} */ next,
+  ) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Content-Security-Policy', contentSecurityPolicy(peerOrigins(getPeers)));
+    next();
+  };
 }
 
 /**

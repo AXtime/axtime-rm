@@ -8,9 +8,19 @@ test('devices follow: role, term and peers to anyone, and a handoff pass signs i
   const { main, spare, keeper, caughtUp } = await pairedComputers(t);
   await until(caughtUp, 'the first copy');
 
-  // Anyone (any page, any origin) can ask which computer is in charge.
-  const connect = await fetch(`${main.url}/api/v1/connect`);
-  assert.equal(connect.headers.get('access-control-allow-origin'), '*');
+  // Anyone can ask which computer is in charge; from a browser, the partner's pages may read it.
+  const connect = await fetch(`${main.url}/api/v1/connect`, { headers: { origin: spare.url } });
+  assert.equal(connect.headers.get('access-control-allow-origin'), spare.url);
+  const elsewhere = await fetch(`${main.url}/api/v1/connect`, {
+    headers: { origin: 'http://example.test' },
+  });
+  assert.equal(elsewhere.headers.get('access-control-allow-origin'), null);
+  // The partner's pages may ask it (CSP).
+  const page = await fetch(`${main.url}/`);
+  assert.match(
+    page.headers.get('content-security-policy') ?? '',
+    new RegExp(`connect-src 'self' ${spare.url}`),
+  );
   const info = /** @type {any} */ (await connect.json());
   assert.equal(info.role, 'primary');
   assert.equal(info.term, 0);

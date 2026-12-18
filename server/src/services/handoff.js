@@ -135,8 +135,7 @@ export function createHandoff({ db, standby, clock = Date.now }) {
       if (used.has(body.n)) return { problem: 'That sign-in pass was already used.' };
       const row = sessionsRepo(db).get(body.s);
       if (!row || endOf(row) <= now) return { problem: 'That sign-in has ended. Please sign in.' };
-      used.set(body.n, body.e);
-      return sessionStore(db).create({
+      const made = sessionStore(db).create({
         userId: row.userId,
         role: row.role,
         clubId: row.clubId,
@@ -145,6 +144,9 @@ export function createHandoff({ db, standby, clock = Date.now }) {
         expiresAt: endOf(row),
         userAgent,
       });
+      // Only once signing in worked, so a failed try (a database still switching) can be retried.
+      used.set(body.n, body.e);
+      return made;
     },
   };
 }
