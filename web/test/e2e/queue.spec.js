@@ -76,6 +76,17 @@ test('car queuer: a volunteer queues cars by number, name and keyboard, and fixe
   const pad = q.getByTestId('pad');
   const toasts = q.getByTestId('toasts');
 
+  // The number pad: two rows of six on a phone held upright (0 beside 9), a phone keypad in the
+  // side column (0 under 8). Return waits for something to queue.
+  const key = (/** @type {string} */ name) => pad.getByRole('button', { name, exact: true });
+  const nine = await key('9').boundingBox();
+  const zero = await key('0').boundingBox();
+  const eight = await key('8').boundingBox();
+  if (!nine || !zero || !eight) throw new Error('no keys');
+  if (phone) expect(Math.abs(zero.y - nine.y)).toBeLessThan(2);
+  else expect(Math.abs(zero.x - eight.x)).toBeLessThan(2);
+  await expect(key('Queue this car')).toBeDisabled();
+
   // 7 is the only car starting with 7: queued at once, and Undo takes it back out.
   await pad.getByRole('button', { name: '7', exact: true }).click();
   await expect(queue.locator('[data-car="7"]')).toBeVisible();
@@ -84,16 +95,29 @@ test('car queuer: a volunteer queues cars by number, name and keyboard, and fixe
   await pad.getByRole('button', { name: '7', exact: true }).click();
   await expect(queue.locator('[data-car="7"]')).toBeVisible();
 
-  // 5 also starts 51, so both are shown; tap 51.
-  await pad.getByRole('button', { name: '5', exact: true }).click();
+  // 5 also starts 51, so both are shown. Return queues the one that is exactly 5 (a tap picks
+  // either); Delete takes a mistyped digit back first.
   const matches = q.getByTestId('matches');
+  await key('5').click();
+  await key('8').click();
+  await key('Delete last').click();
+  await expect(q.getByTestId('typed')).toHaveText('5');
+  await expect(matches.getByRole('button')).toHaveCount(2);
+  await key('Queue this car').click();
+  await expect(queue.locator('[data-car="5"]')).toBeVisible();
+  await queue.getByRole('button', { name: 'Take #5 out of the queue' }).click();
+  await q.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(queue.locator('[data-car="5"]')).toHaveCount(0);
+
+  // Again, and tap 51.
+  await key('5').click();
   await expect(matches.getByRole('button')).toHaveCount(2);
   await matches.getByRole('button', { name: /Blake/ }).click();
   await expect(queue.locator('li.row')).toHaveCount(2);
   await expect(matches.getByRole('button')).toHaveCount(0);
 
   // Name search on the letter pad.
-  await pad.getByRole('button', { name: 'abc' }).click();
+  await q.getByRole('button', { name: 'Search by name or class' }).click();
   await pad.getByRole('button', { name: 'D', exact: true }).click();
   await pad.getByRole('button', { name: 'A', exact: true }).click();
   await matches.getByRole('button', { name: /Dana/ }).click();
@@ -138,6 +162,46 @@ test('car queuer: a volunteer queues cars by number, name and keyboard, and fixe
   await q.mouse.move(to.x + 30, to.y + to.height / 2, { steps: 8 });
   await q.mouse.up();
   await expect(queue.locator('li.row').first()).toHaveAttribute('data-car', lastCar ?? '');
+
+  // The back of the line on top, kept on this device: the order flips, and so do the arrows.
+  const lineRows = q.getByTestId('queue-line').locator('li.row');
+  const front = await lineRows.first().getAttribute('data-car');
+  const back = await lineRows.last().getAttribute('data-car');
+  await q.getByTestId('queue-order').selectOption('back');
+  await expect(lineRows.first()).toHaveAttribute('data-car', back ?? '');
+  await expect(lineRows.last()).toContainText('Next');
+  await q.reload();
+  await expect(q.getByTestId('queue-order')).toHaveValue('back');
+  await expect(lineRows.first()).toHaveAttribute('data-car', back ?? '');
+  await expect(queue.getByRole('button', { name: `Move #${back} up` })).toBeDisabled();
+  await expect(queue.getByRole('button', { name: `Move #${front} down` })).toBeDisabled();
+  // Up the screen is toward the back now: the front car moves one place back.
+  await queue.getByRole('button', { name: `Move #${front} up` }).click();
+  await expect(lineRows.last()).not.toHaveAttribute('data-car', front ?? '');
+  await expect(lineRows.nth(2)).toHaveAttribute('data-car', front ?? '');
+  await q.getByTestId('queue-order').selectOption('front');
+  await expect(lineRows.first()).not.toHaveAttribute('data-car', front ?? '');
+
+  // A start: the front car leaves the line for On course, under it, and the next car is Next.
+  const onCourseRows = q.getByTestId('queue-on-course').locator('li.row');
+  await expect(onCourseRows).toHaveCount(0);
+  const leaving = await lineRows.first().getAttribute('data-car');
+  await api.post(`/api/v1/events/${event.id}/start`, { data: {} });
+  await expect(onCourseRows).toHaveCount(1);
+  await expect(onCourseRows.first()).toHaveAttribute('data-car', leaving ?? '');
+  await expect(onCourseRows.first()).toContainText('On course');
+  await expect(lineRows).toHaveCount(3);
+  await expect(lineRows.first()).toContainText('Next');
+  await expect(q.getByTestId('cq-on-course')).toContainText('1 on course');
+  // The start line is now right behind the car on course: a car queued there is next, not on
+  // course (it would take that car's finish).
+  await q.locator('body').click({ position: { x: 1, y: 1 } });
+  for (let i = 0; i < 4; i++) await q.keyboard.press('ArrowUp');
+  await expect(q.getByTestId('insert-at')).toContainText('Start line');
+  await q.keyboard.press('8');
+  await expect(lineRows.first()).toHaveAttribute('data-car', '8');
+  await expect(onCourseRows).toHaveCount(1);
+  await expect(onCourseRows.first()).toHaveAttribute('data-car', leaving ?? '');
 
   // From half a laptop up the console fits the window; only its panels scroll.
   if (!phone) {

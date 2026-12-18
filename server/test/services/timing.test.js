@@ -571,3 +571,24 @@ test('reset finish after a car left the course undoes the real finish, not the D
     ],
   );
 });
+
+test('a car queued at the front goes behind the cars on course, which keep their finishes', (t) => {
+  const { db, event, ids, timing, who, tick, ok } = setup(t);
+  ok(timing.apply(event.id, 'queueAdd', { carNumber: '1', session: 1 }, who));
+  ok(timing.apply(event.id, 'queueAdd', { carNumber: '2', session: 1 }, who));
+  ok(timing.start(event.id, { source: 'manual', actor: 'starter' }));
+  // Car 1 is on course: the front of the line is between it and car 2.
+  ok(timing.apply(event.id, 'queueAdd', { carNumber: '3', session: 1, afterRunId: 0 }, who));
+  const queued = runsRepo(db)
+    .listByEvent(event.id)
+    .filter((r) => r.status === 'Q')
+    .sort((a, b) => a.runNumber - b.runNumber)
+    .map((r) => r.participantId);
+  assert.deepEqual(queued, [ids.ada, ids.cy, ids.bea]);
+  tick(45_000);
+  ok(timing.apply(event.id, 'finishNext', {}, { ...who, source: 'manual' }));
+  const ada = runsRepo(db)
+    .listByEvent(event.id)
+    .find((r) => r.participantId === ids.ada);
+  assert.equal(ada?.rawMs, 45_000, 'the finish goes to the car that started');
+});

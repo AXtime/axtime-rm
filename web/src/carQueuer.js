@@ -124,32 +124,39 @@ export function matchesFor(entries, queue, text) {
 }
 
 /**
- * The places a new car can go, in queue order: the start line, after each car but the last, and
- * last in line (which is also "after the last car").
+ * The places a new car can go, in queue order: the start line, after each car in line but the
+ * last, and last in line (which is also "after the last car"). Cars on course are at the front of
+ * the queue, and a new car never goes in among or ahead of them: the next finish would be given to
+ * it. The start line (0) is right behind them; the server places it, so it can't race a start.
  * @param {readonly QueueItem[]} queue
+ * @param {number} [onCourseCount] How many cars at the front of the queue are on course.
  * @returns {{ at: InsertAt, label: string }[]}
  */
-export function insertionOptions(queue) {
+export function insertionOptions(queue, onCourseCount = 0) {
+  const { line } = splitQueue(queue, onCourseCount);
   return [
     { at: 0, label: 'Start line' },
-    ...queue.slice(0, -1).map((q) => ({ at: q.id, label: `After #${q.driver.carNumber}` })),
+    ...line.slice(0, -1).map((q) => ({ at: q.id, label: `After #${q.driver.carNumber}` })),
     { at: null, label: 'Last in line' },
   ];
 }
 
 /**
  * The insertion point still makes sense after the queue changed: a car that left the queue (or is
- * now last) falls back to last in line. A car this screen just added (`pending`) may not be in the
- * live queue yet, because the HTTP answer can beat the stream update; it stays the anchor.
+ * now last) falls back to last in line, and a car that has started makes it the start line. A car
+ * this screen just added (`pending`) may not be in the live queue yet, because the HTTP answer can
+ * beat the stream update; it stays the anchor.
  * @param {readonly QueueItem[]} queue
  * @param {InsertAt} at
  * @param {ReadonlySet<number>} [pending] Run ids added here that the queue stream hasn't shown yet.
+ * @param {number} [onCourseCount]
  * @returns {InsertAt}
  */
-export function keepInsertion(queue, at, pending) {
+export function keepInsertion(queue, at, pending, onCourseCount = 0) {
   if (at === null || at === 0) return at;
   if (pending?.has(at) && !queue.some((q) => q.id === at)) return at;
-  return insertionOptions(queue).some((o) => o.at === at) ? at : null;
+  if (splitQueue(queue, onCourseCount).onCourse.some((q) => q.id === at)) return 0;
+  return insertionOptions(queue, onCourseCount).some((o) => o.at === at) ? at : null;
 }
 
 /**
@@ -170,11 +177,14 @@ export function textAfterAdd(current, submitted) {
  * @param {readonly QueueItem[]} queue
  * @param {InsertAt} at
  * @param {-1 | 1} delta
+ * @param {number} [onCourseCount]
  * @returns {InsertAt}
  */
-export function moveInsertion(queue, at, delta) {
-  const options = insertionOptions(queue);
-  const index = options.findIndex((o) => o.at === keepInsertion(queue, at));
+export function moveInsertion(queue, at, delta, onCourseCount = 0) {
+  const options = insertionOptions(queue, onCourseCount);
+  const index = options.findIndex(
+    (o) => o.at === keepInsertion(queue, at, undefined, onCourseCount),
+  );
   const next = Math.min(options.length - 1, Math.max(0, index + delta));
   return options[next].at;
 }
@@ -253,4 +263,93 @@ export function keyAction(event) {
     default:
       return null;
   }
+}
+
+/**
+ * The driver Return (the pad's key or Enter) queues: the one driver with exactly that car number,
+ * or else the only driver matching at all. `null` when it's anyone's guess, so a queuer pressing
+ * Return after "1" with cars 12 and 15 waiting queues nobody (as the iOS app does).
+ * @template {{ carNumber: string }} T
+ * @param {readonly T[]} matches
+ * @param {string} text
+ * @returns {T | null}
+ */
+export function returnMatch(matches, text) {
+  const q = text.trim().toLowerCase();
+  if (!q) return null;
+  const exact = matches.filter((m) => m.carNumber.toLowerCase() === q);
+  if (exact.length === 1) return exact[0];
+  return exact.length === 0 && matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * Which end of the line is at the top of the screen. Some queuers stand at the grid's exit and
+ * watch the front; others stand where cars join and watch the back (Chris, 2026-12-17). Kept per
+ * device, like the iOS app's choice.
+ * @typedef {'front' | 'back'} QueueOrder
+ */
+
+/** Where this device keeps its line order. */
+export const ORDER_KEY = 'axtime.carQueuer.order';
+
+/**
+ * A stored line order, or the front on top (as RM keeps the queue) for anything else.
+ * @param {unknown} value
+ * @returns {QueueOrder}
+ */
+export const asOrder = (value) => (value === 'back' ? 'back' : 'front');
+
+/**
+ * A list in screen order: as it is with the front on top, reversed with the back on top.
+ * @template T
+ * @param {readonly T[]} list
+ * @param {QueueOrder} order
+ * @returns {T[]}
+ */
+export const shownAs = (list, order) => (order === 'back' ? [...list].reverse() : [...list]);
+
+/**
+ * A move up (`-1`) or down (`+1`) the screen as a move in the queue: toward the start line is up
+ * with the front on top, down with the back on top. The arrow keys and buttons follow the screen.
+ * @param {-1 | 1} delta
+ * @param {QueueOrder} order
+ * @returns {-1 | 1}
+ */
+export const queueDelta = (delta, order) =>
+  order === 'back' ? /** @type {-1 | 1} */ (-delta) : delta;
+
+/**
+ * The queue split into the cars on course (its front, oldest start first) and the line behind
+ * them, the part the car queuer manages.
+ * @template T
+ * @param {readonly T[]} queue
+ * @param {number} onCourseCount
+ * @returns {{ onCourse: T[], line: T[] }}
+ */
+export function splitQueue(queue, onCourseCount) {
+  const n = Math.max(0, Math.min(onCourseCount, queue.length));
+  return { onCourse: queue.slice(0, n), line: queue.slice(n) };
+}
+
+/**
+ * Where the "New cars go here" marker sits among the line's rows as shown: before the row at the
+ * returned index (the number of rows equals "after the last row"). The start line and "after a
+ * car on course" both show at the front of the line; -1 hides it.
+ * @param {readonly QueueItem[]} queue
+ * @param {number} onCourseCount
+ * @param {InsertAt} at
+ * @param {QueueOrder} order
+ * @returns {number}
+ */
+export function markerIndex(queue, onCourseCount, at, order) {
+  const { onCourse, line } = splitQueue(queue, onCourseCount);
+  let ahead = line.length;
+  if (at === 0) ahead = 0;
+  else if (at !== null) {
+    const index = queue.findIndex((q) => q.id === at);
+    // A car added here that the queue stream hasn't shown yet: no place to point at for now.
+    if (index < 0) return -1;
+    ahead = Math.max(0, index + 1 - onCourse.length);
+  }
+  return order === 'back' ? line.length - ahead : ahead;
 }
