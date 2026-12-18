@@ -15,6 +15,7 @@ export const PROTOCOL = 1;
  * @property {string} locationName
  * @property {number} sessions
  * @property {number} currentSession
+ * @property {number | null} currentRunGroupId
  * @property {number} conePenaltyMs
  * @property {number} maxRunsPerDriver
  */
@@ -30,10 +31,15 @@ export const PROTOCOL = 1;
  */
 
 /**
- * @param {WireEventInput} event
- * @param {{ seasonName: string, runGroups: readonly { id: number, name: string, color: string, label: string }[], multiDay?: WireMultiDay | null }} extra
+ * A message to everyone at the event or to one run group (iOS plan A6).
+ * @typedef {{ id: number, text: string, runGroupId: number | null, at: number, showUntil: number }} WireAnnouncement
  */
-export function eventData(event, { seasonName, runGroups, multiDay = null }) {
+
+/**
+ * @param {WireEventInput} event
+ * @param {{ seasonName: string, runGroups: readonly { id: number, name: string, color: string, label: string }[], announcements?: readonly WireAnnouncement[], multiDay?: WireMultiDay | null }} extra
+ */
+export function eventData(event, { seasonName, runGroups, announcements = [], multiDay = null }) {
   return {
     name: event.name,
     date: event.date,
@@ -44,7 +50,15 @@ export function eventData(event, { seasonName, runGroups, multiDay = null }) {
     maxRunsPerDriver: event.maxRunsPerDriver,
     sessions: event.sessions,
     currentSession: event.currentSession,
+    currentRunGroupId: event.currentRunGroupId,
     runGroups: runGroups.map((g) => ({ id: g.id, name: g.name, color: g.color, label: g.label })),
+    announcements: announcements.map((a) => ({
+      id: a.id,
+      text: a.text,
+      runGroupId: a.runGroupId,
+      at: a.at,
+      showUntil: a.showUntil,
+    })),
     multiDay: multiDay && {
       name: multiDay.name,
       dayNumber: multiDay.dayNumber,

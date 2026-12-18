@@ -7,6 +7,7 @@
 // covered. The sender (P10.3) does the HTTP. See conversion/sync-protocol.md.
 
 import { randomUUID } from 'node:crypto';
+import { announcementsRepo } from '../db/repos/announcements.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventStatsRepo } from '../db/repos/eventStats.js';
 import { eventsRepo } from '../db/repos/events.js';
@@ -108,6 +109,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
   const events = eventsRepo(db);
   const seasons = seasonsRepo(db);
   const runGroups = runGroupsRepo(db);
+  const announcements = announcementsRepo(db);
   const participants = participantsRepo(db);
   const runs = runsRepo(db);
   const stats = eventStatsRepo(db);
@@ -161,6 +163,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     return eventData(event, {
       seasonName: String(seasons.getById(event.seasonId)?.year ?? ''),
       runGroups: runGroups.list(event.id),
+      announcements: announcements.listByEvent(event.id),
       multiDay: group && {
         name: group.name,
         dayNumber: event.dayNumber,

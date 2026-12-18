@@ -94,6 +94,8 @@ test('a public demo refuses photo uploads and the demo controls, but shows the d
   for (const [method, path] of /** @type {const} */ ([
     ['post', `/events/${event.id}/photos`],
     ['post', `/events/${event.id}/photo-sessions`],
+    ['post', `/events/${event.id}/announcements`],
+    ['del', '/announcements/1'],
     ['put', '/demo/timer'],
     ['post', '/demo/refresh'],
     ['del', '/demo'],
@@ -101,6 +103,7 @@ test('a public demo refuses photo uploads and the demo controls, but shows the d
     const res = await api[method](path, {});
     assert.equal(res.status, 403, `${method} ${path}`);
     assert.equal(res.body.error.code, 'forbidden');
+    assert.match(res.body.error.message, /public demo/);
   }
   assert.equal((await api.get('/demo')).status, 200);
 });

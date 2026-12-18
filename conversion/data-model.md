@@ -382,5 +382,8 @@ Cached combined results on `participants`, filled on day 2 and later of a multi-
 ## Migration 016 — multi-day live sync (Phase 14, P14.7)
 Recreates `sync_participants_update` with the combined columns of migration 015, and adds triggers that queue a published day's `event` row when its multi-day link or day number changes, when the multi-day name or rules change, and when another day of it is published or paused (the row names every day's live id).
 
+## Migration 027 — announcements (iOS plan A6)
+`announcements`: a message to everyone at an event (`run_group_id` null) or one run group, with `at` and `show_until` (screens stop showing it then). Deleting the run group deletes its messages. Triggers queue the event's `event` row for live.axti.me when one is added or removed, and when `events.current_run_group_id` changes. Recordings leave the table empty: the text may name people.
+
 ## Sizing
 A busy club season is about 15 events × 150 drivers × 8 runs, which is 18,000 runs a year. Ten years is under 200,000 rows in `runs`, a database of tens of MB. SQLite handles this trivially, and re-ranking one event (≤ 300 participants, ≤ 3,000 runs) takes single-digit milliseconds.

@@ -42,6 +42,7 @@ export const RECORDING_TABLES = Object.freeze({
   worker_checkins: 'trim',
   settings: 'trim',
 
+  announcements: 'empty',
   audit_log: 'empty',
   event_worker_pins: 'empty',
   sessions: 'empty',

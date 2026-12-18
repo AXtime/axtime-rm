@@ -4,6 +4,7 @@ import { actorOf, parseClient, plainIp } from '../api/activity.js';
 import { authResolver } from '../auth/middleware.js';
 import { can } from '../auth/permissions.js';
 import { limitsOf } from '../auth/rateLimit.js';
+import { announcementsRepo } from '../db/repos/announcements.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { eventPhotoViews } from '../services/photoViews.js';
 import { EVENTS, STREAMS } from './events.js';
@@ -33,6 +34,7 @@ import { regSnapshotOf } from './snapshots.js';
 function streamDefs(db, timing) {
   const regSnapshot = regSnapshotOf(db);
   const photoViews = eventPhotoViews(db);
+  const announcements = announcementsRepo(db);
   return {
     // Registration has contact-free but still private details (paid, notes), so it needs one of
     // the registration-table permissions.
@@ -48,6 +50,16 @@ function streamDefs(db, timing) {
       isPublic: true,
       initEvent: EVENTS.PHOTOS_INIT,
       snapshot: (eventId) => photoViews.publicList(eventId),
+    },
+    // Messages to everyone at the event (iOS plan A6).
+    [STREAMS.ANNOUNCEMENTS]: {
+      permissions: [],
+      isPublic: true,
+      initEvent: EVENTS.ANNOUNCEMENTS_INIT,
+      snapshot: (eventId) => ({
+        items: announcements.listByEvent(eventId),
+        serverTime: db.clock(),
+      }),
     },
     [STREAMS.PHOTO_REVIEW]: {
       permissions: ['photos.moderate'],

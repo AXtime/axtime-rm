@@ -50,6 +50,12 @@ export const PUBLIC_DEMO_REFUSED = Object.freeze([
     path: /^\/members\/[^/]+\/(car-photos|car-photo)(\/.*)?$/,
     message: 'Photos can only be looked at on this public demo.',
   },
+  // Its Time Keeper PIN is public: nobody puts their own words on everyone's screens.
+  {
+    method: '*',
+    path: /^\/(events\/[^/]+\/)?announcements(\/.*)?$/,
+    message: 'Announcements are off on this public demo.',
+  },
   {
     method: '*',
     path: /^\/demo(\/.*)?$/,

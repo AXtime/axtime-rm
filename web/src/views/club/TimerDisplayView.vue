@@ -8,6 +8,7 @@
 <script setup>
 import { Maximize } from '@lucide/vue';
 import { computed, ref } from 'vue';
+import AnnouncementBanner from '../../components/AnnouncementBanner.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
 import { useCourse } from '../../composables/useCourse.js';
@@ -59,6 +60,9 @@ function fullScreen() {
         <button class="btn" type="button" @click="fullScreen"><Maximize :size="18" aria-hidden="true" /> Full screen</button>
       </div>
       <p v-if="status !== 'connected'" class="alert" role="status">Reconnecting…</p>
+
+      <!-- Here and not in the layout, which full screen hides. -->
+      <AnnouncementBanner on-display />
 
       <div class="last" data-testid="timer-last" aria-live="polite">
         <template v-if="last">
