@@ -12,11 +12,7 @@ import { defaultDataDir } from './dataDir.js';
 import { ACTIVITY_DB_FILE_NAME, openActivityDatabase } from './db/activity.js';
 import { replaceDatabase } from './db/backup.js';
 import { changeLogOf } from './db/changeLog.js';
-import {
-  schemaVersion as currentSchema,
-  listMigrations,
-  MigrationError,
-} from './db/migrate.js';
+import { schemaVersion as currentSchema, listMigrations, MigrationError } from './db/migrate.js';
 import { followAsCopy, migrateCopyAware, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
 import { eventsRepo } from './db/repos/events.js';
