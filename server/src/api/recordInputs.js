@@ -159,6 +159,9 @@ export const NOT_RECORDED_ROUTES = Object.freeze([
   'DELETE /events/:id',
   'POST /events/:id/course-map',
   'DELETE /events/:id/course-map',
+  // Free text that may name people, and no result depends on it.
+  'POST /events/:id/announcements',
+  'DELETE /announcements/:id',
   'POST /events/:id/photos',
   'POST /events/:id/photos/approve',
   'POST /events/:id/photo-blocks',

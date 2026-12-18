@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import compression from 'compression';
 import express from 'express';
 import { activityRouter, activityUnavailable, captureActivity } from './api/activity.js';
+import { announcementsRouter } from './api/announcements.js';
 import { authRouter } from './api/auth.js';
 import { backupsRouter } from './api/backups.js';
 import { classRunGroupsRouter } from './api/classRunGroups.js';
@@ -345,11 +346,12 @@ export function createApp({
     api.use(seasonsRouter({ db, timing }));
     api.use(standingsRouter({ db }));
     api.use(membersRouter({ db }));
-    api.use(eventsRouter({ db, uploadsDir, timing, photoFiles }));
+    api.use(eventsRouter({ db, hub, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing, photoFiles }));
     api.use(exportsRouter({ db, clock }));
     api.use(participantsRouter({ db, hub, timing, photoFiles }));
     if (photoFiles) api.use(photosRouter({ db, hub, files: photoFiles, loginLimit }));
+    api.use(announcementsRouter({ db, hub }));
     api.use(classRunGroupsRouter({ db, hub, timing }));
     api.use(
       workersRouter({

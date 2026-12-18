@@ -86,6 +86,8 @@ const AUDIT_ACTIONS = {
   'event.session': 'Changed the session',
   'event.live': 'Made the event live',
   'event.live.end': 'Ended live',
+  'announcement.create': 'Made an announcement',
+  'announcement.delete': 'Removed an announcement',
   'participant.create': 'Registered a driver',
   'participant.update': 'Changed a driver',
   'participant.delete': 'Removed a driver',

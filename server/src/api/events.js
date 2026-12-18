@@ -14,6 +14,7 @@ import { runGroupsRepo } from '../db/repos/runGroups.js';
 import { seasonsRepo } from '../db/repos/seasons.js';
 import { sessionsRepo } from '../db/repos/sessions.js';
 import { clubQueueCheck } from '../domain/queue/eligibility.js';
+import { announcementsPublisher } from '../services/announcements.js';
 import { createCombiner } from '../services/combined.js';
 import { SETTLED } from '../services/timing.js';
 import { HttpError } from './errors.js';
@@ -65,6 +66,7 @@ const COURSE_MAP_TYPES = [
  *
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
+ * @param {import('../realtime/hub.js').Hub} deps.hub
  * @param {string} deps.uploadsDir Folder for uploaded files, inside the data folder.
  * @param {{ publishResults: (eventId: number) => void, recombine: (multiDayId: number) => unknown }} [deps.timing]
  *   Refreshes public results viewers after a run group change (they show group names and colors),
@@ -73,7 +75,7 @@ const COURSE_MAP_TYPES = [
  *   event's photo files go with it (phase-13).
  * @returns {import('express').Router}
  */
-export function eventsRouter({ db, uploadsDir, timing, photoFiles }) {
+export function eventsRouter({ db, hub, uploadsDir, timing, photoFiles }) {
   const router = Router();
   const clubs = clubsRepo(db);
   const seasons = seasonsRepo(db);
@@ -84,6 +86,7 @@ export function eventsRouter({ db, uploadsDir, timing, photoFiles }) {
   const participants = participantsRepo(db);
   const multiDay = multiDayRepo(db);
   const combiner = createCombiner({ db });
+  const publishAnnouncements = announcementsPublisher({ db, hub });
 
   /** @param {import('express').Request} req */
   const actorOf = (req) => {
@@ -282,6 +285,8 @@ export function eventsRouter({ db, uploadsDir, timing, photoFiles }) {
       return saved;
     });
     timing?.publishResults(Number(req.params.id));
+    // Those for a removed group went with it, and a group's name and color show with the rest.
+    publishAnnouncements(Number(req.params.id));
     res.json({ items });
   });
 

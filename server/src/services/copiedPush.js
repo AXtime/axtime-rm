@@ -12,6 +12,7 @@ import { eventsRepo } from '../db/repos/events.js';
 import { SCORED_COLUMNS } from '../db/repos/participants.js';
 import { EVENTS, STREAMS } from '../realtime/events.js';
 import { regSnapshotOf } from '../realtime/snapshots.js';
+import { announcementsPublisher } from './announcements.js';
 
 /** At most one push per event in this long. */
 export const PUSH_EVERY_MS = 500;
@@ -33,7 +34,7 @@ const UNSEEN_PREFIXES = ['replica_', 'sync_', 'recording', 'msr_', 'photo', 'bac
 const REG_TABLES = new Set(['participants', 'worker_checkins']);
 
 /**
- * @typedef {{ runIds: Set<number>, removedRunIds: Set<number>, reg: boolean }} EventChanges
+ * @typedef {{ runIds: Set<number>, removedRunIds: Set<number>, reg: boolean, announcements: boolean }} EventChanges
  */
 
 /**
@@ -72,7 +73,7 @@ export function changedEvents(db, rows, entries) {
     if (eventId === null || !Number.isSafeInteger(eventId)) return null;
     let entry = changed.get(eventId);
     if (!entry) {
-      entry = { runIds: new Set(), removedRunIds: new Set(), reg: false };
+      entry = { runIds: new Set(), removedRunIds: new Set(), reg: false, announcements: false };
       changed.set(eventId, entry);
     }
     return entry;
@@ -106,6 +107,7 @@ export function changedEvents(db, rows, entries) {
         if (entry && REG_TABLES.has(table) && changesRegistration(table, change, columns)) {
           entry.reg = true;
         }
+        if (entry && table === 'announcements') entry.announcements = true;
         if (entry && table === 'runs' && id !== undefined) {
           if (change.op === 'delete') entry.removedRunIds.add(id);
           else entry.runIds.add(id);
@@ -127,7 +129,7 @@ export function changedEvents(db, rows, entries) {
  * @param {object} deps
  * @param {import('../db/sqlite.js').Db} deps.db
  * @param {{ publishCopied: (eventId: number, changed: { runIds: Iterable<number>, removedRunIds: Iterable<number> }) => void }} deps.timing
- * @param {import('../realtime/hub.js').Hub} [deps.hub] For the registration stream.
+ * @param {import('../realtime/hub.js').Hub} [deps.hub] For the registration and announcements streams.
  * @param {() => void} [deps.refreshAll] When a batch can't be read: every screen and cache starts
  *   again from the database, so nothing stays stale.
  * @param {import('../log.js').Logger} [deps.log]
@@ -149,6 +151,7 @@ export function createCopiedPush({
 }) {
   const rows = copiedRowsRepo(db);
   const regSnapshot = regSnapshotOf(db);
+  const publishAnnouncements = hub && announcementsPublisher({ db, hub });
   /** @type {Map<number, EventChanges>} Waiting for the event's window to end. */
   const waiting = new Map();
   /** @type {Map<number, unknown>} Events inside their 500 ms window. */
@@ -161,6 +164,7 @@ export function createCopiedPush({
       // A driver registered, edited or checked in on the main computer: the check-in, tech and
       // Time Keeper screens name runs from this stream.
       if (changes.reg) hub?.publish(eventId, STREAMS.REG, EVENTS.REG_INIT, regSnapshot(eventId));
+      if (changes.announcements) publishAnnouncements?.(eventId);
     } catch (err) {
       log?.warn(`Backup computer: could not update the screens of event ${eventId}`, { err });
     }
@@ -202,6 +206,7 @@ export function createCopiedPush({
           continue;
         }
         pending.reg ||= changes.reg;
+        pending.announcements ||= changes.announcements;
         for (const id of changes.runIds) {
           pending.runIds.add(id);
           pending.removedRunIds.delete(id);
