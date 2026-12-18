@@ -3,7 +3,7 @@
      and the switch between its read-only Time Keeper and the announcer for the live event. -->
 <script setup>
 import { CopyCheck } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { backupHealthLine, rememberBackupScreen } from '../backupComputer.js';
 import { useBackupComputerStore } from '../stores/backupComputer.js';
@@ -12,9 +12,18 @@ const backup = useBackupComputerStore();
 const route = useRoute();
 /** @type {(() => void) | undefined} */
 let stop;
-onMounted(() => {
-  if (backup.isBackup) stop = backup.watch();
-});
+// Follows the role, so a computer paired while this page is open starts checking too.
+watch(
+  () => backup.isBackup,
+  (on) => {
+    if (on && !stop) stop = backup.watch();
+    if (!on && stop) {
+      stop();
+      stop = undefined;
+    }
+  },
+  { immediate: true },
+);
 onBeforeUnmount(() => stop?.());
 
 const line = computed(() =>
