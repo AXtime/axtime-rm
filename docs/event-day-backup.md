@@ -21,7 +21,7 @@ A red bar on every race-day screen says when the stick is pulled out, full or be
 You need a second computer with AXti.me on it (any laptop or a Raspberry Pi, see [Quick start](quick-start.md) or the [Raspberry Pi guide](raspberry-pi.md)), on the same Wi-Fi as the timing computer. It doesn't need a timer cable until it takes over.
 
 1. **On the spare:** start AXti.me and open its page. On the setup page, under the setup form, choose **Be the backup computer**. It lists the AXti.me computers on the Wi-Fi; pick the timing computer (or type its address if it isn't listed).
-2. **On the timing computer:** someone signed in as club admin, event admin or Time Keeper opens the **Backups** page (or the live event's page) and chooses **Pair a backup computer**. It waits 10 minutes.
+2. **On the timing computer:** a club admin, event admin or Time Keeper opens the live event's page (the install owner can also use **Server settings → Backups**) and chooses **Pair a backup computer**. It waits 10 minutes.
 3. **Both screens show a six-digit number.** If they are the same, press **They match** on each. If they differ, press **They don't match**: something else answered, so start again.
 
 That's all. The spare copies everything, then every change as it happens. It remembers the pair, so next time you only switch both on. Pair it once, at home or at a test day, not on the morning of an event.
@@ -30,7 +30,7 @@ A computer that already has data of its own (an old timing laptop) can be the ba
 
 ### What you see
 - **On the backup computer:** the live event's Time Keeper, read-only, under a **Backup computer** strip that says it is in sync. You can switch it to the Announcer screen. It can't be used to change anything: signing in says "This is the backup computer".
-- **On the timing computer:** the Backups page's **Backup computer** card, the Server settings Overview tile and a chip on the Time Keeper show the backup's health. If contact is lost, a red **Backup: no contact** bar shows on every race-day screen until it comes back.
+- **On the timing computer:** the **Backup computer** card (on the live event's page and the Backups page), the Server settings Overview tile and a chip on the Time Keeper show the backup's health. If contact is lost, a red **Backup: no contact** bar shows on every race-day screen until it comes back.
 
 ### Before each event
 - **Both computers on, on the same Wi-Fi**, with the backup computer's strip saying it is in sync. Turn off the Wi-Fi router's "client isolation" ([Event-day network](event-network.md)).
