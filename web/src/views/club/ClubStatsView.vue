@@ -354,7 +354,7 @@ const compareRows = computed(() => {
         <section v-if="s.topDrivers.length" class="card stack" aria-labelledby="drivers-h" data-testid="stats-drivers">
           <h2 id="drivers-h">Most events driven</h2>
           <ol class="drivers">
-            <li v-for="d in s.topDrivers" :key="d.name">
+            <li v-for="(d, i) in s.topDrivers" :key="`${i}-${d.name}`">
               {{ d.name }} <span class="muted">{{ d.events }} {{ d.events === 1 ? 'event' : 'events' }}</span>
             </li>
           </ol>
