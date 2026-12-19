@@ -6,6 +6,7 @@ import {
   eventReport,
   MIN_GAP_MS,
   nameKey,
+  runTotals,
 } from '../../../src/domain/stats/eventReport.js';
 
 const T0 = Date.UTC(2026, 4, 2, 16, 0, 0);
@@ -538,6 +539,25 @@ test('does not change its input', () => {
   const before = structuredClone(i);
   eventReport(i);
   assert.deepEqual(i, before);
+});
+
+test('runTotals: the club page numbers match the event page', () => {
+  const runs = [
+    run({ rawMs: 60_000, finishedAt: T0 + 60_000 }),
+    run({ rawMs: 50_000, cones: 2, finishedAt: T0 + 120_000, driverRunNumber: 2 }),
+    run({ penalty: 'rerun', cones: 3, finishedAt: T0 + 180_000 }),
+    run({ penalty: 'dnf', finishedAt: T0 + 240_000, driverRunNumber: 3 }),
+    run({ rawMs: 40_000, finishedAt: T0 + 300_000, driverRunNumber: 4 }),
+  ];
+  const report = eventReport(input({ runs }));
+  const totals = runTotals(runs, 3);
+  assert.deepEqual(
+    [totals.runs, totals.driverRuns, totals.cones, totals.dnfs, totals.reruns],
+    [report.runs.runs, report.runs.driverRuns, report.runs.cones, 1, 1],
+  );
+  assert.equal(totals.runsPerHour, report.flow.runsPerHour);
+  // The 4th run is past max runs (3), so the course time is the median of 60 and 50 s.
+  assert.equal(totals.courseTimeMs, 55_000);
 });
 
 test('nameKey trims spaces and lowercases A to Z only, as SQLite does (Copilot, #271)', () => {

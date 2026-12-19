@@ -155,8 +155,11 @@ const ratio = (n, d) => (d > 0 ? Math.round((n * 10) / d) / 10 : 0);
 /** @param {number} runs @param {number} ms Runs per hour, rounded. */
 const perHour = (runs, ms) => (ms > 0 ? Math.round((runs * 3_600_000) / ms) : 0);
 
-/** @param {readonly number[]} values */
-function median(values) {
+/**
+ * The middle value, or the floor of the two middle ones; 0 for none.
+ * @param {readonly number[]} values
+ */
+export function median(values) {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -387,11 +390,7 @@ function times(input, finished, ref) {
   }
   classGaps.sort((a, b) => a.gapMs - b.gapMs || a.group.localeCompare(b.group));
 
-  // A counted run: no penalty, a time, within the most runs that count.
-  const max = input.event.maxRunsPerDriver;
-  const counted = finished.filter(
-    (r) => r.penalty === '' && r.rawMs > 0 && (max === 0 || r.driverRunNumber <= max),
-  );
+  const counted = countedRuns(finished, input.event.maxRunsPerDriver);
   /** @type {Map<number, StatsRun>} */
   const firstCounted = new Map();
   for (const r of counted) {
@@ -427,6 +426,42 @@ function times(input, finished, ref) {
     classGaps,
     improvements,
     courseTimeMs: median(counted.map((r) => r.rawMs)),
+  };
+}
+
+/**
+ * A counted run: no penalty, a time, within the most runs that count (0 = all).
+ * @template {Pick<StatsRun, 'penalty' | 'rawMs' | 'driverRunNumber'>} R
+ * @param {readonly R[]} finished
+ * @param {number} maxRunsPerDriver
+ * @returns {R[]}
+ */
+export function countedRuns(finished, maxRunsPerDriver) {
+  return finished.filter(
+    (r) =>
+      r.penalty === '' &&
+      r.rawMs > 0 &&
+      (maxRunsPerDriver === 0 || r.driverRunNumber <= maxRunsPerDriver),
+  );
+}
+
+/**
+ * The run numbers the club stats page keeps per event (P18.3): the same counts, runs per hour
+ * and course time as the event page, from its finished runs only.
+ * @param {readonly StatsRun[]} finished Runs with status F.
+ * @param {number} maxRunsPerDriver
+ */
+export function runTotals(finished, maxRunsPerDriver) {
+  const reruns = finished.filter((r) => r.penalty === 'rerun').length;
+  return {
+    runs: finished.length,
+    driverRuns: finished.length - reruns,
+    cones: finished.reduce((sum, r) => sum + (r.penalty === 'rerun' ? 0 : r.cones), 0),
+    dnfs: finished.filter((r) => r.penalty === 'dnf').length,
+    offCourse: finished.filter((r) => r.penalty === 'off').length,
+    reruns,
+    runsPerHour: flow([...finished], () => null).runsPerHour,
+    courseTimeMs: median(countedRuns(finished, maxRunsPerDriver).map((r) => r.rawMs)),
   };
 }
 

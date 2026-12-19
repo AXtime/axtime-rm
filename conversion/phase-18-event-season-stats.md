@@ -149,6 +149,13 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 - `domain/stats/clubTrends.js`: range from `today`, per-event summaries, attendance, retention (with the 60-day rule), events-attended buckets, class change against the previous period, sites, season compare.
 - `db/repos/stats.js` (`clubEventSummaries`, `clubDriverEntries`); the per-event summary cache keyed by `data_rev`; `GET /clubs/:clubId/stats`.
 - **Tests:** table tests over a built season (builders: three events, a returning first-timer, a driver who came once, a renamed class); `today` near a year boundary; season compare with an empty season; cache: a corrected run in an old event changes the next response; API 400/403/404; bench numbers in the PR.
+- **As built (2026-12-19):** `domain/stats/clubTrends.js` (`rangeOf`, `eventsNeeded`, `clubTrends`), repo `clubEvents`, `clubEntries`, `finishedRuns`; migration 030; `runTotals` and `countedRuns` exported from `eventReport.js` so both pages count runs, runs per hour and course time the same way; `GET /clubs/:clubId/stats` with `ClubStatsQuerySchema`. Differences from the plan above:
+  - Two caches in the service, not one: each event's run numbers keyed by `data_rev` and max runs, and whole pages keyed by every event's `data_rev`, names and sites, today and the query. Sixteen pages are kept.
+  - One migration after all (030, a trigger only): linking an entry to a member didn't move `data_rev`, but it changes who counts as one driver, so the page cache would have kept old numbers.
+  - First-timers are found over the club's whole history by the event page's own rule, event by event (any earlier entry, no-shows too), so both pages name the same drivers. Attending, top attenders and "came back" count only events the driver drove at (a finished run). "Showed up" is read from `participants.total_runs` (finished runs, reruns included), not from the runs table, so a long history stays cheap.
+  - The last 12 months are today and the 364 days before (29 February becomes 28 February a year back); the classes compare with the 12 months before that, a season with the season before.
+  - "Came back" leaves out first-timers from the last 60 days before today (not before the range's end), so an old season counts all of its first-timers.
+  - Bench (container, Node 26; 8 years of history, 190 events, 33,000 entries, 29 events of 300 entries and 1,500 runs in the range): cold 12 months 190–250 ms, warm under 1 ms; cold season compare 80–160 ms. Not yet measured on a Pi.
 
 ### P18.4 — Club Stats page
 - `views/club/ClubStatsView.vue`, club nav item, range picker (12 months, season, compare), `LineChart`, sections above, click-through to event stats.
