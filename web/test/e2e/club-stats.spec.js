@@ -21,7 +21,7 @@ test('club stats: a season, two seasons side by side, then an event', async ({
 }, testInfo) => {
   // Each device project runs against the same install, so each uses its own seasons and names.
   const phone = testInfo.project.name === 'phone';
-  const [older, newer] = phone ? [2034, 2035] : [2032, 2033];
+  const [older, newer] = phone ? [2012, 2013] : [2010, 2011];
   const last = phone ? 'Clubphone' : 'Clubdesk';
   await logIn(page, ADMIN.username, ADMIN.password);
 
