@@ -330,3 +330,33 @@ test('windows: stop turns the task off, start turns it on and runs it', async ()
     'schtasks /Run /TN AXti.me RM',
   ]);
 });
+
+test('status without sudo says the port is a guess when the settings can’t be read', async () => {
+  const pi = aComputer({ machine: { admin: false } });
+  pi.deps.config = () => ({ host: '0.0.0.0', port: 5181, mdnsName: 'axtime', guessed: true });
+  assert.equal(await runControl('status', pi.io, pi.deps), 0);
+  assert.match(
+    pi.out.join('\n'),
+    /only be read with sudo, so this assumes port 5181.*sudo axtime status/,
+  );
+});
+
+test('windows restart waits for the old copy to end before running the task again', async () => {
+  const win = aComputer({ machine: { platform: 'win32' } });
+  // The old copy takes three seconds to exit after End.
+  let endedAt = -1;
+  const realExec = win.deps.exec;
+  win.deps.exec = (cmd, args) => {
+    if (cmd === 'powershell.exe' && endedAt >= 0 && win.state.now - endedAt < 3000) {
+      return { status: 0, stdout: 'Running\r\n', stderr: '' };
+    }
+    if (cmd === 'schtasks' && args[0] === '/Run') {
+      assert.ok(win.state.now - endedAt >= 3000, 'Run only once the old copy has ended');
+    }
+    const r = realExec(cmd, args);
+    if (cmd === 'schtasks' && args[0] === '/End') endedAt = win.state.now;
+    return r;
+  };
+  assert.equal(await runControl('restart', win.io, win.deps), 0);
+  assert.equal(win.out[0], 'AXti.me is running again.');
+});

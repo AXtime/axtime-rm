@@ -35,8 +35,9 @@ import { installedDataDir } from './upgrade.js';
  * @property {(ms: number) => Promise<void>} sleep
  * @property {() => number} clock
  * @property {(file: string) => string | null} readFile
- * @property {(dataDir: string | null) => { host: string, port: number, mdnsName: string }} config
- *   The service's port and names, from its config file (defaults when it can't be read).
+ * @property {(dataDir: string | null) => { host: string, port: number, mdnsName: string,
+ *   guessed?: boolean }} config The service's port and names, from its config file; the defaults
+ *   when there is none, with `guessed` when there is one this user can't read (Linux without sudo).
  * @property {(host: string, port: number) => string[]} urls The addresses to open it at.
  * @property {number} [waitMs] How long `start` and `restart` wait for it to answer.
  */
@@ -299,6 +300,11 @@ export async function runControl(command, io, deps) {
     }[before.state];
     io.out(`AXti.me service: ${shown} (${atBoot})`);
     if (dataDir) io.out(`Data folder: ${dataDir}`);
+    if (config.guessed) {
+      io.out(
+        `(Its settings can only be read with sudo, so this assumes port ${config.port}. Changed the port or name? Run: sudo axtime status)`,
+      );
+    }
     if (answer) {
       io.out(`Version: ${answer.version}`);
       for (const line of openAt(deps, config)) io.out(line);
@@ -331,6 +337,11 @@ export async function runControl(command, io, deps) {
       const detail = (done.stderr || done.stdout).trim();
       io.err(`${[cmd, ...args].join(' ')} failed${detail ? `: ${detail}` : ''}`);
       return 1;
+    }
+    // The task runs one copy at a time (IgnoreNew): a Run while the old one is still exiting
+    // would be ignored, and the restart left to the every-minute trigger.
+    if (cmd === 'schtasks' && args[0] === '/End') {
+      await waitUntil(deps, async () => serviceState(deps).state !== 'running', 15_000);
     }
   }
 

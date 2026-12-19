@@ -20,7 +20,7 @@
 // Options for every command: --data-dir <folder> (or AXTIME_DATA_DIR), and --service, which the
 // service installers (P8.3) pass so a service uses the machine-wide data folder.
 
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -488,17 +488,22 @@ async function control(command, machine, io) {
     ...realControlDeps(),
     machine,
     config: (dir) => {
-      // The service's settings, not this shell's AXTIME_* variables. Its folder is private to
-      // the service's user on Linux, so without sudo the defaults stand in.
+      const defaults = { host: DEFAULTS.host, port: DEFAULTS.port, mdnsName: DEFAULTS.mdnsName };
+      if (!dir) return defaults;
+      // The service's folder is private to its user on Linux: without sudo, its settings can't
+      // be read (not even seen), and the defaults are only a guess.
       try {
-        if (dir) {
-          const c = loadConfig({ env: { AXTIME_DATA_DIR: dir }, write: false });
-          return { host: c.host, port: c.port, mdnsName: c.mdnsName };
-        }
+        accessSync(dir, constants.R_OK | constants.X_OK);
       } catch {
-        // Unreadable or invalid: the defaults.
+        return { ...defaults, guessed: true };
       }
-      return { host: DEFAULTS.host, port: DEFAULTS.port, mdnsName: DEFAULTS.mdnsName };
+      // The service's settings, not this shell's AXTIME_* variables.
+      try {
+        const c = loadConfig({ env: { AXTIME_DATA_DIR: dir }, write: false });
+        return { host: c.host, port: c.port, mdnsName: c.mdnsName };
+      } catch {
+        return { ...defaults, guessed: true };
+      }
     },
     urls: (host, port) => lanUrls(host, port),
   });
