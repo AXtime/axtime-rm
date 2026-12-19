@@ -146,6 +146,7 @@ export default defineConfig({
         items: [
           { text: 'Features by screen', link: '/features' },
           { text: 'Results exports', link: '/exports' },
+          { text: 'Event and club stats', link: '/stats' },
           { text: 'Multi-day events', link: '/multi-day-events' },
           { text: 'Photos', link: '/photos' },
           { text: 'Backup and restore', link: '/backup-restore' },

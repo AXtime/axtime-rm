@@ -196,7 +196,7 @@ Status as of 2026-12-06: Phase 0 merged; Phase 1 (#9–#13), Phase 2 (#18–#22)
 | EA-16 | Sync with RM Live | `/api/event/:eid/rmlive/sync` | P10.3 | Done (Live results online card on the event home: publish, pause, send everything again, status and link) |
 | EA-17 | Print car label | `print_participant_label.jade` | P3.8 | Done (one label per page, or a 30-up sheet) |
 | EA-18 | Live event chosen by today's date | `engine.setLiveEvent` | P3.1 | Changed: explicit Go Live switch |
-| EA-19 | Event home counters (drivers, runs) | `event_home.jade` | P3.2 | Partial: registered, checked in, teched and paid on the event home summary; no run count there yet |
+| EA-19 | Event home counters (drivers, runs) | `event_home.jade` | P3.2, P18.2 | Done: registered, checked in, teched and paid on the event home summary; runs, cones and every other count on the event's Stats page (Phase 18) |
 
 ## Club administration
 | ID | Feature | rm source | RM 3 | Status |
