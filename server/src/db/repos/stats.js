@@ -197,6 +197,90 @@ export function statsRepo(db) {
     },
 
     /**
+     * The club's events, oldest first, with what the club stats page shows of each (P18.3).
+     * `has_runs` stops at the first finished run (index runs_event_status).
+     * @param {number} clubId
+     */
+    clubEvents(clubId) {
+      return db
+        .prepare(
+          `SELECT e.id, e.name, e.date, e.location_name, e.course_designer, e.max_runs_per_driver,
+             e.data_rev, s.year,
+             EXISTS (SELECT 1 FROM runs r WHERE r.event_id = e.id AND r.status = 'F') AS has_runs
+           FROM events e JOIN seasons s ON s.id = e.season_id
+           WHERE e.club_id = ?
+           ORDER BY e.date, e.id`,
+        )
+        .all(clubId)
+        .map((row) => ({
+          id: Number(row.id),
+          name: String(row.name),
+          date: String(row.date),
+          seasonYear: Number(row.year),
+          location: String(row.location_name),
+          courseDesigner: String(row.course_designer),
+          maxRunsPerDriver: Number(row.max_runs_per_driver),
+          dataRev: Number(row.data_rev),
+          hasRuns: Boolean(row.has_runs),
+        }));
+    },
+
+    /**
+     * Every entry at the club's events (placeholders left out), for counting drivers across the
+     * club: first-timers, coming back, events attended and classes (P18.3).
+     * @param {number} clubId
+     * @returns {import('../../domain/stats/clubTrends.js').ClubEntry[]}
+     */
+    clubEntries(clubId) {
+      return db
+        .prepare(
+          `SELECT p.id, p.event_id, p.member_id, p.first_name, p.last_name, p.car_number,
+             p.class_name,
+             p.total_runs > 0 AS ran
+           FROM participants p JOIN events e ON e.id = p.event_id
+           WHERE e.club_id = ? AND p.is_placeholder = 0
+           ORDER BY p.id`,
+        )
+        .all(clubId)
+        .map((row) => ({
+          id: Number(row.id),
+          eventId: Number(row.event_id),
+          memberId: row.member_id == null ? null : Number(row.member_id),
+          firstName: String(row.first_name),
+          lastName: String(row.last_name),
+          carNumber: String(row.car_number),
+          className: String(row.class_name),
+          ran: Boolean(row.ran),
+        }));
+    },
+
+    /**
+     * A cheap fingerprint of which entries are linked to which members at the club's events.
+     * data_rev doesn't move when an entry is linked to a member, and the club page counts
+     * drivers by those links, so its cache checks this too.
+     * @param {number} clubId
+     * @returns {string}
+     */
+    clubLinks(clubId) {
+      const row = db
+        .prepare(
+          `SELECT COUNT(p.member_id) AS linked, TOTAL(p.member_id * p.id) AS weight
+           FROM participants p JOIN events e ON e.id = p.event_id WHERE e.club_id = ?`,
+        )
+        .get(clubId);
+      return `${Number(row?.linked ?? 0)}:${Number(row?.weight ?? 0)}`;
+    },
+
+    /**
+     * An event's finished runs, for the club page's run numbers (P18.3).
+     * @param {number} eventId
+     * @returns {import('../../domain/stats/eventReport.js').StatsRun[]}
+     */
+    finishedRuns(eventId) {
+      return this.runs(eventId).filter((r) => r.status === 'F');
+    },
+
+    /**
      * The days of a multi-day event up to and including the given day: each day's entries (for
      * counting drivers once), finished runs and cones (reruns' cones left out).
      * @param {number} multiDayId
