@@ -3,9 +3,11 @@ import { Router } from 'express';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
+import { syncRepo } from '../db/repos/sync.js';
 import { carColorsOf, normalizeCarColors } from '../domain/clubs/carColors.js';
 import { changePhotoSettings, photoSettingsOf } from '../domain/photos/settings.js';
 import { clubQueueCheck } from '../domain/queue/eligibility.js';
+import { sharesStats } from '../domain/sync/wire.js';
 import { normalizeStations, stationsOf } from '../domain/workers/stations.js';
 import { HttpError } from './errors.js';
 import { CreateClubSchema, UpdateClubSchema } from './schemas/clubs.js';
@@ -24,6 +26,8 @@ const withStations = (club) => ({
   queueCheck: clubQueueCheck(club),
   // Event-day recordings (phase 17), on unless the club turned them off.
   recordEventDays: club.settings.recordEventDays !== false,
+  // Event stats on live.axti.me (phase-18 P18.7), off unless the club turned them on.
+  shareStatsOnLive: sharesStats(club),
 });
 
 const SHORT_NAME_TAKEN = 'Another club already uses this short name';
@@ -40,6 +44,7 @@ export function clubsRouter({ db }) {
   const router = Router();
   const clubs = clubsRepo(db);
   const audit = auditRepo(db);
+  const sync = syncRepo(db);
 
   /** @param {import('express').Request} req */
   const actorOf = (req) => {
@@ -105,7 +110,15 @@ export function clubsRouter({ db }) {
       const current = clubs.getById(id);
       if (!current) throw new HttpError('not_found', 'Club not found');
       if (changes.shortName !== undefined) assertShortNameFree(changes.shortName, id);
-      const { workerStations, carColors, photos, queueCheck, recordEventDays, ...fields } = changes;
+      const {
+        workerStations,
+        carColors,
+        photos,
+        queueCheck,
+        recordEventDays,
+        shareStatsOnLive,
+        ...fields
+      } = changes;
       const updated = clubs.update(id, {
         ...fields,
         settings: {
@@ -116,8 +129,13 @@ export function clubsRouter({ db }) {
             photos === undefined ? undefined : changePhotoSettings(current.settings.photos, photos),
           queueCheck,
           recordEventDays,
+          shareStatsOnLive,
         },
       });
+      // Turned on or off: each published event's numbers go, or go away on live (P18.7).
+      if (shareStatsOnLive !== undefined && shareStatsOnLive !== sharesStats(current)) {
+        for (const s of sync.states()) if (s.clubId === id) sync.noteStats(s.eventId);
+      }
       audit.record({ actor: actorOf(req), clubId: id, action: 'club.update', detail: changes });
       return /** @type {import('../db/repos/clubs.js').Club} */ (updated);
     });

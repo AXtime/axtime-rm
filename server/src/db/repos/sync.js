@@ -187,6 +187,52 @@ export function syncRepo(db) {
     },
 
     /**
+     * Notes an event's `stats` change again, as the event_stats triggers do (migration 010), for
+     * a change they don't see: the event's numbers (phase-18 P18.7) moved, or the club turned
+     * sharing them on or off. Only for a published event that has stats.
+     * @param {number} eventId
+     */
+    noteStats(eventId) {
+      const state = db
+        .prepare(
+          `SELECT s.club_id, s.live_id FROM sync_state s JOIN event_stats st USING (event_id)
+           WHERE s.event_id = ? AND s.enabled = 1`,
+        )
+        .get(eventId);
+      if (!state) return;
+      db.prepare(`DELETE FROM sync_outbox WHERE live_id = ? AND kind = 'stats' AND row_id = 0`).run(
+        state.live_id,
+      );
+      db.prepare(
+        `INSERT INTO sync_outbox (club_id, event_id, live_id, kind, row_id, deleted)
+         VALUES (?, ?, ?, 'stats', 0, 0)`,
+      ).run(state.club_id, eventId, state.live_id);
+    },
+
+    /**
+     * Published events that have stats, with the data revision their numbers come from, for the
+     * given clubs.
+     * @param {readonly number[]} clubIds
+     * @returns {{ eventId: number, clubId: number, dataRev: number }[]}
+     */
+    statsRevs(clubIds) {
+      if (clubIds.length === 0) return [];
+      return db
+        .prepare(
+          `SELECT s.event_id, s.club_id, e.data_rev FROM sync_state s
+           JOIN events e ON e.id = s.event_id JOIN event_stats st ON st.event_id = s.event_id
+           WHERE s.enabled = 1 AND s.club_id IN (SELECT value FROM json_each(?))
+           ORDER BY s.event_id`,
+        )
+        .all(JSON.stringify(clubIds))
+        .map((r) => ({
+          eventId: Number(r.event_id),
+          clubId: Number(r.club_id),
+          dataRev: Number(r.data_rev),
+        }));
+    },
+
+    /**
      * Waiting changes, oldest first: all of them, or only one club's (so a club whose key the
      * server refuses can't fill a request ahead of the other clubs' changes).
      * @param {{ limit?: number, clubId?: number, photos?: boolean }} [options] `photos: false`

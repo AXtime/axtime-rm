@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   COMBINED_FIELDS,
+  NUMBERS_MAX_CLASSES,
+  NUMBERS_MAX_HEATS,
+  numbersData,
   participantData,
   photoData,
   RESULT_FIELDS,
   runData,
+  sharesStats,
 } from '../../../src/domain/sync/wire.js';
 
 test('an entry goes out with results-sheet fields only, whatever else it holds', () => {
@@ -195,4 +199,57 @@ test('a photo goes to live only when the club shows it there (P13.7)', () => {
   assert.equal(photoData(car, { ...ctx, entry: { ...entry, vehiclePhotoId: 9 } }), null);
   assert.equal(photoData(car, { ...ctx, entry: null }), null);
   assert.equal(photoData({ ...car, status: 'hidden' }, { ...ctx, entry }), null);
+});
+
+test('numbersData keeps counts only, capped, and does not change its input (phase-18 P18.7)', () => {
+  const report = {
+    people: {
+      entries: 3,
+      drivers: 3,
+      firstTimers: 1,
+      paid: 2,
+      checkedIn: 3,
+      classes: Array.from({ length: 120 }, (_, i) => ({ name: `C${i}`, count: 1 })),
+      noRunsList: [{ id: 1, name: 'Ada Lovelace', carNumber: '1', className: 'SS' }],
+      firstTimerList: [{ id: 2, name: 'Bea Smith', carNumber: '2', className: 'SS' }],
+    },
+    runs: {
+      runs: 9,
+      cones: 4,
+      dnfs: 1,
+      reruns: 2,
+      coneKiller: { entry: { name: 'Ada' }, count: 3 },
+    },
+    flow: {
+      runsPerHour: 120,
+      heats: Array.from({ length: 25 }, (_, i) => ({
+        session: i + 1,
+        runs: 3,
+        runsPerHour: 100,
+        gaps: [{ before: { name: 'Ada' } }],
+        finishes: [1, 2],
+      })),
+    },
+  };
+  const before = structuredClone(report);
+  const out = numbersData(report);
+  assert.deepEqual(report, before);
+  assert.deepEqual(Object.keys(out).sort(), [
+    'classes',
+    'cones',
+    'dnfs',
+    'drivers',
+    'entries',
+    'firstTimers',
+    'heats',
+    'reruns',
+    'runs',
+    'runsPerHour',
+  ]);
+  assert.equal(out.classes.length, NUMBERS_MAX_CLASSES);
+  assert.equal(out.heats.length, NUMBERS_MAX_HEATS);
+  assert.deepEqual(out.heats[0], { session: 1, runs: 3, runsPerHour: 100 });
+  assert.ok(!JSON.stringify(out).includes('Ada'));
+  assert.equal(sharesStats({ settings: {} }), false);
+  assert.equal(sharesStats({ settings: { shareStatsOnLive: true } }), true);
 });

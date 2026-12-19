@@ -21,9 +21,18 @@ import { settingsRepo } from '../db/repos/settings.js';
 import { syncRepo } from '../db/repos/sync.js';
 import { photoSettingsOf } from '../domain/photos/settings.js';
 import { uploadWindow } from '../domain/photos/uploads.js';
-import { eventData, PROTOCOL, participantData, photoData, runData } from '../domain/sync/wire.js';
+import {
+  eventData,
+  numbersData,
+  PROTOCOL,
+  participantData,
+  photoData,
+  runData,
+  sharesStats,
+} from '../domain/sync/wire.js';
 import { VERSION } from '../version.js';
 import { createCombiner } from './combined.js';
+import { createStatsService } from './stats.js';
 
 /** @typedef {import('../db/repos/sync.js').ChangeKind} ChangeKind */
 
@@ -118,6 +127,45 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
   const combiner = createCombiner({ db });
   const photos = photosRepo(db);
   const clubs = clubsRepo(db);
+  const statsService = createStatsService({ db });
+  /**
+   * The data revision each event's numbers were last noted for (phase-18 P18.7). Kept in memory:
+   * after a restart every shared event's numbers go once more, which live takes as unchanged.
+   * @type {Map<number, number>}
+   */
+  const numbersRev = new Map();
+
+  /**
+   * An event's `stats` change: the stored TTOD block, with the event's numbers when its club
+   * shares them on live.axti.me and `numbers: null` when it doesn't, so live drops numbers it
+   * had (phase-18 P18.7). Null when the event has no stats yet.
+   * @param {number} eventId
+   */
+  function statsPayload(eventId) {
+    const block = stats.get(eventId);
+    if (!block) return null;
+    const event = events.getById(eventId);
+    const club = event ? clubs.getById(event.clubId) : null;
+    const shared = event && club && sharesStats(club);
+    return { ...block, numbers: shared ? numbersData(statsService.eventReport(event)) : null };
+  }
+
+  /**
+   * Notes a `stats` change for each published event of a sharing club whose entries or runs moved
+   * since its numbers were last noted: the event_stats triggers only see the TTOD block change.
+   * Runs at the start of each send, so the numbers follow at the pace of the results.
+   */
+  function noteMovedNumbers() {
+    const sharing = clubs
+      .list()
+      .filter(sharesStats)
+      .map((c) => c.id);
+    for (const { eventId, dataRev } of sync.statsRevs(sharing)) {
+      if (numbersRev.get(eventId) === dataRev) continue;
+      sync.noteStats(eventId);
+      numbersRev.set(eventId, dataRev);
+    }
+  }
 
   /**
    * What live shows of each photo, for one event's photos (null: shown as removed).
@@ -230,7 +278,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
         if (!photoRows) photoRows = photoRecords(eventId, photos.listByEvent(eventId));
         return photoRows.get(id) ?? null;
       },
-      stats: () => stats.get(eventId),
+      stats: () => statsPayload(eventId),
     };
   }
 
@@ -257,7 +305,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     for (const r of runs.listByEvent(eventId)) {
       changes.push({ id: changeId, kind: 'run', rowId: r.id, deleted: false, data: runData(r) });
     }
-    const s = stats.get(eventId);
+    const s = statsPayload(eventId);
     if (s) changes.push({ id: changeId, kind: 'stats', rowId: 0, deleted: false, data: s });
     // Only the photos live shows: a whole send removes the ones it leaves out.
     if (withPhotos) {
@@ -344,6 +392,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     takeBatches({ maxChanges = MAX_CHANGES, photosFor = () => false } = {}) {
       return db.transaction(() => {
         sync.dropOrphans();
+        noteMovedNumbers();
         const epoch = currentEpoch();
         /** @param {number} clubId @param {string} key @returns {Batch} */
         const newBatch = (clubId, key) => ({

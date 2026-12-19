@@ -295,3 +295,47 @@ export function photoData(photo, { settings, tags, entry }) {
     participantIds,
   };
 }
+
+/**
+ * Whether a club shares its events' numbers on live.axti.me (phase-18 P18.7). Off unless turned on.
+ * @param {{ settings: Record<string, unknown> }} club
+ */
+export const sharesStats = (club) => club.settings.shareStatsOnLive === true;
+
+/** The most classes and heats an event's numbers carry (live's limits, sync-protocol.md). */
+export const NUMBERS_MAX_CLASSES = 100;
+export const NUMBERS_MAX_HEATS = 20;
+
+/**
+ * What the event stats page counts, as far as it goes on a public page (phase-18 P18.7). Only
+ * counts: never a name, paid, checked in, tech or a member id (rm-live non-negotiable 4). Sent in
+ * the `stats` change as `numbers` when the club shares its event stats on live.axti.me.
+ * @typedef {object} WireNumbersInput The parts of `eventReport` (domain/stats/eventReport.js) read.
+ * @property {{ entries: number, drivers: number, firstTimers: number,
+ *   classes: readonly { name: string, count: number }[] }} people
+ * @property {{ runs: number, cones: number, dnfs: number, reruns: number }} runs
+ * @property {{ runsPerHour: number,
+ *   heats: readonly { session: number, runs: number, runsPerHour: number }[] }} flow
+ */
+
+/**
+ * @param {WireNumbersInput} report
+ */
+export function numbersData({ people, runs, flow }) {
+  return {
+    entries: people.entries,
+    drivers: people.drivers,
+    firstTimers: people.firstTimers,
+    runs: runs.runs,
+    cones: runs.cones,
+    dnfs: runs.dnfs,
+    reruns: runs.reruns,
+    runsPerHour: flow.runsPerHour,
+    heats: flow.heats
+      .slice(0, NUMBERS_MAX_HEATS)
+      .map((h) => ({ session: h.session, runs: h.runs, runsPerHour: h.runsPerHour })),
+    classes: people.classes
+      .slice(0, NUMBERS_MAX_CLASSES)
+      .map((c) => ({ name: c.name, count: c.count })),
+  };
+}
