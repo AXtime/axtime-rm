@@ -242,3 +242,52 @@ test('club stats: counts, and a corrected run in an old event shows at once', as
   assert.equal(second.body.totals.drivers, 3);
   assert.equal(third.body.totals.drivers, 2);
 });
+
+test('stats CSV: event and club, for stats.view only', async (t) => {
+  const { url, db, club, season, loginAs } = await setup(t);
+  const event = anEvent(
+    db,
+    { clubId: club.id, seasonId: season.id },
+    { date: daysAgo(10), name: 'Spring Sprint', locationName: 'North Lot' },
+  );
+  aParticipant(db, event.id, { firstName: 'Ann', lastName: 'Driver', carNumber: '1' });
+  aParticipant(db, event.id, { firstName: 'No', lastName: 'Show', carNumber: '2' });
+  const admin = await loginAs('admin');
+  assert.equal((await admin.post(`/events/${event.id}/queue`, { carNumber: '1' })).status, 201);
+  assert.equal((await admin.post(`/events/${event.id}/finish`, { rawMs: 52_345 })).status, 200);
+
+  /** @param {string} path @param {{ cookie?: string } | null} who */
+  const get = (path, who) =>
+    fetch(`${url}/api/v1${path}`, { headers: who?.cookie ? { cookie: who.cookie } : {} });
+  const tk = await loginAs('tk');
+  for (const path of [`/events/${event.id}/stats.csv`, `/clubs/${club.id}/stats.csv`]) {
+    assert.equal((await get(path, null)).status, 401, path);
+    assert.equal((await get(path, tk)).status, 403, path);
+  }
+  assert.equal((await get(`/events/${event.id}/stats.csv?x=1`, admin)).status, 400);
+  assert.equal((await get(`/clubs/${club.id}/stats.csv?season=1999`, admin)).status, 404);
+
+  const one = await get(`/events/${event.id}/stats.csv`, admin);
+  assert.equal(one.status, 200);
+  assert.match(String(one.headers.get('content-type')), /^text\/csv/);
+  assert.match(String(one.headers.get('content-disposition')), /home-.*-spring-sprint-stats\.csv/);
+  const bytes = Buffer.from(await one.arrayBuffer());
+  // A BOM first, so Excel reads UTF-8.
+  assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+  const text = bytes.subarray(3).toString('utf8');
+  const lines = text.trim().split(/\r?\n/);
+  assert.equal(lines[0], 'section,stat,value');
+  assert.ok(lines.includes('people,entries,2'));
+  assert.ok(lines.includes('people,no runs,1'));
+  assert.ok(lines.includes('times,ttod,52.345 Ann Driver'));
+  // The no-show's name isn't in the file.
+  assert.doesNotMatch(text, /Show/);
+
+  const all = await get(`/clubs/${club.id}/stats.csv`, admin);
+  assert.equal(all.status, 200);
+  const rows = (await all.text()).trim().split(/\r?\n/);
+  assert.equal(rows[0].split(',')[0], 'date');
+  assert.equal(rows.length, 2);
+  assert.match(rows[1], /Spring Sprint,North Lot,2,2,1,1,2,1,0,0,/);
+  assert.match(rows[1], /52\.345,Ann Driver$/);
+});

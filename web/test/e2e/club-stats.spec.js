@@ -101,6 +101,13 @@ test('club stats: a season, two seasons side by side, then an event', async ({
       .filter({ hasText: String(older) }),
   ).toBeVisible();
 
+  // The event table as CSV, for the same seasons.
+  const csvHref = await page.getByTestId('club-stats-csv').getAttribute('href');
+  expect(csvHref).toContain(`season=${newer}&compare=${older}`);
+  const csv = await page.request.get(csvHref ?? '');
+  expect(csv.status()).toBe(200);
+  expect(await csv.text()).toContain(`Opener ${last}`);
+
   // The event table opens that event's stats.
   await page
     .getByTestId('stats-events')

@@ -176,6 +176,10 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 ### P18.6 — Exports and printable report
 - CSV routes for the event and the club; **Print event report** page with **Include names**; buttons on both stats pages.
 - **Tests:** CSV columns and a row; the printout leaves names out by default; API 403 for a user without `stats.view`.
+- **As built (2026-12-19):** `domain/exports/stats.js` (`eventStatsCsvRows`, `clubStatsCsvRows`), `GET /events/:eventId/stats.csv` and `GET /clubs/:clubId/stats.csv` in `api/stats.js` (same permission and query as the JSON routes), `views/club/PrintEventStatsView.vue` (route `/c/:club/events/:id/stats/print`), **Print report** and **CSV** on the event page, **Events CSV** on the club page; columns in `docs/exports.md`. Differences from the plan above:
+  - The CSVs go through `formatCsv` (as the results exports do), not Papa Parse directly.
+  - The event CSV leaves out the lists of no-shows and first-timers (counts only); TTOD holders are named, as on any results sheet. With names off, the printout shows TTOD times without drivers too.
+  - Comparing seasons, the club CSV holds the first season's events; the second is one change of the range away.
 
 ### P18.7 — Public slice (optional sync)
 - Club setting `shareStatsOnLive` (default off) on Club settings, Live card; `stats` wire field from `domain/sync/wire.js` when on; `sync-protocol.md` section; a test that the wire object holds no names, no paid state and no member ids.

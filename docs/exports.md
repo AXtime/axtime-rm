@@ -92,3 +92,13 @@ One season board (phase-07 P7.3; replaces rm's leaderboard export), from the **C
 | `<date> <event name>` … | One column per counting event: the points earned there, empty if missed |
 | Dropped | The events left out of the total with drops, `; `-separated |
 
+
+## Event stats CSV
+
+**CSV** on an event's Stats page (Club and Event Admins). One number a row, with three columns: `section`, `stat`, `value`. Sections are `event` (name, date, final), `people` (entries, drivers, checked in, teched, paid, drove, no runs and its split by check-in, first-timers, rookies, ladies, fun, members, non-members), `class entries` and `run group entries` (one row each), `runs` (runs, driver runs, runs per driver, cones, cones per run, runs per cone, DNFs, off course, reruns), `cones by station`, `times` (each TTOD as time and driver, and the course time), `biggest improvements` (driver, first clean run to best, and the gain), `class gap 1st to 2nd` (one row per class group), `flow` (first start and last finish as UTC ISO times, runs per hour, longest gap in seconds, and per heat its runs, runs per hour and minutes), `workers`, `timer` (times with no car, reset starts and finishes, removed starts, hand-timed runs), `weekend so far` (day 2 and later of a multi-day event: days, entries, drivers, runs, cones) and `photos`. The names of no-shows and first-timers are not in the file.
+
+**Print report** on the same page prints the numbers, one sheet for a typical event. Names are left off unless **Include names** is ticked.
+
+## Club stats CSV
+
+**Events CSV** on the club's Stats page, for the range shown (the last 12 months, or a season; comparing seasons gives the first season's events). One row per event: `date`, `event`, `site`, `entries`, `drivers`, `drove`, `no runs`, `first-timers`, `runs`, `cones`, `dnfs`, `runs per hour`, `course time`, `ttod`, `ttod driver`.
