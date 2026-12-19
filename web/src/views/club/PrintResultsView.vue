@@ -3,17 +3,21 @@
   Printable results (phase 6, P6.6; replaces rm's report_event_results and /reports/full). Public:
   the same results the live page shows, laid out for paper: TTOD, class results with every run,
   best, gap to first and to the driver ahead, then PAX and overall. Volunteers with
-  results.publish also get the exports (CSV and a self-contained HTML file) here.
+  results.publish also get the CSV exports here, and the event's live.axti.me link and embed code
+  to share the results online (they replace the HTML results file, Chris 2026-12-19: results
+  shared online stay on live.axti.me, where drivers choose how their names show).
 -->
 <script setup>
-import { Download, Printer } from '@lucide/vue';
-import { computed } from 'vue';
+import { Cloud, Download, Printer } from '@lucide/vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { exportUrls } from '../../api/events.js';
+import { getEventSync, setEventSync } from '../../api/sync.js';
 import EmptyState from '../../components/EmptyState.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
 import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { useEventResults } from '../../composables/useEventResults.js';
+import { embedCode, syncStatusText } from '../../liveSync.js';
 import { combinedCards, combinedClassGroups, combinedOrder } from '../../multiDay.js';
 import {
   bestRunId,
@@ -27,8 +31,10 @@ import {
   statCards,
 } from '../../results.js';
 import { useAuthStore } from '../../stores/auth.js';
+import { useToastsStore } from '../../stores/toasts.js';
 
 const auth = useAuthStore();
+const toasts = useToastsStore();
 const { club, event, eventId, loading, error, showError } = useEventPage();
 const { items, stats, loaded, updatedAt } = useEventResults(eventId, { onError: showError });
 const { runs, complete } = useAllRuns(eventId, { onError: showError });
@@ -55,6 +61,71 @@ const canExport = computed(() =>
     : false,
 );
 const urls = computed(() => (event.value ? exportUrls(event.value.id) : null));
+/** The event's live sync (phase-10 P10.3): its page on live.axti.me once it is published there. */
+const sync = ref(/** @type {import('../../api/sync.js').EventSync | null} */ (null));
+const liveLoaded = ref(false);
+const publishing = ref(false);
+const liveUrl = computed(() => sync.value?.liveUrl ?? null);
+const settingsPath = computed(() =>
+  club.value && auth.can('club.manage', { clubId: club.value.id })
+    ? `/c/${club.value.shortName}/admin/settings#live`
+    : '',
+);
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let waitTimer;
+onBeforeUnmount(() => clearTimeout(waitTimer));
+
+/** @param {number} id */
+async function loadSync(id) {
+  try {
+    sync.value = (await getEventSync(id)).sync;
+  } catch {
+    // No link to show; the page says how to publish.
+  }
+  liveLoaded.value = true;
+}
+
+watch(
+  [canExport, eventId],
+  async ([may, id]) => {
+    clearTimeout(waitTimer);
+    sync.value = null;
+    liveLoaded.value = false;
+    if (!may || !id) return;
+    await loadSync(id);
+  },
+  { immediate: true },
+);
+
+/**
+ * One click from here to a link (Chris, 2026-12-19): publish the event, then check every 2 s,
+ * for up to a minute, until live.axti.me answers with its page.
+ */
+async function publishForLink() {
+  const id = eventId.value;
+  if (!id) return;
+  publishing.value = true;
+  try {
+    sync.value = (await setEventSync(id, 'publish')).sync;
+  } catch (err) {
+    publishing.value = false;
+    toasts.error(err);
+    return;
+  }
+  let tries = 30;
+  const check = async () => {
+    await loadSync(id);
+    if (sync.value?.liveUrl || sync.value?.status === 'error' || --tries <= 0 || eventId.value !== id) {
+      publishing.value = false;
+      return;
+    }
+    waitTimer = setTimeout(check, 2000);
+  };
+  await check();
+}
+const liveEmbed = computed(() =>
+  event.value ? embedCode(liveUrl.value, `${club.value?.name ?? 'Club'} ${event.value.name} results`) : '',
+);
 /** @param {{ carNumber: string, firstName: string, lastName: string }} p */
 const who = (p) => `${p.firstName} ${p.lastName}`;
 const print = () => window.print();
@@ -96,7 +167,7 @@ const dayName = (d, i) => d.name || `Day ${i + 1}`;
 
       <section v-if="canExport && urls" class="card no-print stack" aria-labelledby="exports-title" data-testid="exports">
         <h2 id="exports-title">Exports</h2>
-        <p class="muted small">CSV files open in any spreadsheet. The results CSV has member numbers, so share it only with the club. The HTML file is the public results sheet, ready to email or put on the club’s website.</p>
+        <p class="muted small">CSV files open in any spreadsheet. The results CSV has member numbers, so share it only with the club.</p>
         <ul class="exports">
           <li><a :href="urls.resultsCsv('overall', 'combined')" download><Download :size="16" aria-hidden="true" /> Results CSV (overall order)</a></li>
           <li><a :href="urls.resultsCsv('class', 'combined')" download><Download :size="16" aria-hidden="true" /> Results CSV (class order)</a></li>
@@ -108,8 +179,34 @@ const dayName = (d, i) => d.name || `Day ${i + 1}`;
             <li><a :href="urls.resultsCsv('combined-pax', 'combined')" download><Download :size="16" aria-hidden="true" /> Combined results CSV (all days, PAX order)</a></li>
           </template>
           <li><a :href="urls.runsCsv" download><Download :size="16" aria-hidden="true" /> All runs CSV</a></li>
-          <li><a :href="urls.html" download><Download :size="16" aria-hidden="true" /> HTML results page</a></li>
         </ul>
+        <section class="stack" aria-labelledby="share-title" data-testid="share-online">
+          <h3 id="share-title">Share the results online</h3>
+          <template v-if="liveUrl">
+            <p class="muted small">Link to the results on live.axti.me, or paste the code into a page of the club’s website to show them there.</p>
+            <pre class="share-code" data-testid="share-link">{{ liveUrl }}</pre>
+            <pre v-if="liveEmbed" class="share-code" data-testid="share-embed">{{ liveEmbed }}</pre>
+          </template>
+          <template v-else-if="liveLoaded && sync">
+            <p v-if="sync.status === 'no_key'" class="muted small" data-testid="share-no-key">
+              Connect this club to live.axti.me first<template v-if="!settingsPath"> (a club admin does this in club settings)</template>, then publish the event here for its link.
+              <RouterLink v-if="settingsPath" :to="settingsPath">Club settings</RouterLink>
+            </p>
+            <template v-else>
+              <p class="muted small" data-testid="share-not-published">
+                <template v-if="publishing">Publishing to live.axti.me… the link shows here as soon as it answers.</template>
+                <template v-else-if="sync.enabled">{{ syncStatusText(sync, Date.now()) }}</template>
+                <template v-else>Publish this event to live.axti.me for a link to share and the code to embed its results on the club’s website. It then stays up to date by itself.</template>
+              </p>
+              <p v-if="!sync.enabled || publishing">
+                <button class="btn btn-primary" type="button" :disabled="publishing" data-testid="share-publish" @click="publishForLink">
+                  <Cloud :size="16" aria-hidden="true" /> Publish and get the link
+                </button>
+              </p>
+            </template>
+          </template>
+          <p v-else-if="liveLoaded" class="muted small">The live.axti.me link couldn’t be checked. Try again in a moment.</p>
+        </section>
       </section>
 
       <p v-if="!ready" class="muted">Loading results…</p>
@@ -257,6 +354,11 @@ const dayName = (d, i) => d.name || `Day ${i + 1}`;
 </template>
 
 <style scoped>
+.share-code {
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+}
 .head {
   display: flex;
   flex-wrap: wrap;

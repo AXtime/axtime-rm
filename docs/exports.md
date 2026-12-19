@@ -1,6 +1,6 @@
 # Results exports
 
-RM 3 exports an event's results three ways (phase 6, P6.6). They download from **Print and export** on the event page (`/c/<club>/events/<id>/results/print`), which also prints the results sheet. The CSV files and the HTML file need the `results.publish` permission (Club Admin, Event Admin or Time Keeper), because the results CSV holds club member numbers.
+RM 3 exports an event's results two ways (phase 6, P6.6). They download from **Print and export** on the event page (`/c/<club>/events/<id>/results/print`), which also prints the results sheet. The CSV files need the `results.publish` permission (Club Admin, Event Admin or Time Keeper), because the results CSV holds club member numbers.
 
 All files are UTF-8. The CSV files start with a byte order mark so Excel reads accents correctly, use commas and CRLF line ends, and quote cells as RFC 4180 says. A cell that would start like a spreadsheet formula (`=`, `+`, `-`, `@`) gets a leading apostrophe, so it shows as text instead of running.
 
@@ -67,11 +67,9 @@ Every finished run in run order, for checking the scoring by hand. New in RM 3.
 | Split 1 … Split N | Split times, when the timer sent them |
 | ConesByStation | Cones per station, e.g. `3:1 5:2` (`?` = station not given) |
 
-## HTML results
+## Sharing results online
 
-`GET /api/v1/events/:id/export.html`
-
-One self-contained page, with inline CSS, no scripts and no links, to email or upload to a club website. It replaces rm's "post results to AXti.me Cloud" until the online results service returns (Phase 10). It holds only what's on a public results sheet: no member numbers or contact details. Contents: event name, club, date and location; top times of the day; class results with every run (best run underlined), best, gap to first and to the driver ahead; PAX; overall; and when it was generated.
+RM 3 no longer makes an HTML results file (Chris, 2026-12-19). To share an event's results on the web, publish it to live.axti.me (the event page's **Live results online** card) and share its link, or embed it on the club's website: the card and **Print and export** both show the link and an `<iframe>` of the event's embeddable page (`https://<club>.axti.me/embed/e/<event>`). On Print and export, **Publish and get the link** does it in one click for an event not yet published (the club must be connected to live.axti.me in club settings). Results shared that way stay on live.axti.me, where drivers choose how their names show.
 
 ## Season standings CSV
 

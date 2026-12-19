@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Results exports (phase 6, P6.6; replaces rm's /api/event/export/:id and data-export.js): the
-// results CSV with one column per run, the all-runs CSV for scoring audits, and a self-contained
-// HTML results page. Pure: the API reads the event and hands everything in. Columns are
-// documented in docs/exports.md. Times are written in seconds with three decimals ("45.123"),
-// as rm did, so spreadsheets read them as numbers.
+// results CSV with one column per run and the all-runs CSV for scoring audits. Pure: the API
+// reads the event and hands everything in. Columns are documented in docs/exports.md. Times are
+// written in seconds with three decimals ("45.123"), as rm did, so spreadsheets read them as
+// numbers.
 
 import { classGroupOf } from '../scoring/rankings.js';
 

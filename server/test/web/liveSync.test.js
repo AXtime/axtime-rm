@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   agoText,
+  embedCode,
+  embedUrl,
   linkActive,
   linkStatusText,
   syncStatusText,
@@ -101,4 +103,27 @@ test('a link under way says what it is waiting for', () => {
   assert.equal(linkActive({ ...pairing, status: 'review' }), true);
   assert.equal(linkActive({ ...pairing, status: 'expired' }), false);
   assert.equal(linkActive(null), false);
+});
+
+test('an event’s live page gives its embed address and code; anything else gives none', () => {
+  assert.equal(
+    embedUrl('https://nwr.axti.me/e/2027-04-11-points-3'),
+    'https://nwr.axti.me/embed/e/2027-04-11-points-3',
+  );
+  assert.equal(embedUrl('http://nwr.localhost:5180/e/x/'), 'http://nwr.localhost:5180/embed/e/x');
+  for (const bad of [
+    null,
+    '',
+    'not a url',
+    'https://nwr.axti.me/',
+    'https://nwr.axti.me/results/abc',
+    'javascript:alert(1)//e/x',
+  ]) {
+    assert.equal(embedUrl(bad), null, String(bad));
+    assert.equal(embedCode(bad, 'x'), '');
+  }
+  const code = embedCode('https://nwr.axti.me/e/p3', 'R&D "Club" <results>');
+  assert.match(code, /^<iframe src="https:\/\/nwr\.axti\.me\/embed\/e\/p3" /);
+  assert.match(code, /title="R&#38;D &#34;Club&#34; &#60;results&#62;"/);
+  assert.match(code, /loading="lazy"><\/iframe>$/);
 });

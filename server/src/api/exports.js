@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Results exports (phase 6, P6.6): the results CSV (with member numbers, so it needs
-// `results.publish`), the all-runs CSV and the self-contained HTML results. Columns are in
-// docs/exports.md.
+// `results.publish`) and the all-runs CSV. Columns are in docs/exports.md. The self-contained
+// HTML results file is gone (Chris, 2026-12-19): clubs share or embed the event's live.axti.me
+// page instead, so drivers' own choices there about how their names show always apply.
 
 import { Router } from 'express';
 import { requirePermission } from '../auth/middleware.js';
@@ -12,22 +13,11 @@ import { eventsRepo } from '../db/repos/events.js';
 import { participantsRepo } from '../db/repos/participants.js';
 import { runsRepo } from '../db/repos/runs.js';
 import { formatCsv } from '../domain/csv.js';
-import { resultsHtml } from '../domain/exports/html.js';
 import { allRunsCsvRows, combinedCsvRows, resultsCsvRows } from '../domain/exports/results.js';
 import { createCombiner } from '../services/combined.js';
 import { HttpError } from './errors.js';
 import { NoQuerySchema, ResultsCsvQuerySchema } from './schemas/exports.js';
 import { parseBody } from './validate.js';
-
-/**
- * Local date and time as "2026-05-01 14:32", for the "generated" line.
- * @param {number} ms
- */
-function localStamp(ms) {
-  const d = new Date(ms);
-  const two = (/** @type {number} */ n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
-}
 
 /** A file name part with only safe characters. @param {string} text */
 const safe = (text) =>
@@ -37,9 +27,9 @@ const safe = (text) =>
     .replace(/^-|-$/g, '') || 'event';
 
 /**
- * @param {{ db: import('../db/sqlite.js').Db, clock?: () => number }} deps
+ * @param {{ db: import('../db/sqlite.js').Db }} deps
  */
-export function exportsRouter({ db, clock = Date.now }) {
+export function exportsRouter({ db }) {
   const router = Router();
   const events = eventsRepo(db);
   const clubs = clubsRepo(db);
@@ -128,27 +118,6 @@ export function exportsRouter({ db, clock = Date.now }) {
     parseBody(NoQuerySchema, req.query);
     const event = eventOf(req);
     sendCsv(res, `${baseName(event)}-runs.csv`, allRunsCsvRows(readEvent(event.id)));
-  });
-
-  router.get('/events/:id/export.html', canPublish, (req, res) => {
-    parseBody(NoQuerySchema, req.query);
-    const event = eventOf(req);
-    const club = clubs.getById(event.clubId);
-    const { entries, runs: eventRuns, stats: eventStats } = readEvent(event.id);
-    const html = resultsHtml({
-      clubName: club?.name ?? '',
-      eventName: event.name,
-      date: event.date,
-      location: event.locationName,
-      entries,
-      runs: eventRuns,
-      stats: eventStats,
-      generated: localStamp(clock()),
-    });
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${baseName(event)}-results.html"`);
-    res.setHeader('Cache-Control', 'no-store');
-    res.send(html);
   });
 
   return router;

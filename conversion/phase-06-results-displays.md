@@ -52,7 +52,7 @@ Replaces `announcer`. A feed of finishes, newest first: driver, car, class, time
 - **CSV exports** (`GET /api/v1/events/:id/export.csv?board=overall|pax|class&penaltyColumn=separate|combined`), replacing `data-export.js` and `/api/event/export/:id` (rm offered "CSV" and "CSV with separate penalty column"). Columns documented in `docs/exports.md`, and include member number, rookie flag and one column per run as rm did (parity EA-14).
 - **All runs CSV** for scoring audits.
 - **Printable results** page (replaces `report_event_results` and `/reports/full`): class results with all runs, PAX, overall and TTOD, laid out for paper with `@media print`.
-- **Self-contained HTML results** (`GET /api/v1/events/:id/export.html`): one file with inline CSS and no scripts that a club can email or upload to its website. This replaces rm's "post results to AXti.me Cloud" until Phase 10.
+- **Self-contained HTML results** (`GET /api/v1/events/:id/export.html`): one file with inline CSS and no scripts that a club can email or upload to its website. This replaces rm's "post results to AXti.me Cloud" until Phase 10. **Removed (Chris, 2026-12-19):** clubs no longer post HTML results pages; they share or embed the event's live.axti.me page (link and embed code on Print and export and the Live results online card), so drivers' privacy choices there apply. Route, `html.js` and its tests are gone.
 
 **Tests:** CSV golden files for a fixture event; the HTML export contains no external URLs.
 

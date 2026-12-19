@@ -1,17 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Live results on live.axti.me for this event (phase-10 P10.3): publish, pause or resend it,
-     and how the sending is going. Checks again every few seconds while the page is open. -->
+     and how the sending is going. Checks again every few seconds while the page is open. Once it
+     is online, the link and the code to embed it on the club's website (in place of the HTML
+     results file RM 3 used to make). -->
 <script setup>
 import { Cloud, ExternalLink } from '@lucide/vue';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import * as syncApi from '../api/sync.js';
-import { syncStatusText } from '../liveSync.js';
+import { embedCode, syncStatusText } from '../liveSync.js';
 import { useToastsStore } from '../stores/toasts.js';
 
 const props = defineProps({
   eventId: { type: Number, required: true },
   /** Club settings, for someone who can connect the club (P10.7b); empty otherwise. */
   settingsPath: { type: String, default: '' },
+  /** For the embedded frame's title, read by screen readers. */
+  title: { type: String, default: 'Live results' },
 });
 
 const POLL_MS = 5000;
@@ -71,6 +75,11 @@ onBeforeUnmount(() => clearInterval(poll));
         <ExternalLink :size="16" aria-hidden="true" /> Open the online results
       </a>
     </p>
+    <details v-if="sync.liveUrl && embedCode(sync.liveUrl, title)" data-testid="live-sync-embed">
+      <summary>Show them on the club’s website</summary>
+      <p class="muted small">Share the link above, or paste this into a page of the club’s website:</p>
+      <pre class="embed-code">{{ embedCode(sync.liveUrl, title) }}</pre>
+    </details>
     <div class="row">
       <button
         v-if="!sync.enabled"
@@ -101,6 +110,11 @@ onBeforeUnmount(() => clearInterval(poll));
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+}
+.embed-code {
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
 }
 .row {
   display: flex;

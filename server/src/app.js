@@ -391,7 +391,7 @@ export function createApp({
     api.use(membersRouter({ db }));
     api.use(eventsRouter({ db, hub, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing, photoFiles }));
-    api.use(exportsRouter({ db, clock }));
+    api.use(exportsRouter({ db }));
     api.use(participantsRouter({ db, hub, timing, photoFiles }));
     if (photoFiles) api.use(photosRouter({ db, hub, files: photoFiles, loginLimit }));
     api.use(announcementsRouter({ db, hub }));

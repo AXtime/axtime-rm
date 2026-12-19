@@ -13,7 +13,7 @@
 - **Timing:** run queue, cone counting from phones, manual timing, and timing hardware over serial (JaCircuits Normal, JaCircuits Chrono, RA TLink Direct).
 - **Live results:** class, PAX and overall results, top times of the day, an announcer view and a big-screen timer display, all updating live on any phone or TV on the local network.
 - **Season championship:** class and PAX points with drops.
-- **Exports:** CSV, printable results, and a self-contained HTML results page.
+- **Exports:** CSV and printable results; online results share as a live.axti.me link or embed.
 - **Runs anywhere:** Windows, macOS, Linux and Raspberry Pi, as a single download with no database to install.
 - **Works offline:** nothing at the event needs the internet. Online results (a new live.axti.me) are an optional add-on.
 
