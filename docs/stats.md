@@ -57,8 +57,8 @@ A note says when the club's results don't reach back 12 months yet.
 
 ## Printing and downloading
 
-- **Print report** on the event page makes one printable page: the People, Runs and Times numbers, classes by size, the flow per heat and the workers. Names are left off unless **Include names** is ticked, since the report is likely to be emailed to a board or region.
-- **CSV** on the event page downloads every number, one a row (no lists of names). **Events CSV** on the club page downloads the event table for the range shown. The columns are in [Results exports](exports.md).
+- **Print report** on the event page makes a printable report, one sheet for a typical event: the People, Runs and Times numbers, classes by size, the flow per heat and the workers. Names are left off unless **Include names** is ticked, since the report is likely to be emailed to a board or region.
+- **CSV** on the event page downloads every number on the page, one a row (no lists of no-shows or first-timers). **Events CSV** on the club page downloads the event table for the range shown. The columns are in [Results exports](exports.md).
 
 ## Sharing on live.axti.me
 
