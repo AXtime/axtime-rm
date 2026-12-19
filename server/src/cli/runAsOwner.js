@@ -161,10 +161,12 @@ export function fileProblem({
   canRead,
   canWriteTo,
 }) {
+  // Only after sudo on Linux switched user, so POSIX paths on every test machine.
+  const { basename, resolve } = path.posix;
   if ((command === 'restore' || command === 'import-rm') && rest.length === 1) {
-    const file = path.resolve(cwd, rest[0]);
+    const file = resolve(cwd, rest[0]);
     if (canRead(file)) return null;
-    const copy = `/var/tmp/${path.basename(file)}`;
+    const copy = `/var/tmp/${basename(file)}`;
     return [
       `The user ${user} can't read ${file}. Copy it where it can, then use the copy:`,
       `  sudo cp -r ${shellWord(file)} /var/tmp/ && sudo chown -R ${shellWord(user)}: ${shellWord(copy)}`,
@@ -172,7 +174,7 @@ export function fileProblem({
     ].join('\n');
   }
   if (command === 'backup' && out) {
-    const target = path.resolve(cwd, out);
+    const target = resolve(cwd, out);
     if (canWriteTo(target)) return null;
     return `The user ${user} can't write ${target}. Leave out --out: the backup goes to the data folder's backups folder, and sudo cp can copy it from there.`;
   }

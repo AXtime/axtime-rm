@@ -281,11 +281,13 @@ export function handStartedDataDir({ platform, env, home, cwd, packaged, homeOf 
  * @returns {string | null}
  */
 export function earlierDataNote({ handStarted, dataDir, exists, isSetUp }) {
-  if (!handStarted || path.resolve(handStarted) === path.resolve(dataDir)) return null;
-  if (exists(path.join(dataDir, DB_FILE_NAME))) return null;
+  // Linux only (handStartedDataDir is null elsewhere), so POSIX paths on every test machine.
+  const { join, resolve } = path.posix;
+  if (!handStarted || resolve(handStarted) === resolve(dataDir)) return null;
+  if (exists(join(dataDir, DB_FILE_NAME))) return null;
   // Starting `./axtime` makes the database before the setup wizard is filled in (the Pi guide
   // has you do just that to try it), so only a database with a user counts.
-  if (!exists(path.join(handStarted, DB_FILE_NAME)) || !isSetUp(handStarted)) return null;
+  if (!exists(join(handStarted, DB_FILE_NAME)) || !isSetUp(handStarted)) return null;
   return [
     `Note: AXti.me started by hand already has data in ${handStarted}`,
     `(a club set up before installing the service, for example). The service keeps its data in`,
