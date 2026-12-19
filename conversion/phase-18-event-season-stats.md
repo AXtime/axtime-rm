@@ -48,7 +48,7 @@ Written down so the page, the CSV and the tests agree. All times are integer ms 
 - **Driver:** an entry's `member_id`; an entry with no member link counts as its own driver, matched across events by first and last name, case and spaces ignored (decision 3).
 - **Showed up:** has at least one run (any status, including DNF and rerun). **No-show:** registered, no runs (decision 2). Split into **checked in, no runs** (left early, broke down) and **never checked in**.
 - **First-timer:** a driver whose first entry at this club, in date order, is this event. **Rookie:** the existing `is_rookie` tick, shown separately because clubs use it for their novice class.
-- **Run:** a finished run (`status = 'F'`). Queued runs are not counted. **Rerun:** `penalty = 'rerun'`; counted in "runs on course" but not in "runs per driver", as in scoring.
+- **Run:** a finished run (`status = 'F'`), including runs timed to an UNKNOWN DRIVER placeholder. Queued runs are not counted. **Rerun:** `penalty = 'rerun'`; counted in "runs on course" but not in "runs per driver", as in scoring.
 - **Cone rate:** cones ÷ finished runs that aren't reruns, shown as "a cone every N runs" and cones per run.
 - **Heat:** `runs.session`. Within a heat: **first start**, **last finish**, **runs per hour** = finished runs × 3,600,000 ÷ (last finish − first start).
 - **On course:** the union of each run's [start, finish]. A **gap** is time inside a heat with nothing on course; gaps under 30 seconds are normal staging and are not listed. The page lists the three longest gaps per heat with the run before and after.
@@ -130,6 +130,9 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
   - A timer event goes to the heat its run is in, or whose time on course holds it; one between heats counts in the total only.
   - An unknown or non-numeric event id is 404 (no such event), and any query string is 400. The TTOD block is read as stored (`event_stats`), so the golden check is the scoring tests' own.
   - The Weekend numbers for day 2 and later of a multi-day event are in the API (`weekend`) already; P18.2 shows them.
+  - Runs timed to an UNKNOWN DRIVER placeholder count in runs, cones and flow (the car was on course); placeholders are left out only of the people counts and lists.
+  - Within one event (or the days of one weekend), an entry with no member whose name matches a linked entry is that member, so a driver entered once linked and once by hand counts once as a driver and as a first-timer.
+  - A tie for 1st in a class is a 0 ms class gap.
 
 ### P18.2 — Event Stats page
 - `views/club/EventStatsView.vue`, route and event bar item, chart components (`StatTile`, `BarChart`, `Timeline`) with UI kit entries, live refresh from `results` and `reg`, empty states, multi-day Weekend row.

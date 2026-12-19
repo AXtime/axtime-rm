@@ -184,6 +184,22 @@ test('first-timers: by member link, by name for walk-ups, once per driver', () =
   assert.equal(p.drivers, 5);
 });
 
+test('a driver entered once linked and once by hand counts once', () => {
+  const linked = entry({ memberId: 9, firstName: 'Dee', lastName: 'Double', carNumber: '1' });
+  const byHand = entry({ firstName: 'dee', lastName: 'DOUBLE', carNumber: '101' });
+  const p = eventReport(input({ entries: [linked, byHand] })).people;
+  assert.deepEqual([p.drivers, p.firstTimers], [1, 1]);
+  const w = eventReport(
+    input({
+      weekend: [
+        { dayNumber: 1, entries: [byHand], runs: 1, cones: 0 },
+        { dayNumber: 2, entries: [linked], runs: 1, cones: 0 },
+      ],
+    }),
+  ).weekend;
+  assert.equal(w?.drivers, 1);
+});
+
 test('driverKey: member id, else name ignoring case and outer spaces', () => {
   assert.equal(driverKey({ memberId: 4, firstName: 'A', lastName: 'B' }), 'm4');
   assert.equal(
@@ -201,7 +217,6 @@ test('runs: reruns count on course but not per driver; cone rate leaves reruns o
     run({ participantId: a.id, driverRunNumber: 2, penalty: 'off' }),
     run({ participantId: b.id, cones: 1 }),
     run({ participantId: b.id, driverRunNumber: 2, penalty: 'dnf' }),
-    run({ participantId: 999, cones: 5 }), // a placeholder's run: not on the page
   ];
   const r = eventReport(input({ entries: [a, b], runs })).runs;
   assert.deepEqual(
@@ -210,6 +225,42 @@ test('runs: reruns count on course but not per driver; cone rate leaves reruns o
   );
   assert.equal(r.runsPerCone, 2);
   assert.equal(r.conesPerRun, 0.5);
+});
+
+test('runs: placeholder runs count (they were on course); cones per run has two decimals', () => {
+  const a = entry();
+  const runs = [
+    ...Array.from({ length: 99 }, () => run({ participantId: a.id })),
+    run({ participantId: 999, cones: 7 }), // UNKNOWN DRIVER: not an entry on the page
+  ];
+  const r = eventReport(input({ entries: [a], runs })).runs;
+  assert.deepEqual([r.runs, r.cones, r.conesPerRun], [100, 7, 0.07]);
+  const third = eventReport(
+    input({
+      entries: [a],
+      runs: [
+        run({ participantId: a.id, cones: 1 }),
+        run({ participantId: a.id }),
+        run({ participantId: a.id }),
+      ],
+    }),
+  ).runs;
+  assert.equal(third.conesPerRun, 0.33);
+});
+
+test('flow: a placeholder run fills the course, so no false gap', () => {
+  const a = entry();
+  const f = eventReport(
+    input({
+      entries: [a],
+      runs: [
+        run({ participantId: a.id, rawMs: 60_000, finishedAt: T0 + MIN }),
+        run({ participantId: 999, rawMs: 60_000, finishedAt: T0 + 2 * MIN }),
+        run({ participantId: a.id, rawMs: 60_000, finishedAt: T0 + 3 * MIN }),
+      ],
+    }),
+  ).flow;
+  assert.deepEqual([f.heats[0].runs, f.heats[0].gaps.length], [3, 0]);
 });
 
 test('runs: cones by station, station 0 left out, the most-hit one named', () => {
@@ -270,6 +321,23 @@ test('times: class gaps by class group, closest first, a class of one left out',
     ],
   );
   assert.equal(t.closestClass?.group, 'ST');
+});
+
+test('times: a tie for 1st is a 0 ms gap, the closest class', () => {
+  const entries = [
+    entry({ className: 'SS', rankClass: 1, bestMs: 50_000 }),
+    entry({ className: 'SS', rankClass: 2, bestMs: 50_400, diffPrevClassMs: 400 }),
+    entry({ className: 'STR', rankClass: 1, bestMs: 51_000 }),
+    entry({ className: 'STR', rankClass: 1, bestMs: 51_000, diffPrevClassMs: 0 }),
+  ];
+  const t = eventReport(input({ entries })).times;
+  assert.deepEqual(
+    t.classGaps.map((g) => [g.group, g.gapMs]),
+    [
+      ['STR', 0],
+      ['SS', 400],
+    ],
+  );
 });
 
 test('times: biggest improvement from the first counted run, within max runs', () => {

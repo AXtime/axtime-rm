@@ -124,6 +124,26 @@ export const nameKey = (p) => `${norm(p.firstName)}|${norm(p.lastName)}`;
 /** @param {{ memberId: number | null, firstName: string, lastName: string }} p */
 export const driverKey = (p) => (p.memberId != null ? `m${p.memberId}` : `n${nameKey(p)}`);
 
+/**
+ * Driver keys for a set of entries that belong together (one event, or the days of one): an
+ * entry with no member whose name matches a linked entry among them is that member, so a driver
+ * entered once linked and once typed in by hand counts once.
+ * @param {readonly { memberId: number | null, firstName: string, lastName: string }[]} entries
+ * @returns {(p: { memberId: number | null, firstName: string, lastName: string }) => string}
+ */
+export function driverKeys(entries) {
+  /** @type {Map<string, number>} */
+  const memberByName = new Map();
+  for (const e of entries) {
+    if (e.memberId != null && !memberByName.has(nameKey(e)))
+      memberByName.set(nameKey(e), e.memberId);
+  }
+  return (p) => {
+    const member = p.memberId ?? memberByName.get(nameKey(p));
+    return member != null ? `m${member}` : `n${nameKey(p)}`;
+  };
+}
+
 /** @param {number} n @param {number} d One decimal, 0 when there is nothing to divide by. */
 const ratio = (n, d) => (d > 0 ? Math.round((n * 10) / d) / 10 : 0);
 
@@ -173,8 +193,9 @@ export function eventReport(input) {
         }
       : null;
   };
-  // Runs of entries that are not on the page (a placeholder's) are left out everywhere.
-  const finished = input.runs.filter((r) => r.status === 'F' && byId.has(r.participantId));
+  // Every finished run, placeholders' ("UNKNOWN DRIVER") included: they took time on course and
+  // count in the runs, cones and flow; only the people lists leave placeholders out.
+  const finished = input.runs.filter((r) => r.status === 'F');
   const final = event.resultsSettled || event.date < input.today;
 
   return {
@@ -220,13 +241,14 @@ function people(input, finished, ref) {
       : !earlierNames.has(nameKey(e));
   /** @type {Set<string>} */
   const seen = new Set();
+  const keyOf = driverKeys(entries);
   const firstTimers = entries.filter((e) => {
-    const key = driverKey(e);
+    const key = keyOf(e);
     if (seen.has(key) || !isNew(e)) return false;
     seen.add(key);
     return true;
   });
-  const drivers = new Set(entries.map(driverKey));
+  const drivers = new Set(entries.map(keyOf));
   const groupName = new Map(input.runGroups.map((g) => [g.id, g]));
   const runGroups = countBy(
     entries.filter((e) => e.runGroupId != null && groupName.has(e.runGroupId)),
@@ -297,7 +319,7 @@ function runsSection(input, finished, ref) {
     driverRuns,
     runsPerDriver: ratio(driverRuns, drivers),
     cones,
-    conesPerRun: ratio(cones * 10, driverRuns) / 10,
+    conesPerRun: driverRuns > 0 ? Math.round((cones * 100) / driverRuns) / 100 : 0,
     runsPerCone: cones > 0 ? ratio(driverRuns, cones) : 0,
     dnfs: finished.filter((r) => r.penalty === 'dnf').length,
     offCourse: finished.filter((r) => r.penalty === 'off').length,
@@ -333,8 +355,8 @@ function times(input, finished, ref) {
     groups.set(key, list);
   }
   for (const [group, list] of groups) {
-    const first = list.find((e) => e.rankClass === 1);
-    const second = list.find((e) => e.rankClass === 2);
+    // By place, so a tie for 1st (two at place 1) shows as a 0 ms gap.
+    const [first, second] = [...list].sort((a, b) => a.rankClass - b.rankClass);
     if (!first || !second) continue;
     classGaps.push({
       group,
@@ -370,7 +392,7 @@ function times(input, finished, ref) {
       const { runs, bestMs } = /** @type {{ runs: number, bestMs: number }} */ (perDriver.get(id));
       return { id, runs, firstMs: run.totalMs, bestMs, gainMs: run.totalMs - bestMs };
     })
-    .filter((i) => i.runs >= 2 && i.gainMs > 0)
+    .filter((i) => i.runs >= 2 && i.gainMs > 0 && ref(i.id) !== null)
     .sort((a, b) => b.gainMs - a.gainMs || a.id - b.id)
     .slice(0, TOP_IMPROVEMENTS)
     .map(({ id, firstMs, bestMs, gainMs }) => ({ entry: ref(id), firstMs, bestMs, gainMs }));
@@ -554,7 +576,10 @@ function weekend(days) {
   if (!days || days.length < 2) return null;
   return {
     days: days.length,
-    drivers: new Set(days.flatMap((d) => d.entries.map(driverKey))).size,
+    drivers: (() => {
+      const all = days.flatMap((d) => d.entries);
+      return new Set(all.map(driverKeys(all))).size;
+    })(),
     entries: days.reduce((sum, d) => sum + d.entries.length, 0),
     runs: days.reduce((sum, d) => sum + d.runs, 0),
     cones: days.reduce((sum, d) => sum + d.cones, 0),
