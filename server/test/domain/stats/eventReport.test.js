@@ -5,6 +5,7 @@ import {
   driverKey,
   eventReport,
   MIN_GAP_MS,
+  nameKey,
   runTotals,
 } from '../../../src/domain/stats/eventReport.js';
 
@@ -557,4 +558,49 @@ test('runTotals: the club page numbers match the event page', () => {
   assert.equal(totals.runsPerHour, report.flow.runsPerHour);
   // The 4th run is past max runs (3), so the course time is the median of 60 and 50 s.
   assert.equal(totals.courseTimeMs, 55_000);
+});
+
+test('nameKey trims spaces and lowercases A to Z only, as SQLite does (Copilot, #271)', () => {
+  assert.equal(nameKey({ firstName: '  Ann ', lastName: 'LEE' }), 'ann|lee');
+  // SQLite's lower() leaves É alone, so the key must too, or the repo's lookup can't find it.
+  assert.equal(nameKey({ firstName: 'Élodie', lastName: 'X' }), 'Élodie|x');
+});
+
+test('a driver is a first-timer only if none of their entries was seen before (Copilot, #271)', () => {
+  const linked = entry({ memberId: 7, firstName: 'Ann', lastName: 'Lee' });
+  // A typed-in entry with the same name merges into member 7; its name was never seen before,
+  // but the member was.
+  const typed = entry({ firstName: 'Ann', lastName: 'Lee' });
+  const r = eventReport(
+    input({
+      entries: [typed, linked],
+      earlier: { memberIds: [7], names: [], unlinkedNames: [] },
+    }),
+  );
+  assert.equal(r.people.drivers, 1);
+  assert.equal(r.people.firstTimers, 0);
+});
+
+test('runs per driver counts one driver for a linked and a typed-in entry (Copilot, #271)', () => {
+  const linked = entry({ memberId: 9, firstName: 'Bo', lastName: 'Kay' });
+  const typed = entry({ firstName: 'Bo', lastName: 'Kay' });
+  const r = eventReport(
+    input({
+      entries: [linked, typed],
+      runs: [
+        run({ participantId: linked.id }),
+        run({ participantId: typed.id, finishedAt: T0 + MIN }),
+      ],
+    }),
+  );
+  assert.equal(r.runs.runsPerDriver, 2);
+});
+
+test('every heat of the event is in the workers list, even one nobody was assigned to', () => {
+  const r = eventReport(input({ workers: [{ station: 'Starter', session: 1, kind: 'assigned' }] }));
+  assert.deepEqual(
+    r.workers.heats.map((h) => h.session),
+    [1, 2],
+  );
+  assert.equal(r.workers.heats[1].stations[0].assigned, 0);
 });

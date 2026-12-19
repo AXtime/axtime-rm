@@ -110,7 +110,8 @@ test('folders and files the owner can read and write', (t) => {
   assert.equal(canWriteTo(path.join(dir, 'new.axtbak')), true);
   assert.equal(canWriteTo(path.join(dir, 'no-folder', 'new.axtbak')), false);
   assert.equal(canWriteTo(path.join(dir, 'backup')), false, 'a folder is not a file');
-  if (process.getuid?.() === 0) return; // root reads anything
+  // Root reads anything, and Windows file modes don't stop reading.
+  if (process.getuid?.() === 0 || process.platform === 'win32') return;
   chmodSync(path.join(dir, 'backup', 'members.json'), 0o000);
   assert.equal(canReadFile(path.join(dir, 'backup')), false);
 });

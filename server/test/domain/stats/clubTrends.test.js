@@ -303,3 +303,20 @@ test('club trends: does not change its input', () => {
   });
   assert.equal(JSON.stringify({ events, entries }), before);
 });
+
+test('club trends: a driver with two entries at one event is new only if both are (Copilot, #273)', () => {
+  nextId = 1;
+  const events = [ev(1, '2026-03-01'), ev(2, '2026-04-01')];
+  const entries = [
+    en(1, 'Ann Lee', { memberId: 1 }),
+    // Event 2: a new member with the same name (new by itself) and a typed-in Ann Lee, whose name
+    // was seen at event 1. They are one driver, so the event page doesn't count her as new.
+    en(2, 'Ann Lee', { memberId: 5 }),
+    en(2, 'Ann Lee'),
+  ];
+  const t = clubTrends({ today: '2026-12-19', query: { kind: '12m' }, events, entries });
+  assert.deepEqual(
+    t.events.map((r) => r.firstTimers),
+    [1, 0],
+  );
+});
