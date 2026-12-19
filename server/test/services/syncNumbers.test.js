@@ -120,3 +120,19 @@ test('turning sharing off sends numbers: null for each published event', (t) => 
   syncRepo(s.db).noteStats(s.event.id); // as the club settings route does
   assert.equal(s.nextStats().numbers, null);
 });
+
+test('a restart does not send numbers again; a change to an earlier event does', (t) => {
+  const s = setup(t);
+  s.share(true);
+  s.run('1', 45_000);
+  assert.ok(s.nextStats().numbers);
+  // The same database, a new sync service (RM restarted): nothing moved, nothing to send.
+  const again = createSync({ db: s.db, clock: () => 1_750_000_000_000, newId: () => 'live-2' });
+  assert.deepEqual(again.takeBatches(), []);
+  // An earlier event of the club gains an entry: first-timers may have changed.
+  const season = aSeason(s.db, s.club.id, { year: 2025 });
+  const earlier = anEvent(s.db, { clubId: s.club.id, seasonId: season.id }, { date: '2025-05-01' });
+  aParticipant(s.db, earlier.id, { carNumber: '9', firstName: 'Ada', lastName: 'Lovelace' });
+  const stats = s.nextStats();
+  assert.equal(stats.numbers.firstTimers, 2);
+});

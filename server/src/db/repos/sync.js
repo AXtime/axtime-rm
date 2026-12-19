@@ -210,16 +210,20 @@ export function syncRepo(db) {
     },
 
     /**
-     * Published events that have stats, with the data revision their numbers come from, for the
-     * given clubs.
+     * Published events that have stats, for the given clubs, each with a key that changes when
+     * its numbers may (phase-18 P18.7): its own data revision and date, and the newest data
+     * revision of the club's earlier events (which decide who is a first-timer).
      * @param {readonly number[]} clubIds
-     * @returns {{ eventId: number, clubId: number, dataRev: number }[]}
+     * @returns {{ eventId: number, clubId: number, key: string }[]}
      */
     statsRevs(clubIds) {
       if (clubIds.length === 0) return [];
       return db
         .prepare(
-          `SELECT s.event_id, s.club_id, e.data_rev FROM sync_state s
+          `SELECT s.event_id, s.club_id, e.data_rev, e.date,
+             (SELECT MAX(p.data_rev) FROM events p WHERE p.club_id = e.club_id AND p.date < e.date)
+               AS earlier_rev
+           FROM sync_state s
            JOIN events e ON e.id = s.event_id JOIN event_stats st ON st.event_id = s.event_id
            WHERE s.enabled = 1 AND s.club_id IN (SELECT value FROM json_each(?))
            ORDER BY s.event_id`,
@@ -228,7 +232,7 @@ export function syncRepo(db) {
         .map((r) => ({
           eventId: Number(r.event_id),
           clubId: Number(r.club_id),
-          dataRev: Number(r.data_rev),
+          key: `${r.data_rev}:${r.date}:${r.earlier_rev ?? 0}`,
         }));
     },
 

@@ -81,6 +81,12 @@ export const EPOCH_KEY = 'sync.epoch';
  */
 export const NO_PHOTOS_KEY = 'sync.noPhotos';
 
+/**
+ * The settings key keeping, per shared published event, what its numbers were last noted for
+ * (phase-18 P18.7), so a restart doesn't send every event's numbers again.
+ */
+export const NUMBERS_KEY = 'sync.numbersRevs';
+
 /** Epoch ms of local midnight (the event day's end, for `sendToLive: after-event`). */
 const localMidnight = (/** @type {number} */ y, /** @type {number} */ m, /** @type {number} */ d) =>
   new Date(y, m, d).getTime();
@@ -128,12 +134,6 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
   const photos = photosRepo(db);
   const clubs = clubsRepo(db);
   const statsService = createStatsService({ db });
-  /**
-   * The data revision each event's numbers were last noted for (phase-18 P18.7). Kept in memory:
-   * after a restart every shared event's numbers go once more, which live takes as unchanged.
-   * @type {Map<number, number>}
-   */
-  const numbersRev = new Map();
 
   /**
    * An event's `stats` change: the stored TTOD block, with the event's numbers when its club
@@ -146,24 +146,42 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     if (!block) return null;
     const event = events.getById(eventId);
     const club = event ? clubs.getById(event.clubId) : null;
-    const shared = event && club && sharesStats(club);
-    return { ...block, numbers: shared ? numbersData(statsService.eventReport(event)) : null };
+    if (!event || !club || !sharesStats(club)) return { ...block, numbers: null };
+    try {
+      return { ...block, numbers: numbersData(statsService.eventReport(event)) };
+    } catch {
+      // The numbers are extra: an event whose report fails still sends its TTOD block, and the
+      // field left out keeps what live has, rather than holding up every club's results.
+      return block;
+    }
   }
 
   /**
-   * Notes a `stats` change for each published event of a sharing club whose entries or runs moved
-   * since its numbers were last noted: the event_stats triggers only see the TTOD block change.
-   * Runs at the start of each send, so the numbers follow at the pace of the results.
+   * Notes a `stats` change for each published event of a sharing club whose numbers may have
+   * moved since they were last noted: its entries or runs, its date, or the club's earlier events
+   * (first-timers) changed. The event_stats triggers only see the TTOD block change. Runs at the
+   * start of each send, inside its transaction, so the numbers follow at the pace of the results
+   * and what was noted is kept (in settings) only if the send's notes are.
    */
   function noteMovedNumbers() {
     const sharing = clubs
       .list()
       .filter(sharesStats)
       .map((c) => c.id);
-    for (const { eventId, dataRev } of sync.statsRevs(sharing)) {
-      if (numbersRev.get(eventId) === dataRev) continue;
+    const stored = settings.get(NUMBERS_KEY, {});
+    /** @type {Record<string, string>} */
+    const was = stored && typeof stored === 'object' ? /** @type {any} */ (stored) : {};
+    /** @type {Record<string, string>} */
+    const now = {};
+    let changed = false;
+    for (const { eventId, key } of sync.statsRevs(sharing)) {
+      now[eventId] = key;
+      if (was[eventId] === key) continue;
       sync.noteStats(eventId);
-      numbersRev.set(eventId, dataRev);
+      changed = true;
+    }
+    if (changed || Object.keys(was).length !== Object.keys(now).length) {
+      settings.set(NUMBERS_KEY, now);
     }
   }
 
