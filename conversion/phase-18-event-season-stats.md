@@ -142,6 +142,7 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
   - The API's heats carry `finishes` (every finish time) for the timeline; the domain added it here.
   - Workers list only the stations someone was put on, with "Nobody on: …" for the rest, so a club with 22 stations doesn't get a 22-row table per heat.
   - The heat table of timer trouble shows only when there is trouble and more than one heat.
+  - Besides the streams, a live page asks again every 30 seconds: timer resets, times with no car and photos send no results or registration message.
   - The demo club's runs all finish at the moment the demo is added, so its Flow section is meaningless until P18.5 spreads them over the day.
 
 ### P18.3 — Club trends engine

@@ -21,6 +21,8 @@ import {
   coneRateText,
   durationText,
   entryText,
+  gapText,
+  IDLE_REFRESH_MS,
   noRunsLabel,
   REFRESH_MS,
   shareText,
@@ -56,6 +58,11 @@ async function read() {
 const refresh = throttle(read, REFRESH_MS);
 /** @type {(() => void)[]} */
 let leave = [];
+// Some numbers change with no stream message (a reset start, a time with no car, a photo sent),
+// so a live page also asks again now and then.
+const idle = setInterval(() => {
+  if (stats.value && !stats.value.event.final) refresh.call();
+}, IDLE_REFRESH_MS);
 watch(
   eventId,
   (id) => {
@@ -76,6 +83,7 @@ watch(
   { immediate: true },
 );
 onBeforeUnmount(() => {
+  clearInterval(idle);
   for (const stop of leave) stop();
   refresh.stop();
   asked++;
@@ -237,7 +245,7 @@ const timerTotal = computed(() => {
             v-if="s.times.closestClass"
             label="Closest class"
             :value="s.times.closestClass.group"
-            :detail="`1st to 2nd: ${timeText(s.times.closestClass.gapMs)} s`"
+            :detail="`1st to 2nd: ${gapText(s.times.closestClass.gapMs)} s`"
           />
           <StatTile label="Course time" :value="timeText(s.times.courseTimeMs)" detail="median clean run" />
         </StatTiles>
@@ -249,7 +257,7 @@ const timerTotal = computed(() => {
               <tbody>
                 <tr v-for="g in s.times.classGaps" :key="g.group">
                   <td>{{ g.group }}</td>
-                  <td class="num">{{ timeText(g.gapMs) }}</td>
+                  <td class="num">{{ gapText(g.gapMs) }}</td>
                   <td>{{ g.first?.name }}</td>
                 </tr>
               </tbody>
@@ -264,7 +272,7 @@ const timerTotal = computed(() => {
                   <td>{{ i.entry?.name }}</td>
                   <td class="num">{{ timeText(i.firstMs) }}</td>
                   <td class="num">{{ timeText(i.bestMs) }}</td>
-                  <td class="num">{{ timeText(i.gainMs) }}</td>
+                  <td class="num">{{ gapText(i.gainMs) }}</td>
                 </tr>
               </tbody>
             </table>

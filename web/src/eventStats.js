@@ -9,6 +9,12 @@ import { formatMs } from './timeKeeper.js';
 export const REFRESH_MS = 5_000;
 
 /**
+ * And on a slow timer while the day isn't over: timer resets, times with no car and photos send
+ * no results or registration message.
+ */
+export const IDLE_REFRESH_MS = 30_000;
+
+/**
  * A wall-clock time, for first start, last finish and gaps.
  * @param {number | null} ms Epoch ms.
  */
@@ -34,6 +40,12 @@ export function durationText(ms) {
  * @param {number} ms
  */
 export const timeText = (ms) => (ms > 0 ? formatMs(ms) : '–');
+
+/**
+ * A gap between two times: 0 is a tie and reads 0.000, not a dash.
+ * @param {number} ms
+ */
+export const gapText = (ms) => formatMs(Math.max(0, ms));
 
 /**
  * "12 of 74" with the share when it says something.

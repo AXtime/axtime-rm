@@ -5,6 +5,7 @@ import {
   coneRateText,
   durationText,
   entryText,
+  gapText,
   noRunsLabel,
   shareText,
   throttle,
@@ -28,6 +29,8 @@ test('words for counts, times and entries', () => {
   assert.equal(coneRateText(0), 'no cones');
   assert.equal(timeText(45_123), '45.123');
   assert.equal(timeText(0), '–');
+  assert.equal(gapText(0), '0.000');
+  assert.equal(gapText(41), '0.041');
   assert.equal(
     entryText({ name: 'Avery Sample', carNumber: '11', className: 'SS' }),
     'Avery Sample · #11 SS',
