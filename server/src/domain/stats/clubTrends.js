@@ -191,11 +191,15 @@ function firstTimersByEvent(dated, entriesOf) {
       e.memberId != null
         ? !members.has(e.memberId) && !unlinkedNames.has(nameKey(e))
         : !names.has(nameKey(e));
+    // As on the event page: a driver is new only if none of their entries here was seen before.
+    /** @type {Map<string, boolean>} */
+    const newDriver = new Map();
+    for (const e of list) newDriver.set(keyOf(e), (newDriver.get(keyOf(e)) ?? true) && isNew(e));
     out.set(
       ev.id,
       list.filter((e) => {
         const key = keyOf(e);
-        if (seen.has(key) || !isNew(e)) return false;
+        if (seen.has(key) || !newDriver.get(key)) return false;
         seen.add(key);
         return true;
       }),

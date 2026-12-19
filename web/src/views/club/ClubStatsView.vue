@@ -45,11 +45,20 @@ const loading = ref(true);
 const seasons = ref([]);
 const range = computed(() => rangeFromQuery(route.query));
 let asked = 0;
+/** The club the seasons belong to, so another club's seasons never fill the pickers. */
+let seasonsOf = '';
 
 async function load() {
   const mine = ++asked;
   loading.value = true;
   error.value = '';
+  // Never leave the last report up while another loads or after a failed load, where it could
+  // pass for the one asked for.
+  stats.value = null;
+  if (seasonsOf !== String(route.params.clubShort)) {
+    seasons.value = [];
+    seasonsOf = String(route.params.clubShort);
+  }
   try {
     await clubs.load();
     const target = club.value;
