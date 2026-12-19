@@ -350,9 +350,8 @@ export function createDemoService({
       weekendRng,
     });
     // What the club stats need (phase-18 P18.5), each from a stream of its own so the season's
-    // entries above come out the same: last season (and its runs), a few no-shows at past
-    // events, and finish times spread through each day. No-shows run no runs, so run times
-    // after the first one are drawn differently from before; that's fine, nothing pins them.
+    // entries and runs above come out the same: last season (and its runs), a few no-shows at
+    // past events, and finish times spread through each day.
     const lastPlan = demoLastSeason(seededRandom(DEMO_SEED + 3), people, {
       firstDate: plan[0].date,
     });
@@ -760,10 +759,17 @@ export function createDemoService({
       }
       let count = 0;
       for (const session of [1, 2]) {
-        const heat = drivers.filter((d) => d.runGroup === session - 1 && d.ready);
+        const heat = drivers.filter((d) => d.runGroup === session - 1);
+        const draw = link?.rng ?? random;
         for (let n = 0; n < (planned.runsPerDriver ?? DEMO_RUNS_PER_DRIVER); n++) {
           for (const d of heat) {
-            runOnce(event.id, d, session, n, link?.rng ?? random);
+            // A no-show's run is drawn and thrown away, so every run after it (today's event
+            // too) comes out as it did before no-shows.
+            if (!d.ready) {
+              demoRun(draw ?? rng, people[d.member], n);
+              continue;
+            }
+            runOnce(event.id, d, session, n, draw);
             if (++count % PAUSE_EVERY === 0) await pause();
           }
         }
