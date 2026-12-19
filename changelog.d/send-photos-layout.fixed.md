@@ -1,0 +1,1 @@
+- **Send photos:** the consent checkbox has a gap before its text again, and on a phone the "Your photos" tiles are wide enough that "Waiting for approval" no longer runs into the next tile.
