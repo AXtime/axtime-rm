@@ -29,6 +29,13 @@ const COPY_LETTER = Object.freeze({ display: 'd', thumb: 't', original: 'o' });
 /** A stored path: an event's folder (or members/), a generated name and the copy letter. */
 const STORED = /^(?:\d+|members)\/[0-9a-f-]{36}-[dto]\.jpg$/;
 
+/**
+ * Whether a path relative to the photos folder is one this module stores (the backup computer
+ * copies only those, P12.9c).
+ * @param {string} relative
+ */
+export const isStoredPhotoName = (relative) => STORED.test(relative);
+
 /** How long a rejected photo's files stay before they are deleted (Chris's plan: 7 days). */
 export const REJECTED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** An upload that never got its files is cleared after a day. */

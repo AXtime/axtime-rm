@@ -1,0 +1,1 @@
+Backup computer: photo files are copied to it too; the two computers find each other again after an address change; a computer with data of its own can become the backup computer (typed REPLACE, its data kept in a backup first); `axtime doctor` reports the pair (P12.9c).

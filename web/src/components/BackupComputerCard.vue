@@ -12,11 +12,18 @@ import { mainHealthLine, noticeLine } from '../backupComputer.js';
 import { useBackupComputerStore } from '../stores/backupComputer.js';
 import { useConfirmStore } from '../stores/confirm.js';
 import { useToastsStore } from '../stores/toasts.js';
+import SetupBackupComputer from './SetupBackupComputer.vue';
 
 const props = defineProps({
   /** Smaller, for the event home page's side column. */
   compact: { type: Boolean, default: false },
+  /** Offer "Make this the backup computer" on a computer with data (Backups page, P12.9c). */
+  canReplace: { type: Boolean, default: false },
 });
+/** Showing "Make this the backup computer" instead of the card's own steps. */
+const replacing = ref(false);
+/** Paired as the backup computer: its home page is the backup screen now. */
+const becameBackup = () => window.location.assign('/');
 
 const toasts = useToastsStore();
 const confirm = useConfirmStore();
@@ -214,6 +221,13 @@ const when = (/** @type {number} */ ms) =>
       </p>
     </template>
 
+    <SetupBackupComputer
+      v-else-if="replacing"
+      replace
+      @back="replacing = false"
+      @paired="becameBackup"
+    />
+
     <template v-else>
       <p v-if="!props.compact" class="muted">
         A second laptop or Pi on the same Wi-Fi keeps a copy of everything as it happens. If this
@@ -223,6 +237,15 @@ const when = (/** @type {number} */ ms) =>
       <p class="row">
         <button class="btn" type="button" :disabled="busy" data-testid="backup-computer-pair" @click="act(api.openPairingWindow)">
           <MonitorSmartphone :size="16" aria-hidden="true" /> Pair a backup computer
+        </button>
+        <button
+          v-if="props.canReplace && !props.compact"
+          class="btn"
+          type="button"
+          data-testid="backup-computer-replace"
+          @click="replacing = true"
+        >
+          <Laptop :size="16" aria-hidden="true" /> Make this the backup computer…
         </button>
       </p>
     </template>

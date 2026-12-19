@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -8,6 +9,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
+  backupComputerCheck,
   formatReport,
   isLoopbackHost,
   isLoopbackUrl,
@@ -18,6 +20,7 @@ import {
 import { migrate } from '../../src/db/migrate.js';
 import { photosRepo } from '../../src/db/repos/photos.js';
 import { DB_FILE_NAME, openDatabase } from '../../src/db/sqlite.js';
+import { saveNode, singleNode } from '../../src/standby/node.js';
 import { aClub, aUser } from '../builders.js';
 import { testDb } from '../helpers/db.js';
 
@@ -220,4 +223,55 @@ test('photos: what they hold, and a warning when event photos would be refused (
   );
   assert.match(seen[0].detail, /^1 \(0\.0 GB, originals 0\.0 GB\); 50\.0 GB free$/);
   assert.match(seen[1].detail, /only 1\.0 GB free, so new event photos are refused/);
+});
+
+test('backupComputerCheck: role, term and whether the partner answers, no names (P12.9c)', async (t) => {
+  const dir = tempDir(t);
+  /** @type {import('../../src/cli/doctor.js').Check[]} */
+  let checks = [];
+  const add = (
+    /** @type {any} */ status,
+    /** @type {string} */ label,
+    /** @type {string} */ detail,
+  ) => checks.push({ status, label, detail });
+  await backupComputerCheck(dir, add, /** @type {any} */ (async () => assert.fail('not asked')));
+  assert.equal(byLabel(checks)['Backup computer'].detail, 'not paired');
+
+  const key = () => randomBytes(32).toString('base64url');
+  saveNode(dir, {
+    ...singleNode(),
+    role: 'primary',
+    term: 2,
+    peer: {
+      installId: '00000000-0000-4000-8000-0000000000c1',
+      name: 'Spare laptop',
+      address: 'http://192.168.1.9:5181',
+    },
+    keys: { enc: key(), mac: key() },
+    pairedAt: 1,
+  });
+  /** @param {any} answer */
+  const answering = (answer) =>
+    /** @type {any} */ (async () => ({ ok: true, json: async () => answer }));
+  const run = async (/** @type {any} */ fetchImpl) => {
+    checks = [];
+    await backupComputerCheck(dir, add, fetchImpl);
+    return byLabel(checks);
+  };
+  let c = await run(answering({ role: 'standby', term: 2 }));
+  assert.equal(c['Backup computer'].detail, 'this is the main computer (term 2)');
+  assert.equal(c.Partner.status, 'ok');
+  assert.match(c.Partner.detail, /backup computer answers at 192\.168\.1\.9:5181/);
+  assert.ok(!JSON.stringify(checks).includes('Spare laptop'), 'no computer names');
+  c = await run(answering({ role: 'primary', term: 3 }));
+  assert.match(c.Partner.detail, /took over \(term 3\)/);
+  c = await run(
+    /** @type {any} */ (
+      async () => {
+        throw new Error('off');
+      }
+    ),
+  );
+  assert.equal(c.Partner.status, 'warn');
+  assert.match(c.Partner.detail, /doesn't answer/);
 });

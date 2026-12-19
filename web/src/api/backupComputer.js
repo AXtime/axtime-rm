@@ -106,3 +106,22 @@ export const cancelJoin = () => del('/setup/backup-computer');
 
 /** Unpairs the spare from its setup screen. @returns {Promise<{ status: BackupComputerStatus }>} */
 export const unpairFromSetup = () => del('/setup/backup-computer/pair');
+
+// --- A computer with data of its own becomes the backup computer anyway (P12.9c) ------------
+
+/** @returns {Promise<{ candidates: BackupCandidate[] }>} */
+export const findMainComputersToReplace = () => get('/backup-computer/replace/candidates');
+
+/**
+ * @param {string} address
+ * @param {string} confirm The typed word (REPLACE).
+ * @returns {Promise<{ status: BackupComputerStatus }>}
+ */
+export const startReplace = (address, confirm) =>
+  post('/backup-computer/replace', { address, confirm });
+
+/** @param {boolean} match @returns {Promise<{ status: BackupComputerStatus }>} */
+export const confirmReplace = (match) => post('/backup-computer/replace/confirm', { match });
+
+/** @returns {Promise<{ status: BackupComputerStatus }>} */
+export const cancelReplace = () => del('/backup-computer/replace');

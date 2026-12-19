@@ -2,15 +2,42 @@
 <!-- "Be the backup computer" on a new computer's setup screen (phase 12, P12.6): find the main
      computer on the Wi-Fi (or type its address), compare the six-digit check number on both
      screens, and press They match. The main computer must be waiting (Pair a backup computer on
-     its Backups page or live event page). -->
+     its Backups page or live event page). With `replace` (P12.9c), the same steps on a computer
+     that has data of its own: typed REPLACE, and its data is kept in a backup, then replaced by
+     the main computer's copy. -->
 <script setup>
 import { Laptop, RefreshCw } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import * as api from '../api/backupComputer.js';
 import { ApiError } from '../api/client.js';
+import { REPLACE_WORD } from '../backups.js';
 import FormField from './FormField.vue';
 
+const props = defineProps({
+  /** This computer has data of its own, which the copy replaces (Backups page, owners only). */
+  replace: { type: Boolean, default: false },
+});
 const emit = defineEmits(['back', 'paired']);
+
+const calls = props.replace
+  ? {
+      status: api.getBackupComputer,
+      find: api.findMainComputersToReplace,
+      join: (/** @type {string} */ where) => api.startReplace(where, word.value.trim()),
+      confirm: api.confirmReplace,
+      cancel: api.cancelReplace,
+    }
+  : {
+      status: api.getSetupBackup,
+      find: api.findMainComputers,
+      join: api.joinMainComputer,
+      confirm: api.confirmJoin,
+      cancel: api.cancelJoin,
+    };
+/** The typed word, in replace mode. */
+const word = ref('');
+const wordError = ref('');
+const wordOk = computed(() => !props.replace || word.value.trim() === REPLACE_WORD);
 
 /** @type {import('vue').Ref<import('../api/backupComputer.js').BackupCandidate[]>} */
 const candidates = ref([]);
@@ -27,7 +54,7 @@ const joining = computed(() => status.value?.joining ?? null);
 async function look() {
   looking.value = true;
   try {
-    candidates.value = (await api.findMainComputers()).candidates;
+    candidates.value = (await calls.find()).candidates;
   } catch {
     candidates.value = [];
   } finally {
@@ -39,7 +66,7 @@ async function look() {
 let timer;
 onMounted(async () => {
   try {
-    status.value = (await api.getSetupBackup()).status;
+    status.value = (await calls.status()).status;
   } catch {
     // Setup carries on; the list below still works.
   }
@@ -47,7 +74,7 @@ onMounted(async () => {
   timer = setInterval(async () => {
     if (joining.value?.state !== 'waiting') return;
     try {
-      status.value = (await api.getSetupBackup()).status;
+      status.value = (await calls.status()).status;
       if (status.value.role === 'standby') emit('paired', status.value);
     } catch {
       // Try again next second.
@@ -60,11 +87,17 @@ onBeforeUnmount(() => clearInterval(timer));
 async function join(where) {
   error.value = '';
   addressError.value = '';
+  wordError.value = '';
+  if (!wordOk.value) {
+    wordError.value = `Type ${REPLACE_WORD} to replace this computer’s data`;
+    return;
+  }
   busy.value = true;
   try {
-    status.value = (await api.joinMainComputer(where)).status;
+    status.value = (await calls.join(where)).status;
   } catch (err) {
-    if (err instanceof ApiError && err.fields?.address) addressError.value = err.fields.address;
+    if (err instanceof ApiError && err.fields?.confirm) wordError.value = err.fields.confirm;
+    else if (err instanceof ApiError && err.fields?.address) addressError.value = err.fields.address;
     else error.value = err instanceof Error ? err.message : String(err);
   } finally {
     busy.value = false;
@@ -75,7 +108,7 @@ async function join(where) {
 async function confirm(yes) {
   busy.value = true;
   try {
-    status.value = (await api.confirmJoin(yes)).status;
+    status.value = (await calls.confirm(yes)).status;
     if (status.value.role === 'standby') emit('paired', status.value);
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
@@ -85,7 +118,7 @@ async function confirm(yes) {
 }
 
 async function again() {
-  status.value = (await api.cancelJoin()).status;
+  status.value = (await calls.cancel()).status;
   error.value = '';
   look();
 }
@@ -93,7 +126,10 @@ async function again() {
 
 <template>
   <div class="card stack" data-testid="setup-backup">
-    <h2 class="title"><Laptop :size="20" aria-hidden="true" /> Be the backup computer</h2>
+    <h2 class="title">
+      <Laptop :size="20" aria-hidden="true" />
+      {{ props.replace ? 'Make this the backup computer' : 'Be the backup computer' }}
+    </h2>
 
     <template v-if="joining?.state === 'comparing'">
       <p>Check that <strong>{{ joining.name }}</strong> shows the same number:</p>
@@ -126,6 +162,20 @@ async function again() {
     </template>
 
     <template v-else>
+      <template v-if="props.replace">
+        <p class="alert" role="alert">
+          Everything on this computer (its clubs, events, results and accounts) will be replaced by
+          the main computer's. A backup of it is kept first, on the Backups page as
+          <strong>Before this computer became a backup computer</strong>.
+        </p>
+        <FormField
+          v-model="word"
+          :label="`Type ${REPLACE_WORD} to go on`"
+          :error="wordError"
+          autocomplete="off"
+          data-testid="replace-word"
+        />
+      </template>
       <p class="muted">
         This computer keeps a copy of everything on the main computer as it happens, and can take
         over if that one stops. First press <strong>Pair a backup computer</strong> on the main
@@ -145,7 +195,7 @@ async function again() {
               <template v-if="!c.accepting"> · not waiting for a backup computer</template>
             </span>
           </span>
-          <button class="btn btn-primary" type="button" :disabled="busy || !c.accepting" @click="join(c.address)">
+          <button class="btn btn-primary" type="button" :disabled="busy || !c.accepting || !wordOk" @click="join(c.address)">
             Pair<span class="visually-hidden"> with {{ c.name }}</span>
           </button>
         </li>
@@ -163,12 +213,12 @@ async function again() {
           :error="addressError"
         />
         <div class="form-actions">
-          <button class="btn" type="submit" :disabled="busy || !address.trim()">Pair</button>
+          <button class="btn" type="submit" :disabled="busy || !address.trim() || !wordOk">Pair</button>
         </div>
       </form>
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
       <div class="form-actions">
-        <button class="btn" type="button" @click="emit('back')">Back to setup</button>
+        <button class="btn" type="button" @click="emit('back')">{{ props.replace ? 'Cancel' : 'Back to setup' }}</button>
       </div>
     </template>
   </div>

@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+import { readFileSync } from 'node:fs';
 import express, { Router } from 'express';
 import { authOf, requireAuth, requirePermission } from '../auth/middleware.js';
+import { limitsOf, replicaFileRateLimit } from '../auth/rateLimit.js';
 import { sessionCookie, sessionStore } from '../auth/sessions.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { usersRepo } from '../db/repos/users.js';
 import { browseServices } from '../mdns.js';
+import { listPhotoFiles } from '../services/photoCopy.js';
+import { isStoredPhotoName } from '../services/photos.js';
 import { peerBaseUrl, StandbyError } from '../services/standby.js';
 import { createTakeOverCheck } from '../services/takeover.js';
+import { proofOf, seal } from '../standby/crypto.js';
 import { HttpError } from './errors.js';
 import { meFor } from './me.js';
 import {
@@ -20,6 +26,9 @@ import {
   MainConfirmSchema,
   PairStatusSchema,
   PeerConfirmSchema,
+  PhotoFileSchema,
+  ProveSchema,
+  ReplaceJoinSchema,
   RevealSchema,
   SnapshotSchema,
   TakeOverSchema,
@@ -272,6 +281,75 @@ export function standbyRouter({
     res.json({ status });
   });
 
+  /** The other AXti.me computers on the Wi-Fi, with what each says it is. */
+  const candidatesOnNetwork = async () => {
+    const found = await browse({ timeoutMs: 1500 });
+    const candidates = await Promise.all(
+      found.map(async (f) => {
+        const address = `http://${f.address}:${f.port}`;
+        const info = await standby.probe(address);
+        return info ? { address, ...info } : null;
+      }),
+    );
+    const own = standby.info().installId;
+    return candidates.filter((c) => c && c.installId !== own);
+  };
+
+  // --- A computer with data of its own becomes the backup computer anyway (P12.9c) -----------
+  // Its data is replaced by the main computer's copy (kept in a `before-replace` backup first),
+  // so only someone who may restore backups may do it, after typing REPLACE.
+  const owner = requirePermission('backups.manage');
+  const singleOnly = () => {
+    const role = standby.node().role;
+    if (role !== 'single') {
+      throw new HttpError(
+        'conflict',
+        role === 'primary'
+          ? 'This is the main computer of a pair. Unpair it first.'
+          : 'This is already the backup computer.',
+      );
+    }
+  };
+
+  router.get('/backup-computer/replace/candidates', owner, async (_req, res) => {
+    singleOnly();
+    res.json({ candidates: await candidatesOnNetwork() });
+  });
+
+  router.post('/backup-computer/replace', owner, async (req, res) => {
+    singleOnly();
+    const { address } = parseBody(ReplaceJoinSchema, req.body);
+    const baseUrl = peerBaseUrl(address, defaultPort());
+    if (!baseUrl) {
+      throw new HttpError('validation', 'That isn’t an address', {
+        fields: { address: 'Type an address like 192.168.8.20 or pi-timing.local:5181' },
+      });
+    }
+    const status = await answer(() => standby.join(baseUrl, { replace: true }));
+    audit.record({
+      actor: actorOf(req),
+      action: 'standby.replace.start',
+      detail: { address: baseUrl },
+    });
+    res.json({ status });
+  });
+
+  router.post('/backup-computer/replace/confirm', owner, async (req, res) => {
+    const { match } = parseBody(ConfirmSchema, req.body);
+    if (!standby.status().joining) throw new HttpError('not_found', 'Not pairing right now');
+    // Recorded before the data is replaced, so the `before-replace` backup holds it.
+    audit.record({
+      actor: actorOf(req),
+      action: match ? 'standby.replace.confirm' : 'standby.replace.refuse',
+    });
+    res.json({ status: await answer(() => standby.confirmJoin(match)) });
+  });
+
+  router.delete('/backup-computer/replace', owner, async (req, res) => {
+    parseBody(NoBodySchema, req.body ?? {});
+    res.json({ status: await standby.cancelJoin() });
+  });
+
   // --- On the spare, while it has no users ------------------------------------------------
   const emptyOnly = () => {
     if (users.count() === 0) return;
@@ -293,16 +371,7 @@ export function standbyRouter({
 
   router.get('/setup/backup-computer/candidates', async (_req, res) => {
     emptyOnly();
-    const found = await browse({ timeoutMs: 1500 });
-    const candidates = await Promise.all(
-      found.map(async (f) => {
-        const address = `http://${f.address}:${f.port}`;
-        const info = await standby.probe(address);
-        return info ? { address, ...info } : null;
-      }),
-    );
-    const own = standby.info().installId;
-    res.json({ candidates: candidates.filter((c) => c && c.installId !== own) });
+    res.json({ candidates: await candidatesOnNetwork() });
   });
 
   router.post('/setup/backup-computer', async (req, res) => {
@@ -377,6 +446,16 @@ export function standbyRouter({
     res.json(await answer(() => standby.spareConfirmed(body)));
   });
 
+  // A partner that looked for this computer at a new address asks it to prove it holds the pair's
+  // key before saving the address (P12.9c). Signed both ways: the question by the asker, the
+  // answer by this one.
+  router.post('/replica/prove', (req, res) => {
+    const { challenge } = parseBody(ProveSchema, req.body);
+    const keys = standby.node().keys;
+    signed(req, keys);
+    res.json({ proof: proofOf(/** @type {{ mac: string }} */ (keys).mac, challenge) });
+  });
+
   router.post('/replica/pair/status', (req, res) => {
     const body = parseBody(PairStatusSchema, req.body);
     signed(req, standby.pairingKeys(body.id));
@@ -402,6 +481,8 @@ export function standbyRouter({
   };
   router.post('/replica/changes', notSigned);
   router.post('/replica/snapshot', notSigned);
+  router.post('/replica/photos', notSigned);
+  router.post('/replica/photo', notSigned);
 
   // Who is in charge (P12.8), between the two computers, signed: a main computer asks every few
   // seconds, and a computer that took over tells the old one at once.
@@ -447,9 +528,18 @@ export function standbyRouter({
  * @param {object} deps
  * @param {ReturnType<typeof import('../services/standby.js').createStandbyService>} deps.standby
  * @param {ReturnType<typeof import('../services/replica.js').createReplicaSource>} deps.source
+ * @param {import('../services/photos.js').PhotoFiles} [deps.photoFiles] Photo files the backup
+ *   computer copies (P12.9c).
+ * @param {import('express').RequestHandler} [deps.fileLimit] Limit on photo files read
+ *   (`replicaFileRateLimit`); the default limit when not given.
  * @returns {import('express').Router}
  */
-export function replicaStreamRouter({ standby, source }) {
+export function replicaStreamRouter({
+  standby,
+  source,
+  photoFiles,
+  fileLimit = replicaFileRateLimit(limitsOf()),
+}) {
   const router = Router();
   const json = express.json({ limit: '16kb' });
 
@@ -502,6 +592,34 @@ export function replicaStreamRouter({ standby, source }) {
     }
     res.set('Cache-Control', 'no-store');
     res.json(source.snapshot({ key: keys.enc }));
+  });
+
+  // Photo files (P12.9c): the list, then one file at a time, sealed with the pair's key.
+  router.post('/replica/photos', signedOnly, fileLimit, (req, res, next) => {
+    if (!pairedRequest(req)) return next();
+    parseBody(NoBodySchema, req.body);
+    res.set('Cache-Control', 'no-store');
+    // Without photos here, say nothing rather than "none": the backup computer keeps its files.
+    res.json({ files: photoFiles ? listPhotoFiles(photoFiles.root) : null });
+  });
+
+  router.post('/replica/photo', signedOnly, fileLimit, (req, res, next) => {
+    const keys = pairedRequest(req);
+    if (!keys) return next();
+    const { file } = parseBody(PhotoFileSchema, req.body);
+    if (!isStoredPhotoName(file)) {
+      throw new HttpError('validation', 'Not a photo file name', {
+        fields: { file: 'Not a photo file name' },
+      });
+    }
+    let bytes;
+    try {
+      bytes = photoFiles ? readFileSync(photoFiles.resolve(file)) : null;
+    } catch {
+      bytes = null;
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ sealed: bytes ? seal(keys.enc, bytes).toString('base64') : null });
   });
 
   return router;

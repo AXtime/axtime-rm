@@ -14,9 +14,9 @@
 // The spare's commitment comes before it sees the main computer's key, so a computer in the
 // middle can't choose keys that make the two check numbers agree.
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { SECRET_KEY_FILE } from '../integrations/secretBox.js';
@@ -24,9 +24,11 @@ import {
   checkNumber,
   commitment,
   deriveKeys,
+  installTag,
   newKeyPair,
   newNonce,
   open,
+  proofOf,
   SIGNATURE_WINDOW_MS,
   seal,
   signatureMatches,
@@ -45,6 +47,8 @@ const CLOCK_SAVE_MS = 2000;
 /** A copy-stream request waits up to 2 s for a change; a snapshot can be large. */
 const CHANGES_TIMEOUT_MS = 10_000;
 const SNAPSHOT_TIMEOUT_MS = 120_000;
+/** Looking for a partner that moved to another address (P12.9c) happens at most this often. */
+const FIND_PARTNER_EVERY_MS = 30_000;
 /** The spare asks the main computer whether the person there confirmed, this often. */
 const POLL_MS = 1_000;
 
@@ -197,6 +201,11 @@ export async function isLocalTarget(
  *   may be contacted (local network only).
  * @param {(role: 'single' | 'primary' | 'standby', previous: 'single' | 'primary' | 'standby') => void} [deps.onRoleChange]
  *   Called after this computer's role changed and was saved (P12.7 starts or stops copying).
+ * @param {() => Promise<import('../mdns.js').FoundService[]>} [deps.browse] The AXti.me computers
+ *   on the network (mDNS), to find a partner that moved to another address (P12.9c).
+ * @param {() => string | void} [deps.beforeReplace] Keeps a backup of this computer's own data
+ *   before it becomes a backup computer anyway (P12.9c), returning the backup's name without
+ *   its extension; throws when it can't.
  */
 export function createStandbyService({
   dataDir,
@@ -212,8 +221,14 @@ export function createStandbyService({
   canStandby = () => true,
   allowTarget = (baseUrl) => isLocalTarget(baseUrl),
   onRoleChange = () => {},
+  browse = async () => [],
+  beforeReplace = () => {},
 }) {
   let node = loadNode(dataDir);
+  /** When the partner was last looked for on the network (P12.9c). */
+  let searchedAt = -Infinity;
+  /** @type {Promise<boolean> | null} */
+  let searching = null;
 
   /**
    * Saves a new role and tells the server (after saving, so a crash in between leaves the file
@@ -269,6 +284,8 @@ export function createStandbyService({
    * @property {number} clockOffset The main computer's clock minus this one's.
    * @property {'comparing' | 'waiting' | 'paired' | 'refused' | 'failed'} state
    * @property {string | null} problem
+   * @property {boolean} replace This computer has data of its own, replaced by the copy (typed
+   *   REPLACE, P12.9c).
    */
   /** @type {Outgoing | null} */
   let outgoing = null;
@@ -594,6 +611,7 @@ export function createStandbyService({
     keys = null,
     clockOffset = node.clockOffset,
     timeoutMs = PEER_TIMEOUT_MS,
+    signal = undefined,
   ) {
     const pathname = `/api/v1${route}`;
     const text = JSON.stringify(body);
@@ -621,12 +639,15 @@ export function createStandbyService({
         method: 'POST',
         headers,
         body: text,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal
+          ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal])
+          : AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new StandbyError(
         'not_found',
         `Couldn’t reach ${baseUrl.replace(/^http:\/\//, '')}. Check it’s on and on this Wi-Fi.`,
+        'unreachable',
       );
     }
     const json = await res.json().catch(() => ({}));
@@ -665,8 +686,10 @@ export function createStandbyService({
   /**
    * The spare starts pairing with the computer at `baseUrl`.
    * @param {string} baseUrl
+   * @param {{ replace?: boolean }} [options] `replace`: this computer has data of its own, which
+   *   the copy replaces (kept in a `before-replace` backup first).
    */
-  async function join(baseUrl) {
+  async function join(baseUrl, { replace = false } = {}) {
     if (node.role !== 'single') {
       throw new StandbyError('conflict', 'This computer is already paired. Unpair it first.');
     }
@@ -711,6 +734,7 @@ export function createStandbyService({
       clockOffset: Number.isSafeInteger(hi.time) ? hi.time - clock() : 0,
       state: 'comparing',
       problem: null,
+      replace,
     };
     return status();
   }
@@ -777,7 +801,22 @@ export function createStandbyService({
   function finishJoin(out, sealedKey) {
     // Someone may have finished this computer's setup while it paired (another tab): a computer
     // with accounts of its own never becomes a backup, since the copy would replace its data.
-    if (!canStandby()) {
+    /** The `before-replace` backup's name, which the old key and photos are kept under. */
+    let keptAs = 'before-replace';
+    /** This computer's own key, put back if the pair can't be saved. @type {Buffer | null} */
+    let previousKey = null;
+    if (out.replace) {
+      // Its own data goes when the copy arrives: kept first, or it doesn't pair.
+      try {
+        keptAs = beforeReplace() || keptAs;
+      } catch (err) {
+        log?.warn(`Couldn't keep a backup before becoming a backup computer: ${err}`);
+        return undoJoin(
+          out,
+          'Couldn’t keep a backup of this computer’s data first, so it didn’t pair. Check there is room on the disk.',
+        );
+      }
+    } else if (!canStandby()) {
       return undoJoin(out, 'This computer has its own accounts now, so it can’t be a backup.');
     }
     if (sealedKey) {
@@ -785,6 +824,12 @@ export function createStandbyService({
         const key = open(out.keys.enc, Buffer.from(sealedKey, 'base64url'));
         // The spare's own data is replaced by the copy (P12.7), so its key goes too: the main
         // computer's saved passwords (MotorsportReg) must still open after a takeover.
+        // A computer that had data of its own keeps its old key under the `before-replace`
+        // backup's name: restoring that backup needs it to open its saved passwords (put back by
+        // hand, as the guide says; backups never hold the key).
+        const own = path.join(dataDir, SECRET_KEY_FILE);
+        previousKey = existsSync(own) ? readFileSync(own) : null;
+        if (out.replace && previousKey) copyFileSync(own, `${own}.${keptAs}`);
         writeFileSync(path.join(dataDir, SECRET_KEY_FILE), `${key.toString('base64')}\n`, {
           mode: 0o600,
         });
@@ -798,16 +843,40 @@ export function createStandbyService({
         );
       }
     }
-    setNode({
-      role: 'standby',
-      peer: { installId: out.installId, name: out.name, address: out.baseUrl },
-      keys: out.keys,
-      term: 0,
-      pairedAt: clock(),
-      clockOffset: out.clockOffset,
-    });
+    try {
+      setNode({
+        role: 'standby',
+        peer: { installId: out.installId, name: out.name, address: out.baseUrl },
+        keys: out.keys,
+        term: 0,
+        pairedAt: clock(),
+        clockOffset: out.clockOffset,
+      });
+    } catch (err) {
+      // Still this computer's own install: its key goes back as it was.
+      log?.warn(`Couldn't save the pair: ${err instanceof Error ? err.message : err}`);
+      if (sealedKey) restoreKey(previousKey);
+      return undoJoin(
+        out,
+        'Couldn’t save the pair on this computer. Check the data folder can be written, then start again.',
+      );
+    }
     out.state = 'paired';
     log?.info(`Paired as the backup computer for ${out.name}`);
+  }
+
+  /**
+   * Puts this computer's own key back (or removes the main computer's, when it had none).
+   * @param {Buffer | null} previous
+   */
+  function restoreKey(previous) {
+    const own = path.join(dataDir, SECRET_KEY_FILE);
+    try {
+      if (previous) writeFileSync(own, previous, { mode: 0o600 });
+      else rmSync(own, { force: true });
+    } catch (err) {
+      log?.warn(`Couldn't put this computer's secret.key back: ${err}`);
+    }
   }
 
   /**
@@ -956,7 +1025,76 @@ export function createStandbyService({
     };
   }
 
+  /**
+   * The partner stopped answering at its saved address: it may have a new one (the router gave
+   * it another, or it moved from cable to Wi-Fi). Looks on the network for its Bonjour record
+   * (`iid`, from its install id), checks the computer there says it is the partner, and saves the
+   * new address. At most every 30 s; a partner that is really off costs one short search. The
+   * signed copy stream stays the authority: a computer that only claims the install id can't
+   * answer it.
+   * @returns {Promise<boolean>} Whether a new address was saved.
+   */
+  /**
+   * Whether the computer at `url` holds this pair's signing key.
+   * @param {string} url
+   */
+  async function proves(url) {
+    const keys = node.keys;
+    if (!keys) return false;
+    const challenge = newNonce();
+    try {
+      const answer = await peerPost(url, '/replica/prove', { challenge }, keys);
+      const expected = Buffer.from(proofOf(keys.mac, challenge));
+      const got = Buffer.from(String(answer?.proof ?? ''));
+      return got.length === expected.length && timingSafeEqual(got, expected);
+    } catch {
+      return false;
+    }
+  }
+
+  function findPartner() {
+    const peer = node.peer;
+    if (!peer || node.role === 'single') return Promise.resolve(false);
+    if (searching) return searching;
+    if (clock() - searchedAt < FIND_PARTNER_EVERY_MS) return Promise.resolve(false);
+    searchedAt = clock();
+    const other = node.role === 'primary' ? 'standby' : 'primary';
+    // The pair this search is for: unpaired, paired again (new keys, even with the same partner)
+    // or a new term meanwhile, and what it found is not for the pair there is now.
+    const pairedWith = node.keys;
+    const term = node.term;
+    searching = (async () => {
+      const tag = installTag(peer.installId);
+      const found = await browse().catch(() => []);
+      for (const service of found) {
+        if (service.txt?.iid !== tag || !isLocalAddress(service.address)) continue;
+        const url = `http://${service.address}:${service.port}`;
+        if (url === peer.address) continue;
+        const there = await probe(url);
+        if (there?.installId !== peer.installId || there.role !== other) continue;
+        // The install id and its tag are public: only the pair's key proves it is the partner.
+        if (!(await proves(url))) continue;
+        // Unpaired or paired again meanwhile: leave the new pair alone.
+        if (
+          node.peer?.installId !== peer.installId ||
+          node.keys !== pairedWith ||
+          node.term !== term
+        ) {
+          return false;
+        }
+        setNode({ ...node, peer: { ...node.peer, address: url } });
+        log?.info(`Found ${peer.name} at a new address: ${service.address}:${service.port}`);
+        return true;
+      }
+      return false;
+    })().finally(() => {
+      searching = null;
+    });
+    return searching;
+  }
+
   return {
+    findPartner,
     info,
     status,
     openWindow,
@@ -998,11 +1136,20 @@ export function createStandbyService({
      * @param {string} route Under /api/v1.
      * @param {object} body
      */
-    signedPost(route, body) {
+    /**
+     * @param {string} route
+     * @param {object} body
+     * @param {{ signal?: AbortSignal }} [options] `signal` ends the request early.
+     */
+    signedPost(route, body, { signal } = {}) {
       const { peer, keys, clockOffset } = node;
       if (!peer || !keys) return Promise.reject(new StandbyError('conflict', 'Not paired'));
-      const timeout = route === '/replica/snapshot' ? SNAPSHOT_TIMEOUT_MS : CHANGES_TIMEOUT_MS;
-      return peerPost(peer.address, route, body, keys, clockOffset, timeout);
+      // A snapshot, or a photo original (several MB), can take a while on weak Wi-Fi.
+      const timeout =
+        route === '/replica/snapshot' || route === '/replica/photo'
+          ? SNAPSHOT_TIMEOUT_MS
+          : CHANGES_TIMEOUT_MS;
+      return peerPost(peer.address, route, body, keys, clockOffset, timeout, signal);
     },
   };
 }

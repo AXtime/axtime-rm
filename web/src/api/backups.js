@@ -4,7 +4,7 @@ import { get, post, upload } from './client.js';
 /**
  * @typedef {object} Backup
  * @property {string} name
- * @property {'manual' | 'daily' | 'before-upgrade' | 'before-restore' | 'before-import' | 'before-unpair' | 'before-rejoin'} kind
+ * @property {'manual' | 'daily' | 'before-upgrade' | 'before-restore' | 'before-import' | 'before-unpair' | 'before-rejoin' | 'before-replace'} kind
  * @property {number} bytes
  * @property {number} createdAt Epoch ms.
  */

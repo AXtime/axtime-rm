@@ -45,7 +45,7 @@ import { usersRouter } from './api/users.js';
 import { requireJsonWrites } from './api/validate.js';
 import { workersRouter } from './api/workers.js';
 import { authResolver, loadSession } from './auth/middleware.js';
-import { apiRateLimit, limitsOf, loginRateLimit } from './auth/rateLimit.js';
+import { apiRateLimit, limitsOf, loginRateLimit, replicaFileRateLimit } from './auth/rateLimit.js';
 import { createLoginThrottle } from './auth/throttle.js';
 import { DEFAULT_LIVE_URL, DEFAULT_MSR_URL } from './config.js';
 import { eventsRepo } from './db/repos/events.js';
@@ -341,7 +341,16 @@ export function createApp({
   });
   // The copy stream answers the paired computer's signed requests before sessions, the activity
   // log and the rate limit: one request every 2 s from one address, all day.
-  if (standby && replicaSource) api.use(replicaStreamRouter({ standby, source: replicaSource }));
+  if (standby && replicaSource) {
+    api.use(
+      replicaStreamRouter({
+        standby,
+        source: replicaSource,
+        photoFiles,
+        fileLimit: replicaFileRateLimit(limits),
+      }),
+    );
+  }
   if (db) {
     api.use(loadSession(db));
     // Who did what, from which app (phase-17 P17.1): before the rate limit, so a 429 is logged.

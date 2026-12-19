@@ -257,7 +257,7 @@ async function restore() {
       <p v-if="dir" class="muted small">Kept in {{ dir }}. Copy them to a USB stick now and then.</p>
 
       <UsbBackupCard :reload="usbGen" :page-busy="busy" @restore="chooseUsb" />
-      <BackupComputerCard />
+      <BackupComputerCard can-replace />
 
       <section class="stack" aria-labelledby="cloud-title">
         <h2 id="cloud-title">Cloud backups on live.axti.me</h2>

@@ -116,3 +116,19 @@ export const HandOverSchema = v.strictObject({
   term: v.pipe(v.number(), v.integer(), v.minValue(0)),
   seq: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
+
+/** One photo file from the main computer (P12.9c): a stored name, checked again by the route. */
+export const PhotoFileSchema = v.strictObject({
+  file: v.pipe(v.string(), v.maxLength(80)),
+});
+
+/** "Make this the backup computer" on a computer with data of its own (P12.9c): typed REPLACE. */
+export const ReplaceJoinSchema = v.strictObject({
+  address: JoinSchema.entries.address,
+  confirm: v.literal('REPLACE', 'Type REPLACE to replace this computer’s data'),
+});
+
+/** A partner found at a new address proves it holds the pair's key (P12.9c). */
+export const ProveSchema = v.strictObject({
+  challenge: v.pipe(v.string(), v.regex(/^[\w-]{16,64}$/)),
+});

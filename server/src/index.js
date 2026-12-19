@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { once } from 'node:events';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -34,12 +35,12 @@ import { createMsrIntegration } from './integrations/msr/index.js';
 import { loadSecretKey, secretBox } from './integrations/secretBox.js';
 import { lanUrls } from './lan.js';
 import { createLogger } from './log.js';
-import { serviceInstanceName, standbyMdnsName, startMdns } from './mdns.js';
+import { browseServices, serviceInstanceName, standbyMdnsName, startMdns } from './mdns.js';
 import { GITHUB_REPO } from './project.js';
 import { createHub } from './realtime/hub.js';
 import { attachRealtime, connectStatusWatcher } from './realtime/index.js';
 import { createActivityLog } from './services/activity.js';
-import { createBackupService } from './services/backup.js';
+import { BACKUP_EXT, createBackupService } from './services/backup.js';
 import { createCaptureSender } from './services/captureSend.js';
 import { createConnectInfo } from './services/connectInfo.js';
 import { createCopiedPush } from './services/copiedPush.js';
@@ -47,11 +48,12 @@ import { createDemoService } from './services/demo.js';
 import { createDemoTimer } from './services/demoTimer.js';
 import { createHandoff } from './services/handoff.js';
 import { createLiveLink } from './services/liveLink.js';
+import { createPhotoCopier } from './services/photoCopy.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
 import { createRecordingService } from './services/recording.js';
 import { createReplicaFollower, createReplicaSource, emptyDatabase } from './services/replica.js';
-import { createStandbyService } from './services/standby.js';
+import { createStandbyService, StandbyError } from './services/standby.js';
 import { createStandingsSender } from './services/standingsSender.js';
 import { createSync } from './services/sync.js';
 import { createSyncSender, liveClient } from './services/syncSender.js';
@@ -67,6 +69,9 @@ import { createUsbBackupService } from './services/usbBackup.js';
 import { installTag } from './standby/crypto.js';
 import { listDrives } from './usb/drives.js';
 import { BUILD, VERSION } from './version.js';
+
+/** Names the `before-replace` backup whose photos still need moving aside (P12.9c). */
+const PHOTOS_ASIDE_FILE = 'photos-aside.txt';
 
 /**
  * @typedef {object} RunningServer
@@ -84,6 +89,8 @@ import { BUILD, VERSION } from './version.js';
  * @property {ReturnType<typeof createSyncSender>} syncSender Live sync (phase 10).
  * @property {ReturnType<typeof createLiveLink>} liveLink Linking clubs to live.axti.me (P10.7a).
  * @property {import('./services/photos.js').PhotoFiles} photoFiles Photo files (phase-13).
+ * @property {ReturnType<typeof createPhotoCopier>} photoCopier Photo files to the backup
+ *   computer (phase 12, P12.9c).
  * @property {ReturnType<typeof createRecordingService>} recorder Event-day recordings (P17.3).
  * @property {ReturnType<typeof createActivityLog> | null} activity The activity log (P17.1); null
  *   when activity.db could not be opened.
@@ -184,6 +191,18 @@ export async function startServer({
     install,
     version: VERSION,
     log,
+    browse: () => browseServices({ log }),
+    // "Make this the backup computer" on a computer with data (P12.9c): kept before the copy.
+    beforeReplace: () => {
+      const kept = backups.create('before-replace');
+      // Backups hold no photos (phase 13): this computer's own are moved aside under the backup's
+      // name once it is the backup computer and takes no more uploads, before the copier makes
+      // the folder match the main computer's (`movePhotosAside`). Noted in a file, so a restart
+      // in between still moves them; a pairing that fails leaves them where they are.
+      const stamp = path.basename(kept.name, BACKUP_EXT);
+      writeFileSync(path.join(config.dataDir, PHOTOS_ASIDE_FILE), `${stamp}\n`);
+      return stamp;
+    },
     secretKey: () => loadSecretKey(config.dataDir),
     ownPort: () => listening?.port ?? config.port,
     // Only an install with no accounts may become a backup computer (its data is replaced).
@@ -558,7 +577,20 @@ export async function startServer({
     },
     // The backup computer's screens follow each copied change (P12.7b).
     onApplied: (entries) => copiedPush.applied(entries),
+    // The main computer stopped answering: it may have a new address (P12.9c).
+    onUnreachable: () => void standby.findPartner(),
     heardMainClock: (time) => standby.heardMainClock(time),
+    log,
+  });
+  // Photo files follow once the copy is in sync (P12.9c): they aren't in the change log.
+  const photoCopier = createPhotoCopier({
+    photoFiles,
+    post: (route, body, options) => standby.signedPost(route, body, options),
+    key: () => {
+      const node = standby.node();
+      return node.role === 'standby' ? (node.keys?.enc ?? null) : null;
+    },
+    inSync: () => follower.health().state === 'in-sync',
     log,
   });
   const replicaHealth = () => {
@@ -585,6 +617,25 @@ export async function startServer({
    * @param {'single' | 'primary' | 'standby'} role
    * @param {'single' | 'primary' | 'standby'} previous
    */
+  /**
+   * After "Make this the backup computer" (P12.9c): this computer's own photos move aside under the
+   * `before-replace` backup's name, once writes (uploads included) are refused and before the
+   * copier starts.
+   */
+  function movePhotosAside() {
+    const marker = path.join(config.dataDir, PHOTOS_ASIDE_FILE);
+    if (!existsSync(marker)) return;
+    try {
+      const stamp = readFileSync(marker, 'utf8').trim();
+      if (/^[\w.-]+$/.test(stamp) && existsSync(photoFiles.root)) {
+        renameSync(photoFiles.root, `${photoFiles.root}-${stamp}`);
+      }
+      rmSync(marker, { force: true });
+    } catch (err) {
+      log.error('Could not move this computer’s own photos aside', { err });
+    }
+  }
+
   async function roleChanged(role, previous) {
     if (role === 'standby') {
       // Writes are refused first, so nothing below can leave a backup computer writable.
@@ -602,7 +653,9 @@ export async function startServer({
           log.warn('Could not stop a job on the backup computer', { err }),
         );
       }
+      movePhotosAside();
       follower.start();
+      photoCopier.start();
       log.info('This computer is now the backup computer: it copies the main computer');
       return;
     }
@@ -610,6 +663,7 @@ export async function startServer({
       // Took over (P12.8): the copy becomes this computer's own data, and it does the main
       // computer's work from now on.
       await follower.stop();
+      await photoCopier.stop();
       copiedPush.reset();
       // Already promoted by `becomeMain` (before the role was saved), unless that was cut short.
       if (replicaCopyRepo(openDb).isCopy()) promoteInPlace(openDb, { term: standby.node().term });
@@ -625,6 +679,7 @@ export async function startServer({
     }
     if (previous === 'standby') {
       await follower.stop();
+      await photoCopier.stop();
       copiedPush.reset();
       await leaveCopy();
       refreshScreens();
@@ -677,6 +732,7 @@ export async function startServer({
       throw new Error('This computer has no copy of the main computer to take over with.');
     }
     await follower.stop();
+    await photoCopier.stop();
     copiedPush.reset();
     const previousTimer = machineSettings.get(HARDWARE_KEY, null);
     /** @type {import('./db/repos/replicaCopy.js').CopyMeta} */
@@ -711,6 +767,7 @@ export async function startServer({
       // Still the backup computer: it follows again.
       followAsCopy(openDb);
       follower.start();
+      photoCopier.start();
       throw err;
     }
     try {
@@ -777,8 +834,10 @@ export async function startServer({
     try {
       const peer = await standby.askTerm();
       if (peer.role === 'primary' && peer.term > standby.node().term) await rejoin(peer);
-    } catch {
-      // The partner is off or away: carry on as the main computer.
+    } catch (err) {
+      // The partner is off or away: carry on as the main computer. It may only have a new
+      // address: look for it (P12.9c).
+      if (err instanceof StandbyError && err.reason === 'unreachable') void standby.findPartner();
     }
   }
   /**
@@ -988,7 +1047,9 @@ export async function startServer({
   // partner took over while this one was off, this one becomes its backup instead.
   if (standby.node().role === 'primary') await checkPeerTerm();
   if (startsAsBackup) {
+    movePhotosAside();
     follower.start();
+    photoCopier.start();
     log.info('This is the backup computer: it copies the main computer');
   } else if (standby.node().role !== 'standby') {
     await hardware.start();
@@ -1025,6 +1086,7 @@ export async function startServer({
       updates.stop();
       await roleChanges;
       await follower.stop();
+      await photoCopier.stop();
       await syncSender.stop();
       await standingsSender.stop();
       await liveLink.stop();
@@ -1066,6 +1128,7 @@ export async function startServer({
     syncSender,
     liveLink,
     photoFiles,
+    photoCopier,
     activity,
     recorder,
     stop,

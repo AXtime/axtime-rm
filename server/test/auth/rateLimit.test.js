@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import express from 'express';
 import { hashPassword } from '../../src/auth/password.js';
-import { clientAddress, LOGINS_PER_MINUTE } from '../../src/auth/rateLimit.js';
+import {
+  clientAddress,
+  LOGINS_PER_MINUTE,
+  limitsOf,
+  REPLICA_FILES_PER_MINUTE,
+  replicaFileRateLimit,
+} from '../../src/auth/rateLimit.js';
 import { aClub, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
@@ -126,4 +133,33 @@ test('clientAddress believes X-Forwarded-For only from a proxy on this computer,
   assert.equal(clientAddress(via('198.51.100.4', '203.0.113.9'), true), '198.51.100.4');
   // From the proxy without a header: the proxy's own address.
   assert.equal(clientAddress(via('127.0.0.1'), true), '127.0.0.1');
+});
+
+test('photo files over the copy stream are limited per address, and off with the rest', async (t) => {
+  assert.equal(limitsOf().replicaFiles, REPLICA_FILES_PER_MINUTE);
+  assert.equal(limitsOf({ rateLimit: 0 }).replicaFiles, 0);
+  /** @param {number} replicaFiles */
+  const serve = async (replicaFiles) => {
+    const app = express();
+    app.post('/file', replicaFileRateLimit({ replicaFiles }), (_req, res) => {
+      res.json({ ok: true });
+    });
+    app.use(
+      /** @type {import('express').ErrorRequestHandler} */
+      (err, _req, res, _next) => res.status(err.status ?? 500).json({ code: err.code }),
+    );
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    t.after(() => server.close());
+    const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+    return () => fetch(`http://127.0.0.1:${port}/file`, { method: 'POST' });
+  };
+  const limited = await serve(2);
+  assert.equal((await limited()).status, 200);
+  assert.equal((await limited()).status, 200);
+  const refused = await limited();
+  assert.equal(refused.status, 429);
+  assert.equal(/** @type {{ code: string }} */ (await refused.json()).code, 'conflict');
+  const off = await serve(0);
+  for (let i = 0; i < 5; i++) assert.equal((await off()).status, 200);
 });
