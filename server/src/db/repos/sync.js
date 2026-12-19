@@ -211,8 +211,11 @@ export function syncRepo(db) {
 
     /**
      * Published events that have stats, for the given clubs, each with a key that changes when
-     * its numbers may (phase-18 P18.7): its own data revision and date, and the newest data
-     * revision of the club's earlier events (which decide who is a first-timer).
+     * its numbers may (phase-18 P18.7): its own data revision and date, and a fingerprint of the
+     * club's earlier events (which decide who is a first-timer), earlier as `stats.earlier()`
+     * counts it (an earlier date, or the same date and a lower id): how many there are, their
+     * ids added up (an event moved in or out, or deleted) and their newest data revision (data
+     * revisions come from one sequence, so any change to one of them raises it).
      * @param {readonly number[]} clubIds
      * @returns {{ eventId: number, clubId: number, key: string }[]}
      */
@@ -221,8 +224,9 @@ export function syncRepo(db) {
       return db
         .prepare(
           `SELECT s.event_id, s.club_id, e.data_rev, e.date,
-             (SELECT MAX(p.data_rev) FROM events p WHERE p.club_id = e.club_id AND p.date < e.date)
-               AS earlier_rev
+             (SELECT COUNT(*) || '.' || TOTAL(p.id) || '.' || IFNULL(MAX(p.data_rev), 0)
+              FROM events p WHERE p.club_id = e.club_id
+                AND (p.date < e.date OR (p.date = e.date AND p.id < e.id))) AS earlier_rev
            FROM sync_state s
            JOIN events e ON e.id = s.event_id JOIN event_stats st ON st.event_id = s.event_id
            WHERE s.enabled = 1 AND s.club_id IN (SELECT value FROM json_each(?))
@@ -232,7 +236,7 @@ export function syncRepo(db) {
         .map((r) => ({
           eventId: Number(r.event_id),
           clubId: Number(r.club_id),
-          key: `${r.data_rev}:${r.date}:${r.earlier_rev ?? 0}`,
+          key: `${r.data_rev}:${r.date}:${r.earlier_rev}`,
         }));
     },
 

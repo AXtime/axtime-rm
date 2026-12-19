@@ -118,8 +118,16 @@ function backupsWanted(club) {
  * @param {() => number} [deps.clock]
  * @param {() => string} [deps.newId] Makes live ids (tests pass a counter).
  * @param {() => string} [deps.newEpoch] Makes sync epochs.
+ * @param {{ eventReport: (event: import('../db/repos/events.js').Event) => any }} [deps.statsService]
+ *   Builds event numbers (tests pass one that fails).
  */
-export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch = randomUUID }) {
+export function createSync({
+  db,
+  clock = Date.now,
+  newId = randomUUID,
+  newEpoch = randomUUID,
+  statsService = createStatsService({ db }),
+}) {
   const sync = syncRepo(db);
   const events = eventsRepo(db);
   const seasons = seasonsRepo(db);
@@ -133,7 +141,6 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
   const combiner = createCombiner({ db });
   const photos = photosRepo(db);
   const clubs = clubsRepo(db);
-  const statsService = createStatsService({ db });
 
   /**
    * An event's `stats` change: the stored TTOD block, with the event's numbers when its club
@@ -151,9 +158,19 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
       return { ...block, numbers: numbersData(statsService.eventReport(event)) };
     } catch {
       // The numbers are extra: an event whose report fails still sends its TTOD block, and the
-      // field left out keeps what live has, rather than holding up every club's results.
+      // field left out keeps what live has, rather than holding up every club's results. Its key
+      // is forgotten, so the next send notes its numbers again and tries once more.
+      forgetNumbersKey(eventId);
       return block;
     }
+  }
+
+  /** @param {number} eventId */
+  function forgetNumbersKey(eventId) {
+    const stored = settings.get(NUMBERS_KEY, {});
+    if (!stored || typeof stored !== 'object' || !(String(eventId) in stored)) return;
+    const { [String(eventId)]: _, ...rest } = /** @type {Record<string, string>} */ (stored);
+    settings.set(NUMBERS_KEY, rest);
   }
 
   /**

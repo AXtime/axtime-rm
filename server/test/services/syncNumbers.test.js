@@ -2,9 +2,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
+import { eventsRepo } from '../../src/db/repos/events.js';
 import { runsRepo } from '../../src/db/repos/runs.js';
+import { settingsRepo } from '../../src/db/repos/settings.js';
 import { syncRepo } from '../../src/db/repos/sync.js';
-import { createSync } from '../../src/services/sync.js';
+import { createStatsService } from '../../src/services/stats.js';
+import { createSync, NUMBERS_KEY } from '../../src/services/sync.js';
 import { createTimingService } from '../../src/services/timing.js';
 import { aClub, anEvent, aParticipant, aSeason } from '../builders.js';
 import { testDb } from '../helpers/db.js';
@@ -12,8 +15,11 @@ import { testDb } from '../helpers/db.js';
 // Event numbers on live.axti.me (phase-18 P18.7): counts in the `stats` change, only when the
 // club shares them.
 
-/** @param {import('node:test').TestContext} t */
-function setup(t) {
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {{ failReports?: { on: boolean } }} [options] `failReports.on` makes the event report throw.
+ */
+function setup(t, { failReports } = {}) {
   const clock = () => 1_750_000_000_000;
   const db = testDb(t, { clock });
   const club = aClub(db);
@@ -29,7 +35,15 @@ function setup(t) {
   });
   aParticipant(db, event.id, { carNumber: '2', firstName: 'Bea', className: 'SS' });
   aParticipant(db, event.id, { carNumber: '3', firstName: 'Cy', className: 'STR' });
-  const sync = createSync({ db, clock, newId: () => 'live-1' });
+  const real = createStatsService({ db });
+  const statsService = {
+    /** @param {any} e */
+    eventReport: (e) => {
+      if (failReports?.on) throw new Error('report failed');
+      return real.eventReport(e);
+    },
+  };
+  const sync = createSync({ db, clock, newId: () => 'live-1', statsService });
   const timing = createTimingService({ db, clock });
   const who = { actor: 'keeper' };
   /**
@@ -135,4 +149,35 @@ test('a restart does not send numbers again; a change to an earlier event does',
   aParticipant(s.db, earlier.id, { carNumber: '9', firstName: 'Ada', lastName: 'Lovelace' });
   const stats = s.nextStats();
   assert.equal(stats.numbers.firstTimers, 2);
+});
+
+test('deleting an earlier event that is not the newest change sends numbers again', (t) => {
+  const s = setup(t);
+  s.share(true);
+  s.run('1', 45_000);
+  const season = aSeason(s.db, s.club.id, { year: 2025 });
+  const older = anEvent(s.db, { clubId: s.club.id, seasonId: season.id }, { date: '2025-05-01' });
+  aParticipant(s.db, older.id, { carNumber: '9', firstName: 'Ada', lastName: 'Lovelace' });
+  // A later earlier event, changed after: it holds the newest data revision.
+  const newer = anEvent(s.db, { clubId: s.club.id, seasonId: season.id }, { date: '2025-06-01' });
+  aParticipant(s.db, newer.id, { carNumber: '8', firstName: 'Zed' });
+  assert.equal(s.nextStats().numbers.firstTimers, 2);
+  eventsRepo(s.db).remove(older.id);
+  assert.equal(s.nextStats().numbers.firstTimers, 3);
+});
+
+test('a report that fails sends the TTOD block and tries the numbers again next send', (t) => {
+  const failReports = { on: true };
+  const s = setup(t, { failReports });
+  s.share(true);
+  s.run('1', 45_000);
+  const failed = s.nextStats();
+  assert.equal(failed.ttod.ms, 45_000);
+  assert.equal('numbers' in failed, false);
+  assert.equal(
+    String(s.event.id) in /** @type {any} */ (settingsRepo(s.db).get(NUMBERS_KEY, {})),
+    false,
+  );
+  failReports.on = false;
+  assert.equal(s.nextStats().numbers.entries, 3);
 });
