@@ -56,6 +56,7 @@ const LABELS = {
   'cones.enter': 'Cone counts',
   'results.publish': 'Publish results and exports',
   'audit.view': 'Audit log',
+  'stats.view': 'Event and club stats',
   'photos.upload': 'Send event photos',
   'photos.moderate': 'Check and remove event photos',
 };

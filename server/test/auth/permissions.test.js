@@ -19,6 +19,7 @@ const MATRIX = {
   'cones.enter': '1 1 1 0 0 1 0 0 0 0',
   'results.publish': '1 1 1 0 0 0 0 0 0 0',
   'audit.view': '1 1 0 0 0 0 0 0 0 0',
+  'stats.view': '1 1 0 0 0 0 0 0 0 0',
   'clubs.create': '0 0 0 0 0 0 0 0 0 0',
   'backups.manage': '0 0 0 0 0 0 0 0 0 0',
   'server.manage': '1 0 0 0 0 0 0 0 0 0',

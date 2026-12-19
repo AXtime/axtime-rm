@@ -123,6 +123,13 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 - `domain/stats/eventReport.js` with the definitions above; `db/repos/stats.js` (`eventRows(db, eventId)`); `stats.view` permission; `GET /events/:eventId/stats`.
 - First-timers need each driver's earliest event date at the club: one grouped query over the club's participants, cached per club by the highest `data_rev` of its events.
 - **Tests:** table-driven domain tests for every definition (no-show split, first-timer by member and by name, rerun handling, cone rate with zero runs, run start in normal and Chrono mode, gap detection across heats, class gap with one driver, biggest improvement); the domain function doesn't mutate its input; API: a valid request, a bad id → 400, a Registrar → 403, a public visitor → 401; a golden check that the page's TTOD block equals `event_stats` for each golden event.
+- **As built (2026-12-19):** `domain/stats/eventReport.js` (`eventReport`, `driverKey`, `nameKey`), `db/repos/stats.js`, `services/stats.js`, `api/stats.js`, `stats.view` (Club Admin, Event Admin), migration `029_participant_name_index.sql`. Differences from the plan above:
+  - First-timers don't need a club cache: the repo asks, per driver of this event, whether the club has an earlier entry (`EXISTS`, one by member id and two by name key: any earlier entry, and one with no member), through the member index and a new index on the name key (migration 029). 4.7 ms for the whole page on the build container with a 300-entry, 1,500-run event and 30 earlier events (about 20 ms expected on a Pi 4).
+  - Run start is always finish less raw: the timer's `start` events are not tied to a run in `timer_events`, so Chrono mode has nothing better to offer.
+  - Before results are final (settled, or the event's date is past) entries without runs are still waiting, so the API gives `noRuns` and `event.final` and the page decides the wording ("No runs yet" or "No-shows").
+  - A timer event goes to the heat its run is in, or whose time on course holds it; one between heats counts in the total only.
+  - An unknown or non-numeric event id is 404 (no such event), and any query string is 400. The TTOD block is read as stored (`event_stats`), so the golden check is the scoring tests' own.
+  - The Weekend numbers for day 2 and later of a multi-day event are in the API (`weekend`) already; P18.2 shows them.
 
 ### P18.2 — Event Stats page
 - `views/club/EventStatsView.vue`, route and event bar item, chart components (`StatTile`, `BarChart`, `Timeline`) with UI kit entries, live refresh from `results` and `reg`, empty states, multi-day Weekend row.
