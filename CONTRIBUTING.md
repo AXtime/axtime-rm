@@ -23,6 +23,14 @@ The rebuild is planned in [`/conversion`](conversion/README.md):
 ## Development setup
 Requirements: Node.js (version in `.node-version`; use [fnm](https://github.com/Schniz/fnm), nvm or Volta), Git. No database to install.
 
+On Linux, a Raspberry Pi (64-bit Raspberry Pi OS) or a Mac, one command can do all of the steps below: it installs Git and the Node.js version in `.node-version` (into `~/.local`, no version manager needed), clones the repository and runs `npm ci`. Add `-s -- --branch <name>` or `-s -- --pr <number>` to check out a branch or pull request, and see `--help` for the rest. Run it again to switch branches or update.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AXtime/axtime-rm/main/scripts/dev-setup.sh | sh
+```
+
+Or by hand:
+
 ```bash
 git clone https://github.com/AXtime/axtime-rm.git
 cd axtime-rm
