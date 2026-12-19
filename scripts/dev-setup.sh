@@ -57,6 +57,10 @@ need_value() {
   [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 needs a value (see --help)."
 }
 
+# Everything runs from main, called on the last line, so a download through `curl | sh` that
+# stops partway runs nothing.
+main() {
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --branch) need_value "$@"; BRANCH=$2; shift 2 ;;
@@ -303,3 +307,6 @@ cat <<EOF
 
     Switch branches later: run this script again with --branch or --pr (it runs npm ci too).
 EOF
+}
+
+main "$@"
