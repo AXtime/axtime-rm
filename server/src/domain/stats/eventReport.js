@@ -114,8 +114,12 @@ export const TOP_IMPROVEMENTS = 5;
  *   `finishes`: every run's finish time in order, for the page's timeline.
  */
 
-/** @param {string} text */
-const norm = (text) => text.trim().toLowerCase();
+/**
+ * Trims spaces and lowercases A to Z only, exactly as SQLite's `trim()` and `lower()` do, so the
+ * repo's name lookups (and the migration 029 index) find what this key names.
+ * @param {string} text
+ */
+const norm = (text) => text.replace(/^ +| +$/g, '').replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /** Name key for matching drivers without a member link (plan decision 3). */
 /** @param {{ firstName: string, lastName: string }} p */
@@ -243,12 +247,17 @@ function people(input, finished, ref) {
     e.memberId != null
       ? !earlierMembers.has(e.memberId) && !earlierUnlinkedNames.has(nameKey(e))
       : !earlierNames.has(nameKey(e));
+  const keyOf = driverKeys(entries);
+  // A driver is new only if none of their entries here was seen before (a linked entry and a
+  // typed-in one under another name are one driver).
+  /** @type {Map<string, boolean>} */
+  const newDriver = new Map();
+  for (const e of entries) newDriver.set(keyOf(e), (newDriver.get(keyOf(e)) ?? true) && isNew(e));
   /** @type {Set<string>} */
   const seen = new Set();
-  const keyOf = driverKeys(entries);
   const firstTimers = entries.filter((e) => {
     const key = keyOf(e);
-    if (seen.has(key) || !isNew(e)) return false;
+    if (seen.has(key) || !newDriver.get(key)) return false;
     seen.add(key);
     return true;
   });
@@ -300,7 +309,17 @@ function runsSection(input, finished, ref) {
   const reruns = finished.filter((r) => r.penalty === 'rerun').length;
   const driverRuns = finished.length - reruns;
   const cones = finished.reduce((sum, r) => sum + (r.penalty === 'rerun' ? 0 : r.cones), 0);
-  const drivers = new Set(finished.map((r) => r.participantId)).size;
+  // Drivers as on People: one per person, a placeholder's runs as one more.
+  const keyOf = driverKeys(input.entries);
+  const entryById = new Map(input.entries.map((e) => [e.id, e]));
+  const drivers = new Set(
+    finished
+      .filter((r) => r.penalty !== 'rerun')
+      .map((r) => {
+        const e = entryById.get(r.participantId);
+        return e ? keyOf(e) : `p${r.participantId}`;
+      }),
+  ).size;
   /** @type {Map<number, number>} */
   const byStation = new Map();
   for (const h of input.coneHits) {
@@ -524,7 +543,13 @@ function flow(finished, ref) {
 
 /** @param {EventReportInput} input */
 function workers(input) {
-  const sessions = [...new Set(input.workers.map((w) => w.session))].sort((a, b) => a - b);
+  // Every heat the event has, so one nobody was assigned to shows its empty stations too.
+  const sessions = [
+    ...new Set([
+      ...Array.from({ length: input.event.sessions }, (_, i) => i + 1),
+      ...input.workers.map((w) => w.session),
+    ]),
+  ].sort((a, b) => a - b);
   const known = new Set(input.stations);
   const extra = [...new Set(input.workers.map((w) => w.station))].filter((s) => !known.has(s));
   const order = [...input.stations, ...extra.sort()];
