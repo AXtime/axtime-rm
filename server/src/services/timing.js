@@ -930,6 +930,36 @@ export function createTimingService({ db, hub, clock = Date.now }) {
     },
 
     /**
+     * Gives the cars of these starts a rerun and takes their starts off course (P12.10): cars
+     * picked up from before a switch whose times can't be known, because the timer console
+     * restarted its clock. Returns how many got one.
+     * @param {number} eventId
+     * @param {readonly number[]} startIds
+     * @param {{ source: TimerSource }} who
+     */
+    rerunStarts(eventId, startIds, { source }) {
+      let given = 0;
+      for (const startId of startIds) {
+        const index = chrono.get(eventId).onCourse.findIndex((s) => s.id === startId);
+        if (index === -1) continue;
+        const queued = runs
+          .listByEvent(eventId)
+          .filter((r) => r.status === 'Q')
+          .sort((a, b) => a.runNumber - b.runNumber);
+        const run = queued[index];
+        if (!run) continue;
+        const done = this.apply(
+          eventId,
+          'finishFromCourse',
+          { runId: run.id, penalty: 'rerun' },
+          { actor: null, source },
+        );
+        if (done.ok) given += 1;
+      }
+      return given;
+    },
+
+    /**
      * The cars on course as stored, oldest first, each with its start stamp and the splits it has
      * passed (P12.10): what a freshly started timer is given, after a takeover, a USB restore or a
      * restart, so cars that started before can still finish.

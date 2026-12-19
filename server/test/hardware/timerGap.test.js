@@ -63,7 +63,7 @@ function world(t) {
     runsRepo(db)
       .listByEvent(event.id)
       .sort((a, b) => a.runNumber - b.runNumber)
-      .map((r) => [r.participantId, r.status, r.rawMs, r.splits]);
+      .map((r) => [r.participantId, r.status, r.rawMs, r.splits, r.penalty]);
   return { db, time, event, drivers, computer, runs };
 }
 
@@ -98,37 +98,67 @@ test('a car that started before the switch finishes on the new computer, with th
   time.now += 10000;
   backup.port.emit('data', ja('B157000')); // car 2 finishes
   assert.deepEqual(runs(), [
-    [drivers[0], 'F', 46000, [25000]],
-    [drivers[1], 'F', 47000, [31000]],
-    [drivers[2], 'Q', 0, []],
+    [drivers[0], 'F', 46000, [25000], ''],
+    [drivers[1], 'F', 47000, [31000], ''],
+    [drivers[2], 'Q', 0, [], ''],
   ]);
   await backup.manager.stop();
 });
 
-test('a finish that does not fit the cars from before (the timer was turned off) is not used', async (t) => {
+test('a timer console turned off meanwhile: the cars from before get a rerun, later times go to the right cars', async (t) => {
   const { time, drivers, computer, runs } = world(t);
   const main = computer();
   await main.manager.start();
-  main.port.emit('data', ja('A900000'));
+  main.port.emit('data', ja('A812345')); // car 1
+  time.now += 10_000;
+  main.port.emit('data', ja('A822345')); // car 2
   await main.manager.stop();
 
-  time.now += 300_000;
+  time.now += 120_000;
   const backup = computer();
   await backup.manager.start();
-  assert.equal(backup.manager.status().onCourse, 1);
-  // The console restarted at zero: its clock wrapped from the old start says 105 s, but the car
-  // has been out five minutes.
+  assert.equal(backup.manager.status().onCourse, 2);
+  // The console restarted at zero. Its first reading, car 3's start, doesn't fit what the cars
+  // from before say (two minutes out), so they get a rerun and come off course.
   time.now += 5000;
-  backup.port.emit('data', ja('B005000'));
-  assert.equal(backup.manager.status().onCourse, 0, 'the car from before is off the timer');
-  assert.match(backup.manager.status().log.at(-1)?.text ?? '', /doesn't fit the cars on course/);
-  assert.deepEqual(runs()[0], [drivers[0], 'Q', 0, []], 'no wrong time given');
-  // A car started on the new timer is timed as usual.
-  backup.port.emit('data', ja('A010000'));
-  time.now += 40_000;
+  backup.port.emit('data', ja('A005000'));
+  assert.match(
+    backup.manager.status().log.at(-2)?.text ?? '',
+    /clock doesn't match.*Those 2 cars got a rerun/,
+  );
+  assert.equal(backup.manager.status().onCourse, 1);
+  time.now += 45_000;
   backup.port.emit('data', ja('B050000'));
-  assert.deepEqual(runs()[0], [drivers[0], 'F', 40000, []]);
-  assert.ok(SEEDED_SLACK_MS < 200_000);
+  assert.deepEqual(runs(), [
+    [drivers[0], 'F', 0, [], 'rerun'],
+    [drivers[1], 'F', 0, [], 'rerun'],
+    [drivers[2], 'F', 45000, [], ''],
+  ]);
+  assert.ok(SEEDED_SLACK_MS < 60_000);
+  await backup.manager.stop();
+});
+
+test('a timer reading that fits lets the cars from before finish, checked once', async (t) => {
+  const { time, drivers, computer, runs } = world(t);
+  const main = computer();
+  await main.manager.start();
+  main.port.emit('data', ja('A100000'));
+  await main.manager.stop();
+  time.now += 60_000;
+  const backup = computer();
+  await backup.manager.start();
+  // Car 2 starts on the same console, 65 s after car 1: it fits.
+  time.now += 5000;
+  backup.port.emit('data', ja('A165000'));
+  time.now += 20_000;
+  backup.port.emit('data', ja('B185000'));
+  time.now += 40_000;
+  backup.port.emit('data', ja('B225000'));
+  assert.deepEqual(runs(), [
+    [drivers[0], 'F', 85000, [], ''],
+    [drivers[1], 'F', 60000, [], ''],
+    [drivers[2], 'Q', 0, [], ''],
+  ]);
   await backup.manager.stop();
 });
 

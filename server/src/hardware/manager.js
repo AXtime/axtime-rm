@@ -16,7 +16,7 @@ import {
   openPort as openSerialPort,
 } from './ports.js';
 import { createReplayPort } from './replay.js';
-import { applyMessage, createTimer, seedTimer } from './timer.js';
+import { applyMessage, createTimer, elapsedMs, seedTimer } from './timer.js';
 
 /** @typedef {import('./framing.js').Device} Device */
 /** @typedef {import('./ports.js').PortLike} PortLike */
@@ -81,11 +81,11 @@ export const garbledHelp = (baud) =>
 export const GARBLED_HELP = garbledHelp(BAUD);
 const UNREADABLE = new Set(['malformed', 'unknown', 'disconnected']);
 /**
- * How far a finish of a car picked up from before may be from what its start says (P12.10): the
- * start's time was taken by the other computer's clock, which may be off a little. A timer console
- * turned off meanwhile restarts its clock, and its times land far outside this.
+ * How far the timer's clock may be from what the cars picked up from before say (P12.10): their
+ * starts' times were taken by the other computer's clock, which may be off a little. A timer
+ * console turned off meanwhile restarts its clock, and reads almost anything instead.
  */
-export const SEEDED_SLACK_MS = 2 * 60_000;
+export const SEEDED_SLACK_MS = 15_000;
 
 /**
  * @param {object} deps
@@ -152,12 +152,15 @@ export function createHardwareManager({
   let recorder = null;
   /**
    * Cars on course picked up from the database by a fresh timer (P12.10): start stamp → when it
-   * started, by the clock of the computer that stored it. Their first finish is checked against
-   * this, since a timer console turned off meanwhile restarts its clock.
-   * @type {Map<string, number>}
+   * started (by the clock of the computer that stored it) and its timer event id. The timer's
+   * first reading after that is checked against them, since a timer console turned off meanwhile
+   * restarts its clock.
+   * @type {Map<string, { at: number, id: number | null }>}
    */
   const seeded = new Map();
   let seededAt = 0;
+  /** Whether the timer's clock has been checked against the cars picked up. */
+  let seededChecked = false;
   /** Unreadable messages since the last readable one, and whether that passed GARBLED_AFTER. */
   let unreadable = 0;
   let garbled = false;
@@ -311,50 +314,76 @@ export function createHardwareManager({
    */
   function feed(message) {
     if (!timer) return;
+    // The first reading after picking cars up checks the timer's clock, before any of it is used.
+    if (
+      seeded.size > 0 &&
+      !seededChecked &&
+      'stamp' in message &&
+      typeof message.stamp === 'string'
+    ) {
+      if (seededClockFits(message.stamp)) seededChecked = true;
+      else dropSeededCars();
+    }
     const before = timer;
     const result = applyMessage(timer, message);
     let accepted = true;
-    let dropSeeded = false;
     for (const event of result.events) {
-      if (event.type === 'finish' && event.start !== undefined && seeded.has(event.start)) {
-        if (!seededTimeFits(event.start, event.rawMs)) {
-          dropSeeded = true;
-          note(
-            'warn',
-            `Finish ${seconds(event.rawMs)} doesn't fit the cars on course from before the switch (was the timer turned off?), so it was not used. Enter those cars' times from the timer console on the Time Keeper.`,
-          );
-          continue;
-        }
-        seeded.delete(event.start);
-      }
+      if (event.type === 'finish' && event.start !== undefined) seeded.delete(event.start);
       accepted = route(event, before) && accepted;
     }
     // An unplugged timer or a reset-all forgets its cars whatever the timing service said.
     const forgets = message.kind === 'disconnected' || message.kind === 'clear';
     if (accepted || forgets) timer = result.state;
     if (forgets) seeded.clear();
-    if (dropSeeded) dropSeededStarts();
   }
 
   /**
-   * Whether a finish from a car picked up from before fits: it has been on course at least since
-   * this computer picked it up, and about as long as its start says.
+   * Whether a reading of the timer's clock fits the cars picked up from before: from the newest
+   * one's start, the timer must have counted about as long as has passed (give or take the two
+   * computers' clocks), and at least as long as since this computer picked them up.
    * @param {string} stamp
-   * @param {number} rawMs
    */
-  function seededTimeFits(stamp, rawMs) {
+  function seededClockFits(stamp) {
+    let newest = /** @type {[string, { at: number }] | null} */ (null);
+    for (const entry of seeded) if (!newest || entry[1].at > newest[1].at) newest = entry;
+    if (!newest || stamp.length !== newest[0].length || !/^\d+$/.test(stamp)) return false;
     const now = clock();
-    const expected = now - /** @type {number} */ (seeded.get(stamp));
-    return rawMs >= now - seededAt - 1000 && Math.abs(rawMs - expected) <= SEEDED_SLACK_MS;
+    const counted = elapsedMs(newest[0], stamp);
+    return (
+      counted >= now - seededAt - 1000 &&
+      Math.abs(counted - (now - newest[1].at)) <= SEEDED_SLACK_MS
+    );
   }
 
-  /** The timer's clock doesn't match the starts from before: the cars left from then come off. */
-  function dropSeededStarts() {
+  /**
+   * The timer's clock doesn't match the cars from before (the console was turned off): their
+   * times can't be known, so they come off the timer and get a rerun, which takes their starts off
+   * course too, so every later time still goes to the right car.
+   */
+  function dropSeededCars() {
     if (!timer) return;
+    const ids = [...seeded.values()].flatMap((car) => (car.id === null ? [] : [car.id]));
     const keep = timer.starts.map((stamp) => !seeded.has(stamp));
     const kept = (/** @type {readonly any[]} */ list) => list.filter((_, i) => keep[i] !== false);
     timer = { ...timer, starts: kept(timer.starts), splits: timer.splits.map(kept) };
     seeded.clear();
+    let given = 0;
+    if (pipelineEventId !== null && timing.rerunStarts) {
+      try {
+        given = timing.rerunStarts(pipelineEventId, ids, {
+          source: replaying ? 'replay' : 'hardware',
+        });
+      } catch (err) {
+        note(
+          'error',
+          `Could not give the cars from before a rerun: ${/** @type {Error} */ (err).message}`,
+        );
+      }
+    }
+    note(
+      'warn',
+      `The timer's clock doesn't match the cars on course from before the switch (was the timer turned off?). ${given === 1 ? 'That car got' : `Those ${given} cars got`} a rerun; if the timer console shows a time, enter it on the run.`,
+    );
     changed();
   }
 
@@ -367,7 +396,7 @@ export function createHardwareManager({
   function seedFromCourse() {
     seeded.clear();
     if (!timer || pipelineEventId === null || !timing.timerCourse) return;
-    /** @type {{ at: number, stamp: string | null, splits: Record<number, number> }[]} */
+    /** @type {{ id: number | null, at: number, stamp: string | null, splits: Record<number, number> }[]} */
     let cars;
     try {
       cars = timing.timerCourse(pipelineEventId);
@@ -393,7 +422,9 @@ export function createHardwareManager({
       cars.map((car) => ({ stamp: /** @type {string} */ (car.stamp), splits: car.splits })),
     );
     seededAt = clock();
-    for (const car of cars) seeded.set(/** @type {string} */ (car.stamp), car.at);
+    seededChecked = false;
+    for (const car of cars)
+      seeded.set(/** @type {string} */ (car.stamp), { at: car.at, id: car.id });
     note(
       'info',
       `${which} on course from before ${cars.length === 1 ? 'is' : 'are'} back on the timer, and finish with ${cars.length === 1 ? 'its time' : 'their times'} if the timer stayed on.`,
