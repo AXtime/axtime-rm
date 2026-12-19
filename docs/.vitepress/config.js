@@ -149,6 +149,8 @@ export default defineConfig({
           { text: 'Multi-day events', link: '/multi-day-events' },
           { text: 'Photos', link: '/photos' },
           { text: 'Backup and restore', link: '/backup-restore' },
+          { text: 'Event-day backup', link: '/event-day-backup' },
+          { text: 'If the timing computer dies (card)', link: '/timing-computer-dies-card' },
           { text: 'Event-day recordings', link: '/event-recording' },
           { text: 'Troubleshooting', link: '/troubleshooting' },
         ],

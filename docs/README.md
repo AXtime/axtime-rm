@@ -17,6 +17,8 @@ Guides for running AXti.me RM at your events. They're published at **[docs.axti.
 - [Multi-day events](multi-day-events.md): one competition over two or more days, with combined results.
 - [Photos](photos.md): car photos, event photos from phones, approving them, privacy and live.axti.me.
 - [Backup and restore](backup-restore.md)
+- [Event-day backup](event-day-backup.md): a USB live backup and a backup computer, so a dead laptop stops the event for minutes, not the day; with a drill.
+- [If the timing computer dies](timing-computer-dies-card.md): a one-page card to print for the timing box.
 - [Event-day recordings](event-recording.md): the record RM keeps of each event day, replaying it, and sending an anonymized copy to the developers.
 - [Troubleshooting](troubleshooting.md)
 
