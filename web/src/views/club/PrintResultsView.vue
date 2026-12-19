@@ -66,6 +66,10 @@ const sync = ref(/** @type {import('../../api/sync.js').EventSync | null} */ (nu
 const liveLoaded = ref(false);
 const publishing = ref(false);
 const liveUrl = computed(() => sync.value?.liveUrl ?? null);
+/** Publishing can reach live.axti.me: it's on here and the club is connected. */
+const canReachLive = computed(
+  () => sync.value?.liveEnabled !== false && (sync.value?.hasKey ?? sync.value?.status !== 'no_key'),
+);
 const settingsPath = computed(() =>
   club.value && auth.can('club.manage', { clubId: club.value.id })
     ? `/c/${club.value.shortName}/admin/settings#live`
@@ -77,11 +81,15 @@ onBeforeUnmount(() => clearTimeout(waitTimer));
 
 /** @param {number} id */
 async function loadSync(id) {
+  let next = null;
   try {
-    sync.value = (await getEventSync(id)).sync;
+    next = (await getEventSync(id)).sync;
   } catch {
     // No link to show; the page says how to publish.
   }
+  // A reply for an event this page has moved away from is dropped.
+  if (eventId.value !== id) return;
+  if (next) sync.value = next;
   liveLoaded.value = true;
 }
 
@@ -89,6 +97,7 @@ watch(
   [canExport, eventId],
   async ([may, id]) => {
     clearTimeout(waitTimer);
+    publishing.value = false;
     sync.value = null;
     liveLoaded.value = false;
     if (!may || !id) return;
@@ -106,16 +115,20 @@ async function publishForLink() {
   if (!id) return;
   publishing.value = true;
   try {
-    sync.value = (await setEventSync(id, 'publish')).sync;
+    const published = (await setEventSync(id, 'publish')).sync;
+    if (eventId.value !== id) return;
+    sync.value = published;
   } catch (err) {
-    publishing.value = false;
+    if (eventId.value === id) publishing.value = false;
     toasts.error(err);
     return;
   }
   let tries = 30;
   const check = async () => {
     await loadSync(id);
-    if (sync.value?.liveUrl || sync.value?.status === 'error' || --tries <= 0 || eventId.value !== id) {
+    if (eventId.value !== id) return;
+    const s = sync.value;
+    if (s?.liveUrl || s?.status === 'error' || s?.status === 'no_key' || --tries <= 0) {
       publishing.value = false;
       return;
     }
@@ -188,7 +201,10 @@ const dayName = (d, i) => d.name || `Day ${i + 1}`;
             <pre v-if="liveEmbed" class="share-code" data-testid="share-embed">{{ liveEmbed }}</pre>
           </template>
           <template v-else-if="liveLoaded && sync">
-            <p v-if="sync.status === 'no_key'" class="muted small" data-testid="share-no-key">
+            <p v-if="sync.liveEnabled === false" class="muted small" data-testid="share-live-off">
+              Live results are turned off on this computer, so there is no online link to share.
+            </p>
+            <p v-else-if="!canReachLive" class="muted small" data-testid="share-no-key">
               Connect this club to live.axti.me first<template v-if="!settingsPath"> (a club admin does this in club settings)</template>, then publish the event here for its link.
               <RouterLink v-if="settingsPath" :to="settingsPath">Club settings</RouterLink>
             </p>

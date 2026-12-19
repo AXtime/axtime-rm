@@ -94,6 +94,8 @@ test('printable results for anyone; CSV exports and the online link for organize
   await expect(exportsCard.getByRole('link', { name: 'HTML results page' })).toHaveCount(0);
   await expect(exportsCard.getByTestId('share-online')).toBeVisible();
   await expect(exportsCard.getByTestId('share-link')).toHaveCount(0);
+  // The club isn't connected to live.axti.me, so there's nothing to publish to yet.
+  await expect(exportsCard.getByTestId('share-publish')).toHaveCount(0);
 
   expect(outsideRequests).toEqual([]);
 });

@@ -118,12 +118,13 @@ export function syncRouter({
   /** @param {import('../db/repos/events.js').Event} event */
   const statusOf = (event) => {
     const state = sync.state(event.id);
+    const hasKey = sync.clubKey(event.clubId) !== null;
     return {
-      ...syncStatusOf({
-        state,
-        pending: sync.pendingCounts().get(event.id) ?? 0,
-        hasKey: sync.clubKey(event.clubId) !== null,
-      }),
+      ...syncStatusOf({ state, pending: sync.pendingCounts().get(event.id) ?? 0, hasKey }),
+      // Whether publishing can reach live.axti.me at all, before the event is published (the
+      // status says `off` then): Print and export offers "Publish and get the link" only then.
+      hasKey,
+      liveEnabled: enabled,
       // Why photo files aren't going to live (phase-13 P13.7): its photo space is full, or a
       // send failed and waits to try again.
       photoMessage: state?.enabled ? sender.photoMessage(event.clubId) : null,
