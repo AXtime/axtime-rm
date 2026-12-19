@@ -112,6 +112,8 @@ const PHOTOS_ASIDE_FILE = 'photos-aside.txt';
  *   `captures` (`axtime timer-test --out`).
  * @param {(path: string, options?: { baudRate?: number }) => Promise<import('./hardware/ports.js').PortLike>} [options.openPort]
  *   Opens serial ports for the timer test; tests pass a fake.
+ * @param {typeof import('./hardware/ports.js').listPorts} [options.listPorts]
+ *   Lists serial ports; with a fake `openPort`, lists the fake (the backup demo video).
  * @param {{ liveUrl: string, enabled: boolean }} [options.captureSend] Where Send to AXti.me goes
  *   instead of this config's live.axti.me (`axtime timer-test` passes the real install's).
  * @returns {Promise<RunningServer>}
@@ -123,6 +125,7 @@ export async function startServer({
   mdns = false,
   capturesDir: capturesOverride,
   openPort,
+  listPorts,
   captureSend,
 } = {}) {
   const config = loadConfig({ env, cwd });
@@ -462,6 +465,7 @@ export async function startServer({
     log,
     tap: (info, chunk, handle) => recorder.timerBytes(info, chunk, handle),
     ...(openPort ? { openPort } : {}),
+    ...(listPorts ? { listPorts } : {}),
     createRecorder: ({ device, splits, baud }) =>
       createRecorder({ dir: capturesDir, device, splits, baud }),
     // The header's timer icon hears a change at once instead of at the next status check
