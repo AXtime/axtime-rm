@@ -110,7 +110,8 @@ export const TOP_IMPROVEMENTS = 5;
  * @typedef {{ fromAt: number, toAt: number, ms: number, before: EntryRef | null,
  *   after: EntryRef | null }} Gap
  * @typedef {{ session: number, firstStart: number, lastFinish: number, lengthMs: number,
- *   runs: number, runsPerHour: number, gaps: Gap[] }} Heat
+ *   runs: number, runsPerHour: number, gaps: Gap[], finishes: number[] }} Heat
+ *   `finishes`: every run's finish time in order, for the page's timeline.
  */
 
 /**
@@ -483,6 +484,7 @@ function flow(finished, ref) {
       lastFinish: reach,
       lengthMs,
       runs: spans.length,
+      finishes: spans.map((x) => x.finish).sort((a, b) => a - b),
       runsPerHour: perHour(spans.length, lengthMs),
       gaps: gaps.sort((a, b) => b.ms - a.ms || a.fromAt - b.fromAt).slice(0, GAPS_PER_HEAT),
     });

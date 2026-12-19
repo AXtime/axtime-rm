@@ -409,6 +409,7 @@ test('flow: start is finish less raw; heats, runs per hour and gaps of 30 s or m
   );
   assert.equal(h1.runsPerHour, Math.round((4 * 3_600_000) / (8.5 * MIN + 20_000)));
   assert.deepEqual([h2.runs, h2.lengthMs, h2.runsPerHour, h2.gaps.length], [2, MIN, 120, 0]);
+  assert.deepEqual(h2.finishes, [T0 + 120 * MIN, T0 + 120.5 * MIN]);
   // Over the heats' own lengths, not the lunch between.
   assert.equal(f.runsPerHour, Math.round((6 * 3_600_000) / (h1.lengthMs + h2.lengthMs)));
   assert.equal(f.longestGap?.ms, 5 * MIN);
