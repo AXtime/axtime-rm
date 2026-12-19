@@ -385,5 +385,8 @@ Recreates `sync_participants_update` with the combined columns of migration 015,
 ## Migration 027 — announcements (iOS plan A6)
 `announcements`: a message to everyone at an event (`run_group_id` null) or one run group, with `at` and `show_until` (screens stop showing it then). Deleting the run group deletes its messages. Triggers queue the event's `event` row for live.axti.me when one is added or removed, and when `events.current_run_group_id` changes. Recordings leave the table empty: the text may name people.
 
+## Migration 029 — participant name index (Phase 18, P18.1)
+An index on `lower(trim(first_name)) || '|' || lower(trim(last_name))` of `participants`, so the stats pages find a club's earlier entries of a driver with no member link by name (case and outer spaces ignored) without reading every entry the club ever had. No table changes.
+
 ## Sizing
 A busy club season is about 15 events × 150 drivers × 8 runs, which is 18,000 runs a year. Ten years is under 200,000 rows in `runs`, a database of tens of MB. SQLite handles this trivially, and re-ranking one event (≤ 300 participants, ≤ 3,000 runs) takes single-digit milliseconds.

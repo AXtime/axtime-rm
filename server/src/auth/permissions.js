@@ -41,6 +41,9 @@ export const PERMISSIONS = Object.freeze({
   'cones.enter': ['club_admin', 'event_admin', 'time_keeper', 'cone_counter'],
   'results.publish': ['club_admin', 'event_admin', 'time_keeper'],
   'audit.view': ['club_admin', 'event_admin'],
+  // Event and club stats pages (phase-18): they name no-shows and first-timers, so admins only
+  // (Chris, 2026-12-19, the plan's recommendation).
+  'stats.view': ['club_admin', 'event_admin'],
   // Event photos (phase-13). Every event-day role may send them; anyone at the event gets a
   // `photo_uploader` session from the upload page (or with the Photo PIN, by the club's setting).
   'photos.upload': [

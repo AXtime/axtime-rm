@@ -37,6 +37,7 @@ import { serverRouter } from './api/server.js';
 import { setupRouter } from './api/setup.js';
 import { replicaStreamRouter, standbyRouter } from './api/standby.js';
 import { standingsRouter } from './api/standings.js';
+import { statsRouter } from './api/stats.js';
 import { syncRouter } from './api/sync.js';
 import { timerTestRouter } from './api/timerTest.js';
 import { timingRouter } from './api/timing.js';
@@ -386,6 +387,7 @@ export function createApp({
     api.use(usersRouter({ db }));
     api.use(seasonsRouter({ db, timing }));
     api.use(standingsRouter({ db }));
+    api.use(statsRouter({ db }));
     api.use(membersRouter({ db }));
     api.use(eventsRouter({ db, hub, uploadsDir, timing, photoFiles }));
     api.use(multiDayRouter({ db, timing, photoFiles }));
