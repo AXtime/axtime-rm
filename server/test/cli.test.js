@@ -67,6 +67,10 @@ test('--version, --help and unknown commands', async () => {
   assert.equal((await run(['--nope'])).code, 2);
   assert.equal((await run(['reset-password'])).code, 2);
   assert.equal((await run(['start', 'now'])).code, 2);
+  for (const command of ['stop', 'restart', 'status']) {
+    assert.equal((await run([command, 'now'])).code, 2);
+    assert.match(HELP, new RegExp(`\\n  ${command} `));
+  }
   // A mistaken path must not run against the default data folder.
   assert.equal((await run(['demo', '/other/install'])).code, 2);
   assert.equal((await run(['doctor', 'extra'])).code, 2);

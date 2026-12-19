@@ -151,18 +151,20 @@ scp axtime-*-linux-arm64.tar.gz SHA256SUMS <user>@<pi-name>.local:
 `<user>` and `<pi-name>` are the username and hostname you chose in Raspberry Pi Imager. The files land in your home folder on the Pi: run `mkdir -p ~/axtime && mv ~/axtime-*.tar.gz ~/SHA256SUMS ~/axtime/ && cd ~/axtime`, then continue at quick start step 3 (skip step 4).
 
 ## Starting, stopping and logs
-AXti.me runs as a systemd service called `axtime`.
+AXti.me runs as a systemd service called `axtime`, and the `axtime` command drives it.
 
 | To | Run |
 |---|---|
-| See whether it is running | `systemctl status axtime` (press `q` to leave) |
-| Stop it | `sudo systemctl stop axtime` |
-| Start it | `sudo systemctl start axtime` |
-| Restart it (after changing settings) | `sudo systemctl restart axtime` |
+| See whether it is running, and its address | `axtime status` |
+| Stop it | `sudo axtime stop` |
+| Start it | `sudo axtime start` |
+| Restart it (after changing settings) | `sudo axtime restart` |
 | Stop it starting at boot (but keep it installed) | `sudo systemctl disable axtime` (`enable` to undo) |
 | Watch what it is doing right now | `journalctl -u axtime -f` (Ctrl+C to stop watching) |
 | Read the log file | `sudo tail -n 100 /var/lib/axtime/logs/axtime.log` |
 | Which version is installed | `axtime --version` |
+
+`stop`, `start`, `restart` and `status` came after 3.0.0-alpha.7. On that version or older, use `sudo systemctl stop axtime` (or `start`, `restart`) and `systemctl status axtime` instead; they still work on newer ones too. A stopped AXti.me starts again when the Pi restarts.
 
 ## Finding it on the network
 Phones and laptops on the same network can open AXti.me at any of these:
@@ -178,7 +180,7 @@ A paired backup computer ([Event-day backup](event-day-backup.md)) gives up `axt
 ```bash
 sudo nano /var/lib/axtime/axtime.config.json
 ```
-Change the line `"mdnsName": "axtime",` to `"mdnsName": "axtime2",` (keep the comma), save with **Ctrl+O**, Enter, leave with **Ctrl+X**, then `sudo systemctl restart axtime`. It answers at `http://axtime2.local:5181`. The same file holds `"port"` if 5181 must change.
+Change the line `"mdnsName": "axtime",` to `"mdnsName": "axtime2",` (keep the comma), save with **Ctrl+O**, Enter, leave with **Ctrl+X**, then `sudo axtime restart`. It answers at `http://axtime2.local:5181`. The same file holds `"port"` if 5181 must change.
 
 ## Wi-Fi at the event
 AXti.me needs a network that the Pi and the phones share. It doesn't need the internet.
@@ -205,7 +207,7 @@ Check it with `date`. If it is wrong, set it (24-hour time):
 ```bash
 sudo date -s "2026-06-14 07:45"
 ```
-Then `sudo systemctl restart axtime`. Run times themselves come from the timer, so a wrong clock never changes a result.
+Then `sudo axtime restart`. Run times themselves come from the timer, so a wrong clock never changes a result.
 
 ## Connecting the timer
 1. Plug the timer's USB-serial cable into the Pi (before or after AXti.me starts; it finds cables plugged in later).
@@ -294,9 +296,9 @@ Start with the health report: `sudo axtime doctor`. More in [Troubleshooting](tr
 | `cannot execute binary file: Exec format error` | The Pi runs the 32-bit system, or this is the `linux-x64` download. Check quick start step 1, and download the `linux-arm64` file. |
 | `curl: (22) The requested URL returned error: 404` | The version in quick start step 3 doesn't exist. Copy it from the Releases page, without the `v`. |
 | `sha256sum: ... FAILED` | The download is incomplete or damaged. Delete it and download it again. |
-| The browser can't open the page | `systemctl status axtime` must say `active (running)`. Is your laptop or phone on the same network as the Pi? Try the address from `hostname -I` instead of `axtime.local`. Router "client isolation" (often on "guest" Wi-Fi) must be off. |
+| The browser can't open the page | `axtime status` must say `running`. Is your laptop or phone on the same network as the Pi? Try the address from `hostname -I` instead of `axtime.local`. Router "client isolation" (often on "guest" Wi-Fi) must be off. |
 | `axtime.local` doesn't open | Some Android phones don't support `.local` names. Use the QR code or the number. |
-| "Port 5181 is in use" when running `./axtime` | The service is already running: just open the address. Or stop it first (`sudo systemctl stop axtime`). |
+| "Port 5181 is in use" when running `./axtime` | The service is already running: just open the address. Or stop it first (`sudo axtime stop`). |
 | The service keeps stopping | `journalctl -u axtime -n 50` shows why. |
 | Serial port "permission denied" | Another program has the port open, or AXti.me was started by hand by a user not in `dialout` ([Connecting the timer](#connecting-the-timer)). |
 | Random freezes, restarts, or a lightning bolt on a screen | The power supply is too weak. `vcgencmd get_throttled` should print `throttled=0x0`; anything else means use a stronger supply or power bank. |
