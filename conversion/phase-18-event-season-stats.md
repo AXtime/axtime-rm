@@ -137,6 +137,12 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 ### P18.2 — Event Stats page
 - `views/club/EventStatsView.vue`, route and event bar item, chart components (`StatTile`, `BarChart`, `Timeline`) with UI kit entries, live refresh from `results` and `reg`, empty states, multi-day Weekend row.
 - **Tests:** Playwright smoke: demo club event, open Stats, see entries and runs, finish a run with the manual timer and see the run count move; a Registrar doesn't see the event bar item; component tests are not needed beyond the UI kit page rendering.
+- **As built (2026-12-19):** `views/club/EventStatsView.vue` (route `/c/:club/events/:id/stats`, admin layout), `components/charts/` (`StatTile`, `StatTiles`, `BarChart`, `Timeline`) in the UI kit, `web/src/eventStats.js` (words, durations, the 5-second throttle), `api/stats.js`. Differences from the plan above:
+  - **Stats** is a tile on the event home page (Administration) as well as a tab in the race-day event bar, since the event home page has no event bar.
+  - The API's heats carry `finishes` (every finish time) for the timeline; the domain added it here.
+  - Workers list only the stations someone was put on, with "Nobody on: …" for the rest, so a club with 22 stations doesn't get a 22-row table per heat.
+  - The heat table of timer trouble shows only when there is trouble and more than one heat.
+  - The demo club's runs all finish at the moment the demo is added, so its Flow section is meaningless until P18.5 spreads them over the day.
 
 ### P18.3 — Club trends engine
 - `domain/stats/clubTrends.js`: range from `today`, per-event summaries, attendance, retention (with the 60-day rule), events-attended buckets, class change against the previous period, sites, season compare.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   Cable,
+  ChartColumn,
   ClipboardCheck,
   ClipboardList,
   FlaskConical,
@@ -88,6 +89,7 @@ export function eventNav(club, eventId, can) {
       permission: 'registration.manage',
     },
     { label: 'Results', to: `${base}/results`, icon: Trophy },
+    { label: 'Stats', to: `${base}/stats`, icon: ChartColumn, permission: 'stats.view' },
   ];
   const scope = { clubId: club.id, eventId };
   return items.filter((item) => !item.permission || can(item.permission, scope));

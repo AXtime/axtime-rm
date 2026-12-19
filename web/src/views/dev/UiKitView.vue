@@ -12,6 +12,10 @@ import AppDialog from '../../components/AppDialog.vue';
 import AuthCard from '../../components/AuthCard.vue';
 import ClassPicker from '../../components/ClassPicker.vue';
 import CombinedTable from '../../components/CombinedTable.vue';
+import BarChart from '../../components/charts/BarChart.vue';
+import StatTile from '../../components/charts/StatTile.vue';
+import StatTiles from '../../components/charts/StatTiles.vue';
+import Timeline from '../../components/charts/Timeline.vue';
 import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import FileDrop from '../../components/FileDrop.vue';
@@ -270,6 +274,21 @@ async function askConfirm() {
   });
   lastAnswer.value = ok ? 'Confirmed' : 'Cancelled';
 }
+
+// Stats charts (phase-18): made-up numbers.
+const KIT_T0 = Date.UTC(2026, 4, 2, 16, 0, 0);
+const kitClasses = [
+  { label: 'STR', value: 14 },
+  { label: 'SS', value: 9 },
+  { label: 'CS', value: 6 },
+  { label: 'FUN', value: 2 },
+];
+const kitGroups = [
+  { label: 'Red', value: 24, color: '#d32f2f' },
+  { label: 'Blue', value: 22, color: '#1976d2' },
+];
+const kitFinishes = Array.from({ length: 40 }, (_, i) => KIT_T0 + 60_000 + i * 50_000 + (i > 20 ? 360_000 : 0));
+const kitGaps = [{ fromAt: KIT_T0 + 60_000 + 20 * 50_000, toAt: KIT_T0 + 60_000 + 21 * 50_000 + 300_000, ms: 350_000 }];
 </script>
 
 <template>
@@ -477,6 +496,23 @@ async function askConfirm() {
     <CombinedTable :lines="sampleCombined" :days="SAMPLE_DAYS" label="Sample combined results" />
     <p class="muted">An announcer finish on day 2, with what it did for the combined results.</p>
     <div class="card"><AnnouncerFacts :item="sampleFinish" /></div>
+
+    <h2>Stats</h2>
+    <p class="muted">The Event stats page’s pieces (Phase 18): tiles, bars for one measure (a run group brings its own color, beside its name) and a heat’s timeline with a long gap shaded. Made-up numbers.</p>
+    <StatTiles>
+      <StatTile label="Entries" :value="74" detail="71 drivers" />
+      <StatTile label="Cones" :value="35" detail="a cone every 6.1 runs" />
+      <StatTile label="Runs per hour" :value="41" detail="while heats ran" />
+    </StatTiles>
+    <BarChart :items="kitClasses" unit="entries" label="Sample entries per class" />
+    <BarChart :items="kitGroups" unit="entries" label="Sample entries per run group" />
+    <Timeline
+      :first-start="KIT_T0"
+      :last-finish="kitFinishes[kitFinishes.length - 1]"
+      :finishes="kitFinishes"
+      :gaps="kitGaps"
+      label="Sample heat: 40 runs with one long gap"
+    />
   </section>
 </template>
 

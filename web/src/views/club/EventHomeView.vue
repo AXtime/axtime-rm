@@ -7,6 +7,7 @@
 import {
   CalendarPlus,
   Car,
+  ChartColumn,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -97,6 +98,7 @@ const TILE_GROUPS = [
       { to: 'registration', label: 'Registration', text: 'Sign drivers up, numbers and classes.', icon: ClipboardCheck, perm: 'registration.manage' },
       { to: 'check-in', label: 'Driver check-in', text: 'Check drivers in, mark them paid, fix cars and numbers.', icon: UserCheck, perm: 'checkin.drivers' },
       { to: 'print', label: 'Printables', text: 'Car labels, registration and check-in sheets, worker assignments.', icon: Printer, perm: 'checkin.drivers' },
+      { to: 'stats', label: 'Stats', text: 'Entries, no-shows, first-timers, runs, cones, runs per hour and gaps, live.', icon: ChartColumn, perm: 'stats.view' },
       { to: 'audit', label: 'Audit', text: 'Who changed what, and a printable run report.', icon: ScrollText, perm: 'audit.view' },
       { to: 'pins', label: 'Worker PINs', text: 'Phone logins for event-day volunteers.', icon: KeyRound, perm: 'events.manage' },
     ],
