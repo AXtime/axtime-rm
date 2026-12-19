@@ -1,0 +1,1 @@
+- **Demo club:** now has last season too (six shorter events, a year before), a few drivers at each past event who registered and never came, and runs spread through each day at each site's own pace, so the event and club stats pages show something believable: a season to compare with, first-timers who came back, a class that grew, and sites that run at different speeds.

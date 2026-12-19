@@ -398,11 +398,12 @@ export function demoMembers(rng, count, paxIndexOf) {
 /**
  * @typedef {{
  *   eventNumber: number, name: string, date: string, locationName: string,
- *   entries: DemoEntry[],
+ *   entries: DemoEntry[], runsPerDriver?: number,
  *   nextDay?: { multiDayName: string, name: string, date: string, entries: DemoEntry[] },
  * }} DemoEvent
  * `nextDay` makes the event day 1 of a two-day weekend with combined results (phase-14): the
- * second day is on the next date, at the same place, for the same points event.
+ * second day is on the next date, at the same place, for the same points event. `runsPerDriver`
+ * (default 4) is fewer for last season's events, which are only there for the club stats.
  */
 
 /**
@@ -469,6 +470,91 @@ export function demoEvents(rng, members, { today, count, weekendRng }) {
     };
   }
   return events;
+}
+
+/**
+ * Last season (phase-18 P18.5): a shorter season a year before, so the club stats page has a
+ * season to compare with and the 12 months reach back past this season's start. Rookies are new
+ * this year, so they aren't in it; EVX drivers mostly joined this year, so EVX grows.
+ */
+export const DEMO_LAST_SEASON = Object.freeze({
+  events: 6,
+  runsPerDriver: 2,
+  /** Each member's turnout last season, against this season's. */
+  turnout: 0.8,
+  /** And for EVX drivers, most of whom hadn't come yet. */
+  evxTurnout: 0.25,
+});
+
+/**
+ * Last season's events: `DEMO_LAST_SEASON.events` events every two weeks, each 364 days (52
+ * weeks, so the same weekday) before this season's events of the same number.
+ * @param {() => number} rng Its own stream, so this season comes out the same with or without.
+ * @param {readonly DemoMember[]} members
+ * @param {{ firstDate: string }} options This season's first event date.
+ * @returns {DemoEvent[]}
+ */
+export function demoLastSeason(rng, members, { firstDate }) {
+  const heatOf = new Map(POPULAR.map((cls, i) => [cls.name, i % 2]));
+  return Array.from({ length: DEMO_LAST_SEASON.events }, (_, i) => ({
+    eventNumber: i + 1,
+    name: `Points Event #${i + 1}`,
+    date: addDays(firstDate, i * DEMO_EVENT_SPACING_DAYS - 364),
+    // Starting one along, so a site's events aren't the same numbers both years.
+    locationName: LOCATIONS[(i + 1) % LOCATIONS.length],
+    runsPerDriver: DEMO_LAST_SEASON.runsPerDriver,
+    entries: members.flatMap((m, member) => {
+      if (m.isRookie) return [];
+      const factor = m.className === 'EVX' ? DEMO_LAST_SEASON.evxTurnout : DEMO_LAST_SEASON.turnout;
+      return rng() < m.turnout * factor ? [{ member, runGroup: heatOf.get(m.className) ?? 0 }] : [];
+    }),
+  }));
+}
+
+/** Share of a past event's registered drivers who never came (no check-in, no runs). */
+export const DEMO_NO_SHOW_RATE = 0.03;
+
+/**
+ * Typical time from one finish to the next at each site, so runs per hour differ by site (a
+ * long, technical course at the Speedway, a quick one at the airport).
+ */
+export const DEMO_SITE_PACE_MS = Object.freeze({
+  'County Fairgrounds': 60_000,
+  'Airport Lot B': 46_000,
+  'Stadium Lot': 52_000,
+  'Speedway Infield': 68_000,
+});
+
+/**
+ * Finish times through the day for a finished event's runs (phase-18 P18.5), so its Flow of the
+ * day reads like a real one: the first heat from 9:30, the second from 13:00 (or 15 minutes
+ * after the first ends), a finish every site pace give or take a few seconds, and now and then a
+ * hold of a few minutes (a car off, a cone to reset, the course walk running late).
+ * @param {() => number} rng
+ * @param {readonly { session: number }[]} runs In run order.
+ * @param {{ date: string, locationName: string }} event `date` YYYY-MM-DD, a day on this
+ *   computer's calendar (times are local, as a club reads them).
+ * @returns {number[]} Epoch ms, one per run.
+ */
+export function demoFinishTimes(rng, runs, { date, locationName }) {
+  const pace =
+    DEMO_SITE_PACE_MS[/** @type {keyof typeof DEMO_SITE_PACE_MS} */ (locationName)] ?? 55_000;
+  const at = (/** @type {string} */ time) => new Date(`${date}T${time}`).getTime();
+  /** @type {number[]} */
+  const out = [];
+  let session = 0;
+  let t = 0;
+  for (const run of runs) {
+    if (run.session !== session) {
+      const start = run.session <= 1 ? at('09:30:00') : at('13:00:00');
+      t = Math.max(start, t + 15 * 60_000);
+      session = run.session;
+    }
+    t += pace + Math.floor((rng() - 0.5) * 12_000);
+    if (rng() < 1 / 80) t += 180_000 + Math.floor(rng() * 240_000);
+    out.push(t);
+  }
+  return out;
 }
 
 /**

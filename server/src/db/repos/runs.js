@@ -117,6 +117,19 @@ export function runsRepo(db) {
     },
 
     /**
+     * Sets finish times on runs (the demo club's runs through the day, phase-18 P18.5).
+     * @param {readonly { id: number, finishedAt: number }[]} times
+     */
+    setFinishedAt(times) {
+      // One statement for the whole event rather than one per run.
+      db.prepare(
+        `UPDATE runs SET finished_at = t.at
+         FROM (SELECT value ->> '$.id' AS id, value ->> '$.finishedAt' AS at FROM json_each(?)) t
+         WHERE runs.id = t.id`,
+      ).run(JSON.stringify(times));
+    },
+
+    /**
      * One page of an event's runs in run order, optionally only queued or finished ones, with the
      * total that match. Paged in SQL, and cone hits read only for the page, so a public list
      * request doesn't read the whole event.

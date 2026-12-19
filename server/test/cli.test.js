@@ -179,7 +179,7 @@ test('demo needs the setup wizard, then adds the demo club once; demo remove tak
   });
   const first = await run(['demo'], dir);
   assert.equal(first.code, 0);
-  assert.match(first.out, /Added "Demo Autocross Club" \(\/c\/demo\): 150 members, 9 events/);
+  assert.match(first.out, /Added "Demo Autocross Club" \(\/c\/demo\): 150 members, 15 events/);
   assert.match(first.out, /demo-admin/);
   assert.match((await run(['demo'], dir)).out, /already a demo club/);
   assert.equal((await run(['demo', 'nonsense'], dir)).code, 2);

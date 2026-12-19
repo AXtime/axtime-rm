@@ -4,8 +4,12 @@ import { test } from 'node:test';
 import {
   addDays,
   DEMO_EVENT_SPACING_DAYS,
+  DEMO_LAST_SEASON,
+  DEMO_SITE_PACE_MS,
   DEMO_WEEKEND,
   demoEvents,
+  demoFinishTimes,
+  demoLastSeason,
   demoMembers,
   demoNextInLine,
   demoRun,
@@ -191,4 +195,39 @@ test('demoNextInLine picks ready drivers of the heat with runs left, fewest runs
   assert.deepEqual(demoNextInLine(state, 1), [8]);
   assert.deepEqual(demoNextInLine(state, 0), []);
   assert.deepEqual(demoNextInLine({ ...state, maxRuns: 3 }, 10), [8, 2, 1, 9]);
+});
+
+test('last season: a year before, no rookies, fewer EVX drivers, three runs each', () => {
+  const members = demoMembers(seededRandom(7), 150, () => 10000);
+  const events = demoLastSeason(seededRandom(8), members, { firstDate: '2026-03-07' });
+  assert.equal(events.length, DEMO_LAST_SEASON.events);
+  assert.equal(events[0].date, '2025-03-08');
+  assert.equal(events[1].date, addDays('2025-03-08', DEMO_EVENT_SPACING_DAYS));
+  assert.ok(events.every((e) => e.runsPerDriver === DEMO_LAST_SEASON.runsPerDriver));
+  const entries = events.flatMap((e) => e.entries);
+  assert.ok(entries.length > 0);
+  assert.ok(entries.every((e) => !members[e.member].isRookie));
+  // The same seed gives the same season.
+  assert.deepEqual(demoLastSeason(seededRandom(8), members, { firstDate: '2026-03-07' }), events);
+});
+
+test('finish times: through the day by heat, at each site pace', () => {
+  const runs = [
+    ...Array.from({ length: 80 }, () => ({ session: 1 })),
+    ...Array.from({ length: 80 }, () => ({ session: 2 })),
+  ];
+  /** @param {string} locationName */
+  const day = (locationName) =>
+    demoFinishTimes(seededRandom(3), runs, { date: '2026-05-02', locationName });
+  const times = day('Airport Lot B');
+  assert.equal(times.length, runs.length);
+  assert.ok(times.every((t, i) => i === 0 || t > times[i - 1]));
+  assert.ok(times[0] > new Date('2026-05-02T09:30:00').getTime());
+  assert.ok(times[80] >= new Date('2026-05-02T13:00:00').getTime());
+  // A slower site takes longer for the same runs.
+  const span = (/** @type {number[]} */ t) => t[79] - t[0];
+  assert.ok(span(day('Speedway Infield')) > span(times));
+  assert.ok(DEMO_SITE_PACE_MS['Speedway Infield'] > DEMO_SITE_PACE_MS['Airport Lot B']);
+  // The input is left alone.
+  assert.ok(runs.every((r) => Object.keys(r).length === 1));
 });
