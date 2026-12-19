@@ -86,6 +86,21 @@ test('event stats: entries, then runs as they finish', async ({
   );
   await expect(page.getByTestId('stats-times')).toContainText('45.123');
   await expect(page.getByTestId('stats-heat-1').getByTestId('timeline')).toBeVisible();
+  // The CSV download and the printable report, which leaves names off until asked.
+  const csv = await page.request.get(
+    (await page.getByRole('link', { name: 'CSV' }).getAttribute('href')) ?? '',
+  );
+  expect(csv.status()).toBe(200);
+  expect(await csv.text()).toContain('people,entries,3');
+  await page.getByRole('link', { name: 'Print report' }).click();
+  await expect(page.getByRole('heading', { name: `Numbers ${last}: event report` })).toBeVisible();
+  await expect(page.getByTestId('print-times')).toContainText('45.123');
+  await expect(page.getByTestId('print-times')).not.toContainText('Avery');
+  await expect(page.getByTestId('print-names')).toHaveCount(0);
+  await page.getByTestId('include-names').check();
+  await expect(page.getByTestId('print-times')).toContainText('Avery');
+  await expect(page.getByTestId('print-names')).toContainText(`Casey ${last}`);
+
   // The race-day screens' event bar has a Stats tab for admins.
   await page.goto(`${base}/time-keeper`);
   await expect(page.getByTestId('event-bar').getByRole('link', { name: 'Stats' })).toHaveCount(1);

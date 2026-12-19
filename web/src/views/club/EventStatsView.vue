@@ -6,9 +6,10 @@
   only (`stats.view`): it names drivers without runs and first-timers.
 -->
 <script setup>
+import { Download, Printer } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
-import { getEventStats } from '../../api/stats.js';
+import { eventStatsCsvUrl, getEventStats } from '../../api/stats.js';
 import BarChart from '../../components/charts/BarChart.vue';
 import StatTile from '../../components/charts/StatTile.vue';
 import StatTiles from '../../components/charts/StatTiles.vue';
@@ -152,6 +153,8 @@ const timerTotal = computed(() => {
         <span class="status" :class="{ final: s.event.final }" data-testid="stats-status">
           {{ s.event.final ? 'Final' : 'Live: updates as runs come in' }}
         </span>
+        <RouterLink class="btn" :to="`${base}/stats/print`"><Printer :size="16" aria-hidden="true" /> Print report</RouterLink>
+        <a class="btn" :href="eventStatsCsvUrl(s.event.id)" download><Download :size="16" aria-hidden="true" /> CSV</a>
       </template>
     </PageHeader>
     <p v-if="error || loadError" class="alert" role="alert">{{ error || loadError }}</p>

@@ -26,3 +26,21 @@ export function getClubStats(clubId, { season = null, compare = null } = {}) {
   const text = query.toString();
   return get(`/clubs/${clubId}/stats${text ? `?${text}` : ''}`);
 }
+
+/**
+ * Where the stats CSVs download from (phase-18 P18.6).
+ * @param {number} eventId
+ */
+export const eventStatsCsvUrl = (eventId) => `/api/v1/events/${eventId}/stats.csv`;
+
+/**
+ * @param {number} clubId
+ * @param {{ season?: number | null, compare?: number | null }} [range]
+ */
+export function clubStatsCsvUrl(clubId, { season = null, compare = null } = {}) {
+  const query = new URLSearchParams();
+  if (season != null) query.set('season', String(season));
+  if (season != null && compare != null) query.set('compare', String(compare));
+  const text = query.toString();
+  return `/api/v1/clubs/${clubId}/stats.csv${text ? `?${text}` : ''}`;
+}

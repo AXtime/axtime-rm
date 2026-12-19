@@ -286,6 +286,12 @@ export const routes = [
     meta: { layout: 'admin', title: 'Event stats', permission: 'stats.view' },
   },
   {
+    path: '/c/:clubShort/events/:id(\\d+)/stats/print',
+    name: 'event-stats-print',
+    component: () => import('./views/club/PrintEventStatsView.vue'),
+    meta: { layout: 'admin', title: 'Event report', permission: 'stats.view' },
+  },
+  {
     path: '/c/:clubShort/events/:id(\\d+)/audit',
     name: 'event-audit',
     component: () => import('./views/club/AuditView.vue'),

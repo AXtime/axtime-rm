@@ -6,9 +6,10 @@
   (`stats.view`): it names drivers. The range lives in the address, so a link opens the same view.
 -->
 <script setup>
+import { Download } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import { getClubStats } from '../../api/stats.js';
+import { clubStatsCsvUrl, getClubStats } from '../../api/stats.js';
 import {
   beforeLabel,
   changeText,
@@ -162,7 +163,11 @@ const compareRows = computed(() => {
 
 <template>
   <section class="stack club-stats">
-    <PageHeader title="Club stats" :description="club?.name ?? ''" />
+    <PageHeader title="Club stats" :description="club?.name ?? ''">
+      <template v-if="club && s" #actions>
+        <a class="btn" :href="clubStatsCsvUrl(club.id, range)" download data-testid="club-stats-csv"><Download :size="16" aria-hidden="true" /> Events CSV</a>
+      </template>
+    </PageHeader>
 
     <div class="range">
       <FilterChips v-model="mode" :options="modeOptions" label="Range" />
