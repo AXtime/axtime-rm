@@ -312,7 +312,7 @@ watch(eventId, (id) => {
             </li>
           </ul>
         </div>
-        <label class="check-top">
+        <label class="check check-top">
           <input v-model="form.consent" type="checkbox" data-testid="photo-consent" />
           <span>Photos I send may be shown on the club’s results pages, and I took them or may share them.</span>
         </label>
@@ -415,7 +415,8 @@ h2 {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--photo-thumb-size), 1fr));
+  /* Wide enough for each word of the state ("Waiting for approval") on its own line. */
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--photo-thumb-size) * 2), 1fr));
   gap: var(--space-2);
   margin: 0;
   padding: 0;
@@ -425,6 +426,10 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
+}
+.tile .note {
+  overflow-wrap: anywhere;
 }
 .tile img {
   width: 100%;
