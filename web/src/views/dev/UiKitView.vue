@@ -13,6 +13,7 @@ import AuthCard from '../../components/AuthCard.vue';
 import ClassPicker from '../../components/ClassPicker.vue';
 import CombinedTable from '../../components/CombinedTable.vue';
 import BarChart from '../../components/charts/BarChart.vue';
+import LineChart from '../../components/charts/LineChart.vue';
 import StatTile from '../../components/charts/StatTile.vue';
 import StatTiles from '../../components/charts/StatTiles.vue';
 import Timeline from '../../components/charts/Timeline.vue';
@@ -288,6 +289,15 @@ const kitGroups = [
   { label: 'Blue', value: 22, color: '#1976d2' },
 ];
 const kitFinishes = Array.from({ length: 40 }, (_, i) => KIT_T0 + 60_000 + i * 50_000 + (i > 20 ? 360_000 : 0));
+/** @param {string} label @param {number[]} entries */
+const kitLine = (label, entries) => ({
+  label,
+  points: entries.map((y, i) => ({ x: i + 1, y, title: `${label} event ${i + 1}: ${y} entries` })),
+});
+const kitSeasons = [
+  kitLine('2026', [62, 70, 74, 81, 77, 85, 90]),
+  kitLine('2025', [58, 61, 66, 64, 70, 72, 69, 75]),
+];
 const kitGaps = [{ fromAt: KIT_T0 + 60_000 + 20 * 50_000, toAt: KIT_T0 + 60_000 + 21 * 50_000 + 300_000, ms: 350_000 }];
 </script>
 
@@ -498,7 +508,7 @@ const kitGaps = [{ fromAt: KIT_T0 + 60_000 + 20 * 50_000, toAt: KIT_T0 + 60_000 
     <div class="card"><AnnouncerFacts :item="sampleFinish" /></div>
 
     <h2>Stats</h2>
-    <p class="muted">The Event stats page’s pieces (Phase 18): tiles, bars for one measure (a run group brings its own color, beside its name) and a heat’s timeline with a long gap shaded. Made-up numbers.</p>
+    <p class="muted">The stats pages’ pieces (Phase 18): tiles, bars for one measure (a run group brings its own color, beside its name), a heat’s timeline with a long gap shaded, and entries per event for two seasons (the second line dashed). Made-up numbers.</p>
     <StatTiles>
       <StatTile label="Entries" :value="74" detail="71 drivers" />
       <StatTile label="Cones" :value="35" detail="a cone every 6.1 runs" />
@@ -513,6 +523,7 @@ const kitGaps = [{ fromAt: KIT_T0 + 60_000 + 20 * 50_000, toAt: KIT_T0 + 60_000 
       :gaps="kitGaps"
       label="Sample heat: 40 runs with one long gap"
     />
+    <LineChart :series="kitSeasons" unit="entries" x-label="Event" label="Sample entries per event, two seasons" />
   </section>
 </template>
 

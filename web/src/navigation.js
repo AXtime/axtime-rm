@@ -2,6 +2,7 @@
 import {
   Cable,
   ChartColumn,
+  ChartLine,
   ClipboardCheck,
   ClipboardList,
   FlaskConical,
@@ -42,6 +43,7 @@ export function clubNav(club, can) {
     { label: 'Club home', to: base, icon: House },
     { label: 'Members', to: `${base}/admin/members`, icon: Users, permission: 'members.manage' },
     { label: 'Seasons', to: `${base}/admin/seasons`, icon: ListOrdered, permission: 'club.manage' },
+    { label: 'Stats', to: `${base}/stats`, icon: ChartLine, permission: 'stats.view' },
     { label: 'Users', to: `${base}/admin/users`, icon: UserCog, permission: 'club.manage' },
     { label: 'Hardware', to: `${base}/admin/hardware`, icon: Cable, permission: 'timing.manage' },
     { label: 'Settings', to: `${base}/admin/settings`, icon: Settings, permission: 'club.manage' },
