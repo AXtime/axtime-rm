@@ -27,6 +27,9 @@ import { parseArgs } from 'node:util';
 import { defaultDataDir } from './dataDir.js';
 import { BUILD, VERSION } from './version.js';
 
+/** The commands that open the data folder and run once, then end. */
+const DATA_COMMANDS = ['doctor', 'reset-password', 'demo', 'backup', 'restore', 'import-rm'];
+
 export const HELP = `AXti.me RM ${VERSION}: autocross registration, timing and live results.
 
 Usage: axtime [command] [options]
@@ -101,6 +104,7 @@ export async function runCli(argv, io) {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
+      tokens: true,
       options: {
         'data-dir': { type: 'string' },
         service: { type: 'boolean', default: false },
@@ -139,7 +143,8 @@ export async function runCli(argv, io) {
   }
 
   // One place decides the data folder; everything below reads AXTIME_DATA_DIR from `env`.
-  const dataDir = path.resolve(
+  const folderGiven = Boolean(values['data-dir'] || io.env.AXTIME_DATA_DIR);
+  const chosenDir = path.resolve(
     io.cwd,
     values['data-dir'] ||
       io.env.AXTIME_DATA_DIR ||
@@ -154,7 +159,73 @@ export async function runCli(argv, io) {
         service: values.service || (command === 'install-service' && process.platform !== 'darwin'),
       }),
   );
-  const env = { ...io.env, AXTIME_DATA_DIR: dataDir };
+  let dataDir = chosenDir;
+  /** @type {Record<string, string | undefined>} */
+  let ownerEnv = {};
+  // Linux, under sudo: the installed service's folder, as its owner (cli/runAsOwner.js).
+  if (process.platform === 'linux' && DATA_COMMANDS.includes(command)) {
+    const {
+      becomeOwner,
+      canOpenDir,
+      canReadFile,
+      cannotOpenNote,
+      canWriteTo,
+      fileProblem,
+      installedServiceDir,
+      ownerOf,
+      planForRoot,
+    } = await import('./cli/runAsOwner.js');
+    const uid = process.getuid?.() ?? -1;
+    const plan = planForRoot({
+      platform: process.platform,
+      uid,
+      command,
+      folderGiven,
+      packaged: BUILD !== null,
+      installedDir: uid === 0 ? installedServiceDir() : null,
+      defaultDir: chosenDir,
+      ownerOf,
+    });
+    dataDir = plan.dataDir;
+    if (plan.problem) {
+      io.err(plan.problem);
+      return 1;
+    }
+    if (plan.switchTo) {
+      becomeOwner(plan.switchTo);
+      const { HOME, USER, LOGNAME } = process.env;
+      ownerEnv = { HOME, USER, LOGNAME };
+      const problem = fileProblem({
+        command,
+        rest,
+        argv,
+        // Where the file argument is in argv: an option's value may be the same text.
+        fileIndex: parsed.tokens?.filter((t) => t.kind === 'positional')[1]?.index,
+        out: values.out,
+        cwd: io.cwd,
+        user: process.env.USER ?? String(plan.switchTo.uid),
+        canRead: canReadFile,
+        canWriteTo,
+      });
+      if (problem) {
+        io.err(problem);
+        return 1;
+      }
+    }
+    const note = cannotOpenNote({
+      platform: process.platform,
+      uid,
+      command,
+      dataDir,
+      argv,
+      canOpen: canOpenDir,
+    });
+    if (note) {
+      io.err(note);
+      return 1;
+    }
+  }
+  const env = { ...io.env, ...ownerEnv, AXTIME_DATA_DIR: dataDir };
 
   switch (command) {
     // Not in the help: the USB backup's helper process (usb/writerProcess.js), started by the
@@ -333,7 +404,7 @@ export async function runCli(argv, io) {
       }
       io.out(
         command === 'install-service'
-          ? `AXti.me is installed and running. Data folder: ${dataDir}\nCheck it with: axtime doctor${machine.platform === 'darwin' ? '' : ' --service'}`
+          ? `AXti.me is installed and running. Data folder: ${dataDir}\nCheck it with: ${{ darwin: 'axtime doctor', linux: 'sudo axtime doctor' }[machine.platform] ?? 'axtime doctor --service'}`
           : 'AXti.me no longer starts by itself. Your data folder was left as it was.',
       );
       if (earlierNote) io.out(`\n${earlierNote}`);

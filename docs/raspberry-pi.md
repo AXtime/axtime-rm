@@ -110,7 +110,7 @@ It ends with `AXti.me is installed and running.`
 
 **10. Check it.**
 ```bash
-sudo -u axtime axtime doctor --service
+sudo axtime doctor
 ```
 It should end with `No problems found.` (a `WARN` line says what to look at; a `FAIL` line needs fixing). Paste this report when asking for help.
 
@@ -213,26 +213,28 @@ Then `sudo systemctl restart axtime`. Run times themselves come from the timer, 
    ```bash
    ls /dev/serial/by-id/
    ```
-   You should see a name such as `usb-FTDI_FT232R_USB_UART_...`. Its port is usually `/dev/ttyUSB0` (some cables are `/dev/ttyACM0`). `sudo -u axtime axtime doctor --service` lists the ports too.
+   You should see a name such as `usb-FTDI_FT232R_USB_UART_...`. Its port is usually `/dev/ttyUSB0` (some cables are `/dev/ttyACM0`). `sudo axtime doctor` lists the ports too.
 3. In AXti.me, make the event **live**, open **Timing hardware**, turn it **On**, and choose the **interface** and the **port**. See [Timing hardware](timing-hardware.md).
 
 The service's `axtime` user is already allowed to use serial ports. "Permission denied" usually means another program has the port open, or AXti.me was started by hand by a user not in `dialout` (see the note under quick start step 10).
 
 ## AXti.me commands on a Pi
-The service's data folder belongs to the `axtime` user, so run AXti.me's commands as that user, with `--service` to use the service's data:
+The service's data folder belongs to the `axtime` user, and only it can open it. Run AXti.me's commands with `sudo`: they use the service's data folder and do their work as the `axtime` user, so the service can still change every file they make.
 ```bash
-sudo -u axtime axtime <command> --service
+sudo axtime <command>
 ```
 
 | To | Run |
 |---|---|
-| Print a health report | `sudo -u axtime axtime doctor --service` |
-| Reset a forgotten password | `sudo -u axtime axtime reset-password <username> --service` (prints a temporary password) |
-| Make a backup now | `sudo -u axtime axtime backup --service` |
+| Print a health report | `sudo axtime doctor` |
+| Reset a forgotten password | `sudo axtime reset-password <username>` (prints a temporary password) |
+| Make a backup now | `sudo axtime backup` |
 | Update to another release | `sudo axtime upgrade` ([Updating](#updating-to-a-new-release)) |
 | See every command | `axtime --help` |
 
-Run them with `sudo -u axtime`, not plain `sudo`: files that root makes in the data folder would belong to root, and the service could no longer change them.
+A file you give `restore` or `import-rm` must be one the `axtime` user can read, so not in your home folder: copy it to `/var/tmp` first (the command tells you how if it can't read it).
+
+> **Before 3.0.0-alpha.8**, `sudo axtime <command>` used root's own empty folder instead. On those versions run `sudo -u axtime axtime <command> --service`, which still works.
 
 ## Backups
 AXti.me makes a backup by itself once a day while it runs, before upgrading its database to a new version, and before every restore. They are kept in `/var/lib/axtime/backups`. A backup stays on the Pi's SD card until you copy it off, and SD cards fail, so copy one off after every event:
@@ -269,7 +271,7 @@ Not on race day: update early in the week after an event, so there is time to ch
    sudo axtime upgrade
    ```
    It lists the recent releases (test versions too), and you type the number of the one you want. It downloads it, checks it against the release's checksums, makes a backup in `/var/lib/axtime/backups`, keeps the old program as `/usr/local/bin/axtime.previous`, installs the new one and restarts AXti.me. If the new one doesn't start, it puts the old one and your data back by itself. See [axtime upgrade](upgrading.md#the-quickest-way-on-a-pi-linux-or-mac-service-axtime-upgrade) for its options (`--list`, `--to <version>`).
-3. Check: `axtime --version` prints the new version, and `sudo -u axtime axtime doctor --service` finds no problems.
+3. Check: `axtime --version` prints the new version, and `sudo axtime doctor` finds no problems.
 
 `axtime upgrade` came with 3.0.0-alpha.7. On an older version, update by hand once: repeat quick start steps 2 to 6 with the new version number in step 3, then from the new version's folder run `sudo ./axtime install-service` (it stops the running AXti.me, replaces `/usr/local/bin/axtime` and starts the new one; your data stays in `/var/lib/axtime`).
 
@@ -285,7 +287,7 @@ Wait until the green light has stopped flashing (about 10 seconds), then unplug 
 AXti.me saves every finish to disk as it happens, so even a power cut loses nothing that was on screen; shutting down protects the SD card's system files.
 
 ## Troubleshooting
-Start with the health report: `sudo -u axtime axtime doctor --service`. More in [Troubleshooting](troubleshooting.md).
+Start with the health report: `sudo axtime doctor`. More in [Troubleshooting](troubleshooting.md).
 
 | Problem | What to do |
 |---|---|
@@ -299,7 +301,38 @@ Start with the health report: `sudo -u axtime axtime doctor --service`. More in 
 | Serial port "permission denied" | Another program has the port open, or AXti.me was started by hand by a user not in `dialout` ([Connecting the timer](#connecting-the-timer)). |
 | Random freezes, restarts, or a lightning bolt on a screen | The power supply is too weak. `vcgencmd get_throttled` should print `throttled=0x0`; anything else means use a stronger supply or power bank. |
 | Times of day, or "today's event", are wrong | Set the clock ([The clock](#the-clock)). |
-| Forgot the owner's password | `sudo -u axtime axtime reset-password <username> --service` |
+| Forgot the owner's password | `sudo axtime reset-password <username>` |
+| `cd /var/lib/axtime`: "Permission denied", or `sudo cd`: "command not found" | Only the `axtime` user and root may open the data folder, and `cd` can't go through `sudo`. Use a root shell: [Getting at the data folder](#getting-at-the-data-folder). |
+
+### Getting at the data folder
+If AXti.me won't start, or you want the files themselves, root can always open `/var/lib/axtime`. Start a root shell, because `sudo cd` doesn't work (`cd` belongs to the shell, not a program sudo can run):
+```bash
+sudo systemctl stop axtime     # so the database isn't changing while you copy it
+sudo -i                        # a root shell; the prompt ends in #
+cd /var/lib/axtime
+ls -l
+```
+What's in it:
+
+| File or folder | What it is |
+|---|---|
+| `axtime.db` | The database: clubs, members, events, runs and results. |
+| `backups/` | The daily, manual and before-upgrade backups (`.axtbak`). The newest one restores on any computer. |
+| `activity.db` | The activity log (who did what, when). Never in a backup. |
+| `axtime.config.json` | The port and network name. |
+| `install.id` | This computer's id; its own settings (timer port, USB backup) belong to it. |
+| `logs/` | The log files. |
+| `photos/`, `uploads/` | Photos and course maps. |
+
+To take a copy off the Pi, copy it to your own home folder and make it yours, then `exit` the root shell and copy it off with `scp` or a USB stick:
+```bash
+cp /var/lib/axtime/backups/<newest>.axtbak /home/<you>/
+chown <you>: /home/<you>/<newest>.axtbak
+exit
+```
+A copy of `axtime.db` opens in any SQLite tool (`sudo apt install sqlite3`, then `sqlite3 axtime.db`); copy it together with `axtime.db-wal` if there is one, or stop AXti.me first. Look at copies, not the live file. On another computer, the backup restores with **Server settings → Backups** or `axtime restore <file>` ([Backup and restore](backup-restore.md)).
+
+If you put a file back into `/var/lib/axtime` as root, give it back to the service's user afterwards, or AXti.me can't change it: `chown -R axtime:axtime /var/lib/axtime`. Then `exit` and `sudo systemctl start axtime`.
 
 ## Removing AXti.me
 ```bash
