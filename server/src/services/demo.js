@@ -349,14 +349,16 @@ export function createDemoService({
       count: DEMO_SEASON.totalEvents,
       weekendRng,
     });
-    // What the club stats need (phase-18 P18.5), each from a stream of its own so the season
-    // above comes out the same: last season, a few no-shows at past events, and finish times
-    // spread through each day.
+    // What the club stats need (phase-18 P18.5), each from a stream of its own so the season's
+    // entries above come out the same: last season (and its runs), a few no-shows at past
+    // events, and finish times spread through each day. No-shows run no runs, so run times
+    // after the first one are drawn differently from before; that's fine, nothing pins them.
     const lastPlan = demoLastSeason(seededRandom(DEMO_SEED + 3), people, {
       firstDate: plan[0].date,
     });
     const noShowRng = seededRandom(DEMO_SEED + 4);
     const timesRng = seededRandom(DEMO_SEED + 5);
+    const lastSeasonRuns = seededRandom(DEMO_SEED + 6);
 
     const { club, season, lastSeason, memberIds } = db.transaction(() => {
       const club = clubs.create(DEMO_CLUB);
@@ -419,7 +421,7 @@ export function createDemoService({
 
     let runs = 0;
     for (const planned of lastPlan) {
-      runs += await addPastEvent(club.id, lastSeason.id, planned);
+      runs += await addPastEvent(club.id, lastSeason.id, planned, lastSeasonRuns);
     }
     const pastEvents = plan.slice(0, -1);
     for (const planned of pastEvents) {
@@ -696,10 +698,11 @@ export function createDemoService({
      * @param {number} clubId
      * @param {number} seasonId
      * @param {import('../domain/demo.js').DemoEvent} planned
+     * @param {() => number} [random] Draws the runs (last season has its own stream).
      * @returns {Promise<number>} Runs added.
      */
-    async function addPastEvent(clubId, seasonId, planned) {
-      const day1 = await addFinishedDay(clubId, seasonId, planned);
+    async function addPastEvent(clubId, seasonId, planned, random) {
+      const day1 = await addFinishedDay(clubId, seasonId, planned, undefined, random);
       if (!planned.nextDay) return day1.runs;
       const { multiDayName, ...nextDay } = planned.nextDay;
       const day2 = await addFinishedDay(
@@ -719,10 +722,11 @@ export function createDemoService({
      * @param {number} seasonId
      * @param {import('../domain/demo.js').DemoEvent} planned
      * @param {{ previousEventId: number, multiDayName: string, rng: () => number }} [link]
+     * @param {() => number} [random] Draws the day's runs (last season has its own stream).
      *   `rng` draws the day's runs.
      * @returns {Promise<{ eventId: number, runs: number }>}
      */
-    async function addFinishedDay(clubId, seasonId, planned, link) {
+    async function addFinishedDay(clubId, seasonId, planned, link, random) {
       const { event, groups } = createEvent(clubId, seasonId, planned);
       if (link) {
         db.transaction(() => {
@@ -759,7 +763,7 @@ export function createDemoService({
         const heat = drivers.filter((d) => d.runGroup === session - 1 && d.ready);
         for (let n = 0; n < (planned.runsPerDriver ?? DEMO_RUNS_PER_DRIVER); n++) {
           for (const d of heat) {
-            runOnce(event.id, d, session, n, link?.rng);
+            runOnce(event.id, d, session, n, link?.rng ?? random);
             if (++count % PAUSE_EVERY === 0) await pause();
           }
         }
