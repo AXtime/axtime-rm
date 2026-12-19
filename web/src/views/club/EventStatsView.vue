@@ -137,7 +137,9 @@ const funCounts = computed(() => {
 const timerHeats = computed(() => s.value?.timer.heats ?? []);
 const timerTotal = computed(() => {
   const t = s.value?.timer;
-  return t ? t.unmatchedFinishes + t.resetStarts + t.resetFinishes + t.removedStarts : 0;
+  return t
+    ? t.unmatchedFinishes + t.resetStarts + t.resetFinishes + t.removedStarts + t.handTimed
+    : 0;
 });
 </script>
 
@@ -344,9 +346,10 @@ const timerTotal = computed(() => {
         </div>
       </section>
 
-      <section v-if="hasRuns" class="card stack" aria-labelledby="timer-h" data-testid="stats-timer">
+      <section class="card stack" aria-labelledby="timer-h" data-testid="stats-timer">
         <h2 id="timer-h">Timer</h2>
-        <StatTiles>
+        <p v-if="!hasRuns && timerTotal === 0" class="muted">No runs yet.</p>
+        <StatTiles v-else>
           <StatTile label="Times with no car" :value="s.timer.unmatchedFinishes" detail="finishes nothing was queued for" />
           <StatTile label="Reset starts" :value="s.timer.resetStarts" />
           <StatTile label="Reset finishes" :value="s.timer.resetFinishes" />

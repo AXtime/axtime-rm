@@ -197,7 +197,7 @@ test('demoNextInLine picks ready drivers of the heat with runs left, fewest runs
   assert.deepEqual(demoNextInLine({ ...state, maxRuns: 3 }, 10), [8, 2, 1, 9]);
 });
 
-test('last season: a year before, no rookies, fewer EVX drivers, three runs each', () => {
+test('last season: a year before, no rookies, fewer EVX drivers, two runs each', () => {
   const members = demoMembers(seededRandom(7), 150, () => 10000);
   const events = demoLastSeason(seededRandom(8), members, { firstDate: '2026-03-07' });
   assert.equal(events.length, DEMO_LAST_SEASON.events);

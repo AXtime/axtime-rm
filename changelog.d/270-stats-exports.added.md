@@ -1,1 +1,1 @@
-- **Stats exports:** an event's Stats page has **CSV** (every number, one a row) and **Print report** (one page for a board or region, names only with **Include names**); the club Stats page has **Events CSV** (one row per event for the range shown).
+- **Stats exports:** an event's Stats page has **CSV** (every number, one a row) and **Print report** (a one-sheet report for a board or region on a typical event, names only with **Include names**); the club Stats page has **Events CSV** (one row per event for the range shown).

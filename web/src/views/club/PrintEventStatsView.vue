@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!--
-  Printable event report (phase-18 P18.6): one page of an event's numbers to hand or email to a
-  board or region: people, runs, times, classes by size, the flow of each heat and workers. Names
-  are left off unless "Include names" is ticked, since a report like this travels further than
-  the club. Club and event admins only (`stats.view`).
+  Printable event report (phase-18 P18.6): an event's numbers (one sheet for a typical event) to
+  hand or email to a board or region: people, runs, times, classes by size, the flow of each heat
+  and workers. Names are left off unless "Include names" is ticked, since a report like this
+  travels further than the club. Club and event admins only (`stats.view`).
 -->
 <script setup>
 import { Printer } from '@lucide/vue';
@@ -25,6 +25,7 @@ watch(
   eventId,
   async (id) => {
     stats.value = null;
+    loadError.value = '';
     if (id === null) return;
     try {
       const got = await getEventStats(id);
@@ -275,6 +276,14 @@ const print = () => window.print();
 @media print {
   .no-print {
     display: none;
+  }
+  /* Smaller type and tighter gaps so a typical event fits one sheet; a very big one (many
+     classes, or names included) runs onto a second page, sections kept whole. */
+  .print-stats {
+    font-size: var(--font-size-1);
+  }
+  .cols {
+    gap: var(--space-2);
   }
   section {
     break-inside: avoid;
