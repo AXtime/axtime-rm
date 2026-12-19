@@ -44,6 +44,19 @@ test('club settings save the cone penalty and number rule', async ({ page, outsi
   await stations.fill('');
   await page.getByRole('button', { name: 'Save stations' }).click();
   await expect(stations).toHaveValue(/^Gate Keeper\n/);
+
+  // Event stats on live.axti.me (phase-18 P18.7): off until ticked, kept after a reload.
+  const share = page.getByTestId('club-share-stats');
+  const shareBox = share.getByLabel('Share event stats on live.axti.me');
+  await expect(shareBox).not.toBeChecked();
+  await shareBox.check();
+  await share.getByRole('button', { name: 'Save stats setting' }).click();
+  await expect(page.getByTestId('toasts')).toContainText('Event stats are shared on live.axti.me');
+  await page.reload();
+  await expect(shareBox).toBeChecked();
+  await shareBox.uncheck();
+  await share.getByRole('button', { name: 'Save stats setting' }).click();
+  await expect(page.getByTestId('toasts')).toContainText('Event stats are not shared');
   expect(outsideRequests).toEqual([]);
 });
 

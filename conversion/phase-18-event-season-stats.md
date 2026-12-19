@@ -113,7 +113,7 @@ Small chart components of our own in `web/src/components/charts/`: `StatTile.vue
 - **Print event report:** one printable page per event (`/c/:club/events/:id/stats/print`, same print styles as printable results): the People, Runs and Times tiles, classes by size, per-heat flow and workers. Names are left off the printout unless **Include names** is ticked, since it is likely to be emailed to a board or region.
 
 ### Public slice on live.axti.me (optional)
-A club setting **Share event stats on live.axti.me** (off by default, decision 5). When on, a published event sends a `stats` object with counts only: entries, drivers, first-timers, runs, cones, DNFs, reruns, runs per hour per heat, classes by size, and the TTOD block live already shows. Never names of no-shows or first-timers, never paid, never contact details (rm-live non-negotiable 4). It rides the existing results sync (Phase 10) as a new field in `domain/sync/wire.js` and in `conversion/sync-protocol.md` (additive; protocol stays 1), with the same text in rm-live's copy (rm-live non-negotiable 11). rm-live shows it as a **By the numbers** card on the event page and a season summary on the club home: a companion rm-live chunk (proposed L35), built after P18.7 merges.
+A club setting **Share event stats on live.axti.me** (off by default, decision 5). When on, a published event sends a `stats` object with counts only: entries, drivers, first-timers, runs, cones, DNFs, reruns, runs per hour per heat, classes by size, and the TTOD block live already shows. Never names of no-shows or first-timers, never paid, never contact details (rm-live non-negotiable 4). It rides the existing results sync (Phase 10) as a new field in `domain/sync/wire.js` and in `conversion/sync-protocol.md` (additive; protocol stays 1), with the same text in rm-live's copy (rm-live non-negotiable 11). rm-live shows it as a **By the numbers** card on the event page and a season summary on the club home: a companion rm-live chunk (L37; L35 went to announcements), built after P18.7 merges.
 
 ---
 
@@ -183,8 +183,12 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 
 ### P18.7 — Public slice (optional sync)
 - Club setting `shareStatsOnLive` (default off) on Club settings, Live card; `stats` wire field from `domain/sync/wire.js` when on; `sync-protocol.md` section; a test that the wire object holds no names, no paid state and no member ids.
-- Companion: rm-live L35 **By the numbers** card (its own PR in AXtime/rm-live, same protocol text).
+- Companion: rm-live L37 **By the numbers** card (its own PR in AXtime/rm-live, same protocol text).
 - **Tests:** setting off sends no `stats`; on sends counts only; turning it off sends `stats: null` so live drops it.
+- **As built (2026-12-19):** `numbersData` and `sharesStats` in `domain/sync/wire.js`; `services/sync.js` adds the numbers (from the stats service's `eventReport`) to each `stats` change; `noteStats` and `statsRevs` in `db/repos/sync.js`; `shareStatsOnLive` on `PATCH /clubs/:clubId` and an **Event stats on live.axti.me** card on Club settings, below Live results online. Differences from the plan above:
+  - The numbers ride in the existing `stats` row as `stats.numbers` rather than a new kind, so the outbox needs no migration (its `kind` CHECK) and the event's TTOD block and numbers go together. `numbers: null` is sent whenever the club doesn't share, which covers turning it off. A live server without L37 drops the field (valibot `object` strips it).
+  - The event_stats triggers only fire when the TTOD block changes, so each send first compares every shared, published event's `data_rev` with the one its numbers were last noted for and notes the `stats` row again when it moved (in memory: after a restart each shared event's numbers go once more). Turning the setting on or off notes every published event of the club at once.
+  - Its own card next to Live results online, not inside it: the live card is a component that knows only the connection, and this setting belongs to the club form.
 
 ### P18.8 — Docs
 - Guide `docs/stats.md` (what each number means, how no-shows and first-timers are counted, the printable report, the public slice), in the docs site sidebar and `docs/README.md`; `docs/features.md` and `feature-parity.md` rows; changelog entries per chunk.
@@ -200,7 +204,7 @@ Each has a recommendation; the build follows it unless Chris picks otherwise.
 2. **What is a no-show?** Recommend **registered with no runs**, split into "checked in, no runs" and "never checked in". Alternative: only "never checked in".
 3. **How are first-timers and unique drivers matched?** Recommend **by member link, and by first and last name for entries with no member**. Alternative: member link only (walk-ups who never became members would each look new every event).
 4. **Charts: our own or a library?** Recommend **our own small SVG components** (bars, two-series lines, a timeline; a few hundred lines, themed with tokens, no new dependency). Alternative: uPlot (MIT, about 50 KB, fast for long time series but built for lines, with bars and theming as add-ons), or Chart.js (MIT, about 200 KB, canvas, harder to theme with our tokens).
-5. **Public slice on live.axti.me?** Recommend **build it now, off by default** per club (P18.7 plus rm-live L35). Alternative: leave it for later and keep stats inside RM only.
+5. **Public slice on live.axti.me?** Recommend **build it now, off by default** per club (P18.7 plus rm-live L37). Alternative: leave it for later and keep stats inside RM only.
 6. **Default range on the club page?** Recommend **last 12 months**, with Season and Compare seasons one tap away. Alternative: the current season.
 7. **Record rerun reasons?** Recommend **not now**: a reason picker adds a tap for the Time Keeper on every rerun. The Timer section's unmatched finishes and resets already point at beam trouble. Alternative: an optional reason (timing fault, course obstruction, other) on the rerun button.
 8. **Money:** recommend **Paid count only** in this phase; fees collected against no-shows come with the registration and payments work.

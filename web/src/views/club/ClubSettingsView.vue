@@ -57,6 +57,7 @@ async function load() {
     photos.value = club.photos ?? null;
     carColors.value = club.carColors ?? null;
     recordEventDays.value = club.recordEventDays !== false;
+    shareStats.value = club.shareStatsOnLive === true;
     loadedId.value = club.id;
   } catch (err) {
     if (count === loadCount) error.value = err instanceof Error ? err.message : String(err);
@@ -92,6 +93,28 @@ async function saveRecording() {
     recordingError.value = err instanceof Error ? err.message : String(err);
   } finally {
     recordingBusy.value = false;
+  }
+}
+
+// Event stats on live.axti.me (phase-18 P18.7): counts only, off unless the club turns it on.
+const shareStats = ref(false);
+const shareBusy = ref(false);
+const shareError = ref('');
+async function saveShareStats() {
+  const target = summary.value;
+  if (!target || loadedId.value !== target.id) return;
+  shareBusy.value = true;
+  shareError.value = '';
+  try {
+    const { club } = await updateClub(target.id, { shareStatsOnLive: shareStats.value });
+    shareStats.value = club.shareStatsOnLive === true;
+    toasts.success(
+      shareStats.value ? 'Event stats are shared on live.axti.me' : 'Event stats are not shared',
+    );
+  } catch (err) {
+    shareError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    shareBusy.value = false;
   }
 }
 
@@ -199,6 +222,22 @@ async function save() {
       <CarColorsCard v-if="carColors" :club-id="summary.id" :colors="carColors" />
       <PhotoSettingsCard v-if="photos" :club-id="summary.id" :settings="photos" />
       <LiveConnectCard :club-id="summary.id" />
+      <form class="form card" novalidate data-testid="club-share-stats" @submit.prevent="saveShareStats">
+        <h2>Event stats on live.axti.me</h2>
+        <p class="muted">
+          Published events can show a “By the numbers” card on live.axti.me: entries, drivers,
+          first-timers, runs, cones, DNFs, reruns, runs per hour and classes by size. Only counts
+          go: never names, paid, check-in or contact details. The full stats page stays here.
+        </p>
+        <p v-if="shareError" class="alert" role="alert">{{ shareError }}</p>
+        <label class="check">
+          <input v-model="shareStats" type="checkbox" data-testid="club-share-stats-on" />
+          Share event stats on live.axti.me
+        </label>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" :disabled="shareBusy">Save stats setting</button>
+        </div>
+      </form>
       <MsrCard :club-id="summary.id" />
     </div>
   </section>

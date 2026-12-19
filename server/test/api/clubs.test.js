@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hashPassword } from '../../src/auth/password.js';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
+import { eventStatsRepo } from '../../src/db/repos/eventStats.js';
+import { syncRepo } from '../../src/db/repos/sync.js';
 import { DEFAULT_CAR_COLORS } from '../../src/domain/clubs/carColors.js';
-import { aClub, aUser, TEST_HASH_PARAMS } from '../builders.js';
+import { aClub, anEvent, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
 
@@ -248,4 +250,34 @@ test('car colors: standard list, own list tidied, back to standard, validation a
   assert.equal(denied.status, 403);
   const elsewhere = await admin.patch(`/clubs/${other.id}`, { carColors: want });
   assert.equal(elsewhere.status, 403);
+});
+
+test('share event stats on live (phase-18 P18.7): off by default, validation, permission, re-notes published events', async (t) => {
+  const { db, club, loginAs } = await setup(t);
+  const admin = await loginAs('admin');
+  const timing = await loginAs('timing');
+  assert.equal((await admin.get(`/clubs/${club.id}`)).body.club.shareStatsOnLive, false);
+  assert.equal((await admin.patch(`/clubs/${club.id}`, { shareStatsOnLive: 'yes' })).status, 400);
+  assert.equal((await timing.patch(`/clubs/${club.id}`, { shareStatsOnLive: true })).status, 403);
+
+  // A published event with stats gets its `stats` change noted again when the setting flips.
+  const season = aSeason(db, club.id, { year: 2026 });
+  const event = anEvent(db, { clubId: club.id, seasonId: season.id });
+  eventStatsRepo(db).save(event.id, /** @type {any} */ ({ ttod: { participantId: null, ms: 0 } }));
+  const sync = syncRepo(db);
+  sync.publish({ eventId: event.id, clubId: club.id, liveId: 'live-x' });
+  const statsRows = () => sync.pending().filter((r) => r.kind === 'stats');
+  sync.removeSent(statsRows().map((r) => r.id));
+
+  const on = await admin.patch(`/clubs/${club.id}`, { shareStatsOnLive: true });
+  assert.equal(on.status, 200);
+  assert.equal(on.body.club.shareStatsOnLive, true);
+  assert.equal(statsRows().length, 1);
+  sync.removeSent(statsRows().map((r) => r.id));
+  // Saving the same value notes nothing.
+  assert.equal((await admin.patch(`/clubs/${club.id}`, { shareStatsOnLive: true })).status, 200);
+  assert.equal(statsRows().length, 0);
+  assert.equal((await admin.patch(`/clubs/${club.id}`, { shareStatsOnLive: false })).status, 200);
+  assert.equal(statsRows().length, 1);
+  assert.equal(clubsRepo(db).getById(club.id)?.settings.shareStatsOnLive, false);
 });

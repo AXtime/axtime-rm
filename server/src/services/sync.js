@@ -21,9 +21,18 @@ import { settingsRepo } from '../db/repos/settings.js';
 import { syncRepo } from '../db/repos/sync.js';
 import { photoSettingsOf } from '../domain/photos/settings.js';
 import { uploadWindow } from '../domain/photos/uploads.js';
-import { eventData, PROTOCOL, participantData, photoData, runData } from '../domain/sync/wire.js';
+import {
+  eventData,
+  numbersData,
+  PROTOCOL,
+  participantData,
+  photoData,
+  runData,
+  sharesStats,
+} from '../domain/sync/wire.js';
 import { VERSION } from '../version.js';
 import { createCombiner } from './combined.js';
+import { createStatsService } from './stats.js';
 
 /** @typedef {import('../db/repos/sync.js').ChangeKind} ChangeKind */
 
@@ -72,6 +81,12 @@ export const EPOCH_KEY = 'sync.epoch';
  */
 export const NO_PHOTOS_KEY = 'sync.noPhotos';
 
+/**
+ * The settings key keeping, per shared published event, what its numbers were last noted for
+ * (phase-18 P18.7), so a restart doesn't send every event's numbers again.
+ */
+export const NUMBERS_KEY = 'sync.numbersRevs';
+
 /** Epoch ms of local midnight (the event day's end, for `sendToLive: after-event`). */
 const localMidnight = (/** @type {number} */ y, /** @type {number} */ m, /** @type {number} */ d) =>
   new Date(y, m, d).getTime();
@@ -103,8 +118,16 @@ function backupsWanted(club) {
  * @param {() => number} [deps.clock]
  * @param {() => string} [deps.newId] Makes live ids (tests pass a counter).
  * @param {() => string} [deps.newEpoch] Makes sync epochs.
+ * @param {{ eventReport: (event: import('../db/repos/events.js').Event) => any }} [deps.statsService]
+ *   Builds event numbers (tests pass one that fails).
  */
-export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch = randomUUID }) {
+export function createSync({
+  db,
+  clock = Date.now,
+  newId = randomUUID,
+  newEpoch = randomUUID,
+  statsService = createStatsService({ db }),
+}) {
   const sync = syncRepo(db);
   const events = eventsRepo(db);
   const seasons = seasonsRepo(db);
@@ -118,6 +141,66 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
   const combiner = createCombiner({ db });
   const photos = photosRepo(db);
   const clubs = clubsRepo(db);
+
+  /**
+   * An event's `stats` change: the stored TTOD block, with the event's numbers when its club
+   * shares them on live.axti.me and `numbers: null` when it doesn't, so live drops numbers it
+   * had (phase-18 P18.7). Null when the event has no stats yet.
+   * @param {number} eventId
+   */
+  function statsPayload(eventId) {
+    const block = stats.get(eventId);
+    if (!block) return null;
+    const event = events.getById(eventId);
+    const club = event ? clubs.getById(event.clubId) : null;
+    if (!event || !club || !sharesStats(club)) return { ...block, numbers: null };
+    try {
+      return { ...block, numbers: numbersData(statsService.eventReport(event)) };
+    } catch {
+      // The numbers are extra: an event whose report fails still sends its TTOD block, and the
+      // field left out keeps what live has, rather than holding up every club's results. Its key
+      // is forgotten, so the next send notes its numbers again and tries once more.
+      forgetNumbersKey(eventId);
+      return block;
+    }
+  }
+
+  /** @param {number} eventId */
+  function forgetNumbersKey(eventId) {
+    const stored = settings.get(NUMBERS_KEY, {});
+    if (!stored || typeof stored !== 'object' || !(String(eventId) in stored)) return;
+    const { [String(eventId)]: _, ...rest } = /** @type {Record<string, string>} */ (stored);
+    settings.set(NUMBERS_KEY, rest);
+  }
+
+  /**
+   * Notes a `stats` change for each published event of a sharing club whose numbers may have
+   * moved since they were last noted: its entries or runs, its date, or the club's earlier events
+   * (first-timers) changed. The event_stats triggers only see the TTOD block change. Runs at the
+   * start of each send, inside its transaction, so the numbers follow at the pace of the results
+   * and what was noted is kept (in settings) only if the send's notes are.
+   */
+  function noteMovedNumbers() {
+    const sharing = clubs
+      .list()
+      .filter(sharesStats)
+      .map((c) => c.id);
+    const stored = settings.get(NUMBERS_KEY, {});
+    /** @type {Record<string, string>} */
+    const was = stored && typeof stored === 'object' ? /** @type {any} */ (stored) : {};
+    /** @type {Record<string, string>} */
+    const now = {};
+    let changed = false;
+    for (const { eventId, key } of sync.statsRevs(sharing)) {
+      now[eventId] = key;
+      if (was[eventId] === key) continue;
+      sync.noteStats(eventId);
+      changed = true;
+    }
+    if (changed || Object.keys(was).length !== Object.keys(now).length) {
+      settings.set(NUMBERS_KEY, now);
+    }
+  }
 
   /**
    * What live shows of each photo, for one event's photos (null: shown as removed).
@@ -230,7 +313,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
         if (!photoRows) photoRows = photoRecords(eventId, photos.listByEvent(eventId));
         return photoRows.get(id) ?? null;
       },
-      stats: () => stats.get(eventId),
+      stats: () => statsPayload(eventId),
     };
   }
 
@@ -257,7 +340,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     for (const r of runs.listByEvent(eventId)) {
       changes.push({ id: changeId, kind: 'run', rowId: r.id, deleted: false, data: runData(r) });
     }
-    const s = stats.get(eventId);
+    const s = statsPayload(eventId);
     if (s) changes.push({ id: changeId, kind: 'stats', rowId: 0, deleted: false, data: s });
     // Only the photos live shows: a whole send removes the ones it leaves out.
     if (withPhotos) {
@@ -344,6 +427,7 @@ export function createSync({ db, clock = Date.now, newId = randomUUID, newEpoch 
     takeBatches({ maxChanges = MAX_CHANGES, photosFor = () => false } = {}) {
       return db.transaction(() => {
         sync.dropOrphans();
+        noteMovedNumbers();
         const epoch = currentEpoch();
         /** @param {number} clubId @param {string} key @returns {Batch} */
         const newBatch = (clubId, key) => ({
