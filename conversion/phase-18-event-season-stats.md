@@ -168,6 +168,10 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 ### P18.5 — Demo data that tells a story
 - Check that the demo club (`domain/demo.js`) gives trends worth showing: a season of events with first-timers who come back or don't, a class that grows, two sites with different runs per hour, a no-show or two per event. Adjust the generator (seeded, so the e2e numbers stay fixed) where it doesn't.
 - **Tests:** the demo generator's existing tests, plus one that the demo season has returning and non-returning first-timers.
+- **As built (2026-12-19):** `domain/demo.js` adds `demoLastSeason`, `demoFinishTimes` (`DEMO_SITE_PACE_MS`) and `DEMO_NO_SHOW_RATE`; the demo service adds last season (its own season row, year before), skips no-shows' runs, and rewrites each finished day's `finished_at` through `runsRepo.setFinishedAt` (today's runs end a minute before the demo is added). Each draws from its own seeded stream (`DEMO_SEED + 3` to `+ 6`; `+ 2` is the photos'), and a no-show's runs are drawn and thrown away, so this season and today's event come out as before. Differences from the plan above:
+  - Last season is six events of two runs each rather than a full copy, to keep adding the demo quick on a Pi (about 1,000 more runs; adding it took 10 s before and 13.5 s after in the container).
+  - The growing class is EVX (most of its drivers joined this year); rookies are new this year, so they are this season's first-timers.
+  - The story test reads the club stats service over the demo (`services/demo.test.js`): a season to compare with, first-timers who came back and some who didn't, no-shows, sites at different paces.
 
 ### P18.6 — Exports and printable report
 - CSV routes for the event and the club; **Print event report** page with **Include names**; buttons on both stats pages.

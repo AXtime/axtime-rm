@@ -31,6 +31,7 @@ import { participantsRepo } from '../db/repos/participants.js';
 import { photosRepo } from '../db/repos/photos.js';
 import { pointsTablesRepo } from '../db/repos/pointsTables.js';
 import { DEFAULT_RUN_GROUPS, runGroupsRepo } from '../db/repos/runGroups.js';
+import { runsRepo } from '../db/repos/runs.js';
 import { seasonClassesRepo } from '../db/repos/seasonClasses.js';
 import { seasonPointsRepo } from '../db/repos/seasonPoints.js';
 import { seasonsRepo } from '../db/repos/seasons.js';
@@ -42,9 +43,12 @@ import { workerPinsRepo } from '../db/repos/workerPins.js';
 import { classPreset } from '../domain/classes/presets.js';
 import {
   DEMO_FUN_CLASS,
+  DEMO_NO_SHOW_RATE,
   DEMO_POINTS_TABLES,
   DEMO_SEASON,
   demoEvents,
+  demoFinishTimes,
+  demoLastSeason,
   demoMembers,
   demoRun,
   seededRandom,
@@ -345,8 +349,17 @@ export function createDemoService({
       count: DEMO_SEASON.totalEvents,
       weekendRng,
     });
+    // What the club stats need (phase-18 P18.5), each from a stream of its own so the season's
+    // entries and runs above come out the same: last season (and its runs), a few no-shows at
+    // past events, and finish times spread through each day.
+    const lastPlan = demoLastSeason(seededRandom(DEMO_SEED + 3), people, {
+      firstDate: plan[0].date,
+    });
+    const noShowRng = seededRandom(DEMO_SEED + 4);
+    const timesRng = seededRandom(DEMO_SEED + 5);
+    const lastSeasonRuns = seededRandom(DEMO_SEED + 6);
 
-    const { club, season, memberIds } = db.transaction(() => {
+    const { club, season, lastSeason, memberIds } = db.transaction(() => {
       const club = clubs.create(DEMO_CLUB);
       clubs.update(club.id, {
         settings: photoFiles
@@ -358,12 +371,23 @@ export function createDemoService({
       for (const login of DEMO_LOGINS) {
         users.create({ clubId: club.id, email: '', passwordHash, ...login });
       }
-      const season = seasonsRepo(db).create({ clubId: club.id, year, ...DEMO_SEASON });
-      seasonClassesRepo(db).replaceAll(season.id, classes);
-      pointsTablesRepo(db).replace(season.id, {
-        class: [...DEMO_POINTS_TABLES.class],
-        pax: [...DEMO_POINTS_TABLES.pax],
+      /** @param {number} y @param {Partial<Record<keyof typeof DEMO_SEASON, number>>} more */
+      const addSeason = (y, more = {}) => {
+        const made = seasonsRepo(db).create({ clubId: club.id, year: y, ...DEMO_SEASON, ...more });
+        seasonClassesRepo(db).replaceAll(made.id, classes);
+        pointsTablesRepo(db).replace(made.id, {
+          class: [...DEMO_POINTS_TABLES.class],
+          pax: [...DEMO_POINTS_TABLES.pax],
+        });
+        return made;
+      };
+      const lastSeason = addSeason(year - 1, {
+        totalEvents: lastPlan.length,
+        classMaxEvents: lastPlan.length - 1,
+        paxMaxEvents: lastPlan.length - 1,
+        eventsToQualify: Math.ceil(lastPlan.length / 2),
       });
+      const season = addSeason(year);
       const members = membersRepo(db);
       const memberIds = people.map(
         (p) =>
@@ -391,10 +415,13 @@ export function createDemoService({
           }).id,
       );
       auditRepo(db).record({ actor: ACTOR, clubId: club.id, action: 'demo.add' });
-      return { club, season, memberIds };
+      return { club, season, lastSeason, memberIds };
     });
 
     let runs = 0;
+    for (const planned of lastPlan) {
+      runs += await addPastEvent(club.id, lastSeason.id, planned, lastSeasonRuns);
+    }
     const pastEvents = plan.slice(0, -1);
     for (const planned of pastEvents) {
       runs += await addPastEvent(club.id, season.id, planned);
@@ -406,7 +433,7 @@ export function createDemoService({
     settings.set(DEMO_SETTINGS_KEY, { clubId: club.id, todayEventId: todayRun.eventId });
     seasonPointsRepo(db).refreshMemberTotals(club.id);
     if (photoFiles) await addPhotos(photoFiles, club.id, todayRun.eventId);
-    const events = plan.length + plan.filter((p) => p.nextDay).length;
+    const events = lastPlan.length + plan.length + plan.filter((p) => p.nextDay).length;
     return { members: memberIds.length, events, runs };
 
     /**
@@ -551,7 +578,7 @@ export function createDemoService({
             locationName: planned.locationName,
             sessions: 2,
             conePenaltyMs: 2000,
-            maxRunsPerDriver: DEMO_RUNS_PER_DRIVER,
+            maxRunsPerDriver: planned.runsPerDriver ?? DEMO_RUNS_PER_DRIVER,
             courseDesigner: 'Demo Course Crew',
           },
           DEFAULT_RUN_GROUPS.slice(0, 2),
@@ -618,6 +645,28 @@ export function createDemoService({
     }
 
     /**
+     * The timing service stamps each run with the moment it was added, so a whole day lands in
+     * one second; this spreads an event's finished runs through its day instead (its Flow of the
+     * day, runs per hour), or, with `endAt`, so the last one finishes then.
+     * @param {number} eventId
+     * @param {import('../domain/demo.js').DemoEvent} planned
+     * @param {number} [endAt] Epoch ms.
+     */
+    function spreadFinishes(eventId, planned, endAt) {
+      const runs = runsRepo(db)
+        .listByEvent(eventId)
+        .filter((r) => r.status === 'F');
+      if (runs.length === 0) return;
+      const times = demoFinishTimes(timesRng, runs, planned);
+      const shift = endAt === undefined ? 0 : endAt - /** @type {number} */ (times.at(-1));
+      db.transaction(() =>
+        runsRepo(db).setFinishedAt(
+          runs.map((r, i) => ({ id: r.id, finishedAt: times[i] + shift })),
+        ),
+      );
+    }
+
+    /**
      * One run through the timing service: queue, finish, then cones or a penalty as a cone
      * counter or the Time Keeper would add them.
      * @param {number} eventId
@@ -648,10 +697,11 @@ export function createDemoService({
      * @param {number} clubId
      * @param {number} seasonId
      * @param {import('../domain/demo.js').DemoEvent} planned
+     * @param {() => number} [random] Draws the runs (last season has its own stream).
      * @returns {Promise<number>} Runs added.
      */
-    async function addPastEvent(clubId, seasonId, planned) {
-      const day1 = await addFinishedDay(clubId, seasonId, planned);
+    async function addPastEvent(clubId, seasonId, planned, random) {
+      const day1 = await addFinishedDay(clubId, seasonId, planned, undefined, random);
       if (!planned.nextDay) return day1.runs;
       const { multiDayName, ...nextDay } = planned.nextDay;
       const day2 = await addFinishedDay(
@@ -671,10 +721,11 @@ export function createDemoService({
      * @param {number} seasonId
      * @param {import('../domain/demo.js').DemoEvent} planned
      * @param {{ previousEventId: number, multiDayName: string, rng: () => number }} [link]
+     * @param {() => number} [random] Draws the day's runs (last season has its own stream).
      *   `rng` draws the day's runs.
      * @returns {Promise<{ eventId: number, runs: number }>}
      */
-    async function addFinishedDay(clubId, seasonId, planned, link) {
+    async function addFinishedDay(clubId, seasonId, planned, link, random) {
       const { event, groups } = createEvent(clubId, seasonId, planned);
       if (link) {
         db.transaction(() => {
@@ -688,11 +739,12 @@ export function createDemoService({
           days.appendDay(group.id, event.id);
         });
       }
-      const drivers = register(event.id, groups, planned, () => ({
-        checkedIn: true,
-        teched: true,
-        paid: true,
-      }));
+      // A few registered and never came: no check-in, no runs.
+      const drivers = register(event.id, groups, planned, () =>
+        noShowRng() < DEMO_NO_SHOW_RATE
+          ? { checkedIn: false, teched: false, paid: false }
+          : { checkedIn: true, teched: true, paid: true },
+      );
       if (link) {
         const day = db.transaction(() => {
           const day = /** @type {import('../db/repos/events.js').Event} */ (
@@ -708,14 +760,22 @@ export function createDemoService({
       let count = 0;
       for (const session of [1, 2]) {
         const heat = drivers.filter((d) => d.runGroup === session - 1);
-        for (let n = 0; n < DEMO_RUNS_PER_DRIVER; n++) {
+        const draw = link?.rng ?? random;
+        for (let n = 0; n < (planned.runsPerDriver ?? DEMO_RUNS_PER_DRIVER); n++) {
           for (const d of heat) {
-            runOnce(event.id, d, session, n, link?.rng);
+            // A no-show's run is drawn and thrown away, so every run after it (today's event
+            // too) comes out as it did before no-shows.
+            if (!d.ready) {
+              demoRun(draw ?? rng, people[d.member], n);
+              continue;
+            }
+            runOnce(event.id, d, session, n, draw);
             if (++count % PAUSE_EVERY === 0) await pause();
           }
         }
       }
       eventsRepo(db).setSession(event.id, 2, groups[1]?.id ?? null);
+      spreadFinishes(event.id, planned);
       return { eventId: event.id, runs: count };
     }
 
@@ -749,6 +809,8 @@ export function createDemoService({
           if (++count % PAUSE_EVERY === 0) await pause();
         }
       }
+      // Today's runs so far end a minute ago, however late in the day the demo is added.
+      spreadFinishes(event.id, planned, clock() - 60_000);
       const who = { actor: ACTOR };
       for (const d of firstHeat.slice(0, DEMO_QUEUE_LENGTH)) {
         ok(timing.apply(event.id, 'queueAdd', { participantId: d.id, session: 1 }, who));

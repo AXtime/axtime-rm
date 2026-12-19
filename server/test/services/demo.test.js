@@ -10,6 +10,7 @@ import { membersRepo } from '../../src/db/repos/members.js';
 import { multiDayRepo } from '../../src/db/repos/multiDay.js';
 import { participantsRepo } from '../../src/db/repos/participants.js';
 import { runsRepo } from '../../src/db/repos/runs.js';
+import { seasonsRepo } from '../../src/db/repos/seasons.js';
 import { sessionsRepo } from '../../src/db/repos/sessions.js';
 import { settingsRepo } from '../../src/db/repos/settings.js';
 import { usersRepo } from '../../src/db/repos/users.js';
@@ -27,6 +28,7 @@ import {
   localDate,
 } from '../../src/services/demo.js';
 import { createPointsService } from '../../src/services/points.js';
+import { createStatsService } from '../../src/services/stats.js';
 import { createTimingService } from '../../src/services/timing.js';
 import {
   aClub,
@@ -88,27 +90,46 @@ test('adds a whole demo club: logins, members, a season of results and today’s
 
   assert.equal(membersRepo(db).listAll(club.id).length, 40);
 
-  // Seven finished events every two weeks (the sixth a two-day weekend), then today's.
+  // Last season's six events (phase-18 P18.5, for the club stats), then this season's seven
+  // finished events every two weeks (the sixth a two-day weekend), then today's.
   const events = eventsRepo(db)
     .listByClub(club.id)
     .sort((a, b) => a.date.localeCompare(b.date));
-  assert.equal(events.length, 9);
-  assert.equal(events[8].date, TODAY);
-  assert.equal(events[0].date, '2026-03-07');
+  assert.equal(events.length, 15);
+  assert.equal(events[14].date, TODAY);
+  assert.equal(events[6].date, '2026-03-07');
+  assert.equal(events[0].date, '2025-03-08');
+  const seasons = seasonsRepo(db).listByClub(club.id);
+  assert.deepEqual(
+    seasons.map((s) => s.year),
+    [2026, 2025],
+  );
   const runs = runsRepo(db);
-  for (const event of events.slice(0, 8)) {
+  let noShows = 0;
+  for (const [i, event] of events.slice(0, 14).entries()) {
     const entries = participantsRepo(db).listByEvent(event.id);
     const eventRuns = runs.listByEvent(event.id);
-    assert.ok(entries.length > 10);
-    assert.equal(eventRuns.length, entries.length * 4, event.name);
+    assert.ok(entries.length > 5, event.name);
+    const came = entries.filter((p) => p.checkedIn);
+    noShows += entries.length - came.length;
+    assert.equal(eventRuns.length, came.length * (i < 6 ? 2 : 4), event.name);
     assert.ok(eventRuns.every((r) => r.status === 'F'));
-    assert.ok(entries.every((p) => p.memberId !== null && p.checkedIn && p.teched));
+    assert.ok(entries.every((p) => p.memberId !== null && p.checkedIn === p.teched));
     const results = [...participantsRepo(db).resultsByEvent(event.id).values()];
     assert.ok(results.some((r) => r.rankOverall === 1));
+    // Finishes spread through the day, in run order, on the event's own date.
+    const times = eventRuns.map((r) => /** @type {number} */ (r.finishedAt));
+    assert.ok(
+      times.every((t, n) => n === 0 || t > times[n - 1]),
+      event.name,
+    );
+    assert.equal(localDate(new Date(times[0])), event.date);
+    assert.ok(times.at(-1) - times[0] > 60 * 60_000, event.name);
   }
+  assert.ok(noShows > 0, 'a few drivers registered and never came');
 
   // Today: live (nothing else was), first heat on course with cars queued, workers out, PINs.
-  const today = events[8];
+  const today = events[14];
   assert.equal(status.todayEventId, today.id);
   assert.equal(today.isLive, true);
   assert.equal(today.currentSession, 1);
@@ -419,4 +440,34 @@ test('adds the demo without a disk flush per commit, then goes back to full flus
   assert.ok(seen.length > 0);
   assert.ok(seen.every((value) => value === 1)); // NORMAL while it adds
   assert.equal(synchronous(), 2); // FULL again after
+});
+
+test('the demo tells a story on the club stats page', async (t) => {
+  const { demo, db } = setup(t);
+  assert.equal((await demo.add({ today: TODAY })).ok, true);
+  const club = /** @type {import('../../src/db/repos/clubs.js').Club} */ (
+    clubsRepo(db).getByShortName('demo')
+  );
+  const page = createStatsService({ db }).clubTrends(club.id, {
+    kind: 'season',
+    season: 2026,
+    compare: 2025,
+  });
+  // Last season to compare with.
+  assert.equal(page.compare?.totals.events, 6);
+  // First-timers who came back, and some who didn't (yet).
+  assert.ok(page.retention.cameBack > 0, JSON.stringify(page.retention));
+  assert.ok(page.retention.cameBack < page.retention.firstTimers, JSON.stringify(page.retention));
+  // A few no-shows at past events.
+  assert.ok(page.totals.noRuns > 0);
+  // Sites run at different paces.
+  const paces = page.sites.map((s) => s.runsPerHour);
+  assert.ok(new Set(paces).size > 1, JSON.stringify(paces));
+  assert.ok(
+    paces.every((p) => p > 30 && p < 120),
+    JSON.stringify(paces),
+  );
+  // EVX grew on last season.
+  const evx = page.classes.find((c) => c.name === 'EVX');
+  assert.ok(!evx || evx.change >= 0, JSON.stringify(evx));
 });
