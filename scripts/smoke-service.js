@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Installs the built executable as a service on this machine, checks that it answers, that it
-// comes back after being killed, and that uninstall stops it (phase-08 P8.3). It changes the
+// comes back after being killed, that `axtime stop`, `start`, `restart` and `status` drive it
+// (cli/control.js), and that uninstall stops it (phase-08 P8.3). It changes the
 // machine (a systemd unit, a launchd agent or a scheduled task), so it is meant for CI runners
 // and test machines: `node scripts/smoke-service.js dist/release/axtime-<ver>-<target>`.
 // Linux runs the installer through sudo.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -25,6 +26,15 @@ function axtime(command) {
   const [cmd, args] = linux ? ['sudo', [exe, command]] : [exe, [command]];
   console.log(`$ ${linux ? 'sudo ' : ''}axtime ${command}`);
   console.log(execFileSync(cmd, args, { encoding: 'utf8' }).trim());
+}
+
+/** `axtime status`'s exit code: 0 running, 3 not. */
+function status() {
+  const [cmd, args] = linux ? ['sudo', [exe, 'status']] : [exe, ['status']];
+  console.log(`$ ${linux ? 'sudo ' : ''}axtime status`);
+  const r = spawnSync(cmd, args, { encoding: 'utf8' });
+  console.log(`${r.stdout}${r.stderr}`.trim());
+  return r.status;
 }
 
 /** @param {string} cmd @param {string[]} args */
@@ -96,6 +106,24 @@ try {
   // systemd waits 5 s, launchd up to 10 s, the Windows task's every-minute trigger up to 60 s.
   const back = await waitForReplacement(killedAt, win ? 150 : 45);
   console.log(`OK  restarted ${back.ms} ms after being killed`);
+
+  axtime('stop');
+  await waitFor(false, 30);
+  console.log('OK  stopped by axtime stop');
+  if (status() !== 3) throw new Error('axtime status did not exit 3 while stopped');
+  // Windows: the task stays off, so its every-minute trigger doesn't bring it back.
+  await new Promise((r) => setTimeout(r, win ? 65_000 : 5000));
+  if (await health()) throw new Error('it started again by itself after axtime stop');
+  console.log('OK  stays stopped');
+  axtime('start');
+  await waitFor(true, 60);
+  console.log('OK  started by axtime start');
+  await new Promise((r) => setTimeout(r, 3000));
+  const restartAt = Date.now();
+  axtime('restart');
+  await waitForReplacement(restartAt, 60);
+  console.log('OK  restarted by axtime restart');
+  if (status() !== 0) throw new Error('axtime status did not exit 0 while running');
 } catch (err) {
   failed = true;
   console.error(`FAIL ${err instanceof Error ? err.message : err}`);

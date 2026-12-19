@@ -11,6 +11,7 @@
 //   axtime backup [--out <file>] | restore <file>   (P8.5)
 //   axtime import-rm <backup> [--club <short name>] [--dry-run] [--cone-penalty scored|setting]  (P9.4)
 //   axtime install-service | uninstall-service   start with the computer (P8.3, ADR 004)
+//   axtime start | stop | restart | status   control the installed service (cli/control.js)
 //   axtime timer-test [--out <folder>] [--no-browser]   record a timer, no setup needed (P5.9)
 //   axtime replay <file.axtrec> [--until <n|HH:MM>] [--speed instant|<n>] [--serve] [--report <file>]  (P17.4)
 //   axtime upgrade [--list] [--to <version>] [--yes] [--stable]   replace the installed service
@@ -19,7 +20,7 @@
 // Options for every command: --data-dir <folder> (or AXTIME_DATA_DIR), and --service, which the
 // service installers (P8.3) pass so a service uses the machine-wide data folder.
 
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,13 @@ export const HELP = `AXti.me RM ${VERSION}: autocross registration, timing and l
 Usage: axtime [command] [options]
 
 Commands:
-  start                    Run AXti.me (what happens with no command).
+  start                    Run AXti.me (what happens with no command). When AXti.me is
+                           installed as a service, starts the service instead.
+  stop                     Stop the installed service (Linux: run with sudo).
+  restart                  Restart the installed service, for example after changing
+                           axtime.config.json (Linux: run with sudo).
+  status                   Show whether the installed service is running, and where to
+                           open it.
   doctor                   Check this computer and print a report to paste when asking for help.
   reset-password <user>    Give a user a temporary password (add --club <short name> or
                            --owner when more than one account has that name).
@@ -244,6 +251,13 @@ export async function runCli(argv, io) {
     }
     case 'start': {
       if (rest.length > 0) return usage(io, `start takes no arguments`);
+      // Typed `axtime start`, with no folder given, goes to an installed service (cli/control.js).
+      // The service runs `start --service`, and a bare `axtime` (a double-click) is left alone.
+      if (positionals[0] === 'start' && !values.service && !folderGiven) {
+        const service = await import('./cli/service.js');
+        const machine = service.probeMachine({ env: io.env, home: os.homedir() });
+        if (machine.installed) return control('start', machine, io);
+      }
       const { main } = await import('./index.js');
       await main({ env, cwd: io.cwd });
       return Number(process.exitCode ?? 0);
@@ -410,6 +424,13 @@ export async function runCli(argv, io) {
       if (earlierNote) io.out(`\n${earlierNote}`);
       return 0;
     }
+    case 'stop':
+    case 'restart':
+    case 'status': {
+      if (rest.length > 0) return usage(io, `${command} takes no arguments`);
+      const service = await import('./cli/service.js');
+      return control(command, service.probeMachine({ env: io.env, home: os.homedir() }), io);
+    }
     case 'upgrade': {
       if (rest.length > 0) return usage(io, 'upgrade takes no arguments (use --to <version>)');
       const [service, upgrade, releases, { DEFAULT_UPDATES_URL, loadConfig }, { GITHUB_REPO }] =
@@ -452,6 +473,40 @@ export async function runCli(argv, io) {
     default:
       return usage(io, `Unknown command "${command}".`);
   }
+}
+
+/**
+ * Runs start, stop, restart or status against the installed service.
+ * @param {import('./cli/control.js').ControlCommand} command
+ * @param {import('./cli/service.js').Machine} machine
+ * @param {CliIo} io
+ */
+async function control(command, machine, io) {
+  const [{ runControl, realControlDeps }, { DEFAULTS, loadConfig }, { lanUrls }] =
+    await Promise.all([import('./cli/control.js'), import('./config.js'), import('./lan.js')]);
+  return runControl(command, io, {
+    ...realControlDeps(),
+    machine,
+    config: (dir) => {
+      const defaults = { host: DEFAULTS.host, port: DEFAULTS.port, mdnsName: DEFAULTS.mdnsName };
+      if (!dir) return defaults;
+      // The service's folder is private to its user on Linux: without sudo, its settings can't
+      // be read (not even seen), and the defaults are only a guess.
+      try {
+        accessSync(dir, constants.R_OK | constants.X_OK);
+      } catch {
+        return { ...defaults, guessed: true };
+      }
+      // The service's settings, not this shell's AXTIME_* variables.
+      try {
+        const c = loadConfig({ env: { AXTIME_DATA_DIR: dir }, write: false });
+        return { host: c.host, port: c.port, mdnsName: c.mdnsName };
+      } catch {
+        return { ...defaults, guessed: true };
+      }
+    },
+    urls: (host, port) => lanUrls(host, port),
+  });
 }
 
 /** @param {CliIo} io @param {string} message */

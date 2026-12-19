@@ -59,7 +59,7 @@ So nobody has to start AXti.me at the event:
 | Mac | `./axtime install-service` (starts when you sign in) |
 | Windows | `axtime.exe install-service` in a Command Prompt opened with **Run as administrator** |
 
-It copies the program to a fixed place and starts it now, at every start and after a crash. `uninstall-service` undoes it and leaves your data alone. As a service, the data lives in `/var/lib/axtime` (Pi, Linux) or `C:\ProgramData\AXtime` (Windows); on a Mac in `~/Library/Application Support/AXtime`.
+It copies the program to a fixed place and starts it now, at every start and after a crash. `axtime status` shows whether it is running and where to open it, and `axtime stop`, `axtime start` and `axtime restart` control it (with `sudo` on a Pi or Linux, from an administrator Command Prompt on Windows). `uninstall-service` undoes it and leaves your data alone. As a service, the data lives in `/var/lib/axtime` (Pi, Linux) or `C:\ProgramData\AXtime` (Windows); on a Mac in `~/Library/Application Support/AXtime`.
 
 > [!WARNING]
 > **On a Pi, Linux or Windows, install the service before you do the setup in step 3.** The service keeps its data in another folder than AXti.me started by hand (`~/.local/share/axtime` on a Pi or Linux, `%LOCALAPPDATA%\AXtime` on Windows), so a club set up before installing the service won't be in it: the service starts with the setup wizard again. Nothing is lost. On a Pi, [move it into the service](raspberry-pi.md#moving-data-from-a-hand-started-copy-into-the-service) with `axtime backup` and `axtime restore`. A Mac uses the same folder either way.
