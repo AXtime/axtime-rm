@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   applyTimerEvent,
   chronoFrom,
+  courseWithSplits,
   emptyChrono,
   RESET_DEPTH,
 } from '../../../src/domain/queue/chrono.js';
@@ -73,4 +74,29 @@ test('remove start takes out the named start only, and a restart fold does the s
   assert.deepEqual(s.finished, [], 'reset finish cannot bring a car that left back');
   assert.deepEqual(starts(applyTimerEvent(s, { kind: 'remove_start', at: 5, startId: 9 })), [1, 3]);
   assert.deepEqual(starts(applyTimerEvent(s, ev('finish', 6))), [3]);
+});
+
+test("courseWithSplits gives each car on course the splits it passed, and drops a reset car's", () => {
+  const course = courseWithSplits([
+    { kind: 'start', id: 1, at: 10, stamp: '100000' },
+    { kind: 'start', id: 2, at: 20, stamp: '110000' },
+    { kind: 'start', id: 3, at: 30, stamp: '120000' },
+    { kind: 'split', id: 4, at: 35, startId: 1, splitIndex: 1, rawMs: 25000 },
+    { kind: 'split', id: 5, at: 36, startId: 3, splitIndex: 1, rawMs: 9000 },
+    { kind: 'reset_start', id: 6, at: 40 }, // car 3 was a false start: its split goes with it
+    { kind: 'split', id: 7, at: 45, startId: 1, splitIndex: 2, rawMs: 38000 },
+    { kind: 'split', id: 8, at: 46, startId: null, splitIndex: 1, rawMs: 1 }, // names no car
+  ]);
+  assert.deepEqual(course, [
+    { id: 1, at: 10, stamp: '100000', splits: { 1: 25000, 2: 38000 } },
+    { id: 2, at: 20, stamp: '110000', splits: {} },
+  ]);
+  // Splits change nothing on course by themselves.
+  assert.deepEqual(
+    chronoFrom([
+      { kind: 'start', id: 1, at: 1 },
+      { kind: 'split', at: 2, startId: 1 },
+    ]).onCourse.length,
+    1,
+  );
 });

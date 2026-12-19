@@ -121,6 +121,34 @@ export function leftCourse(state, { runId }, { now }) {
 }
 
 /**
+ * A car caught in a timer gap (phase 12, P12.10): the Time Keeper gives a queued run its time from
+ * the timer console, or a rerun. Like `leftCourse`, the result says where the run was in the queue,
+ * so the service takes its start off course when it had one, and the next finish from the timer
+ * pairs with the car behind it.
+ * @param {EventState} state
+ * @param {{ runId: number, rawMs?: number, penalty?: Penalty }} args
+ * @param {{ now: number }} clock
+ * @returns {{ ok: true, state: EventState, runId: number, courseIndex: number } | Refusal}
+ */
+export function finishFromCourse(state, { runId, rawMs, penalty }, { now }) {
+  const queued = queuedRuns(state.runs);
+  const courseIndex = queued.findIndex((r) => r.id === runId);
+  if (courseIndex === -1) {
+    return state.runs.some((r) => r.id === runId)
+      ? refuse('conflict', 'That run has already finished.')
+      : refuse('not_found', 'That run no longer exists.');
+  }
+  const run = applyEdit(queued[courseIndex], { rawMs, penalty }, now);
+  if ('ok' in run) return run;
+  return {
+    ok: true,
+    state: { participants: state.participants, runs: withRun(state.runs, run) },
+    runId,
+    courseIndex,
+  };
+}
+
+/**
  * Edits a finished run only: the quick-change box on the run list, which must never finish a car
  * that is still waiting.
  * @param {EventState} state

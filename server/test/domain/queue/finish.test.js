@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  finishFromCourse,
   finishNext,
   finishRun,
   leftCourse,
@@ -184,6 +185,32 @@ test('leftCourse gives the queued run a DNF with no time and says where it was o
 test('leftCourse refuses a finished run and an unknown one', () => {
   assert.equal(/** @type {any} */ (leftCourse(event(), { runId: 11 }, clock)).code, 'conflict');
   assert.equal(/** @type {any} */ (leftCourse(event(), { runId: 99 }, clock)).code, 'not_found');
+});
+
+test('finishFromCourse gives a car caught in a timer gap its time or a rerun, and says where it was', () => {
+  const timed = ok(finishFromCourse(event(), { runId: 13, rawMs: 51000 }, clock));
+  assert.equal(timed.courseIndex, 1);
+  const run = runOf(timed.state, 13);
+  assert.deepEqual(
+    [run?.status, run?.rawMs, run?.penalty, run?.finishedAt],
+    ['F', 51000, '', 99000],
+  );
+  assert.equal(runOf(timed.state, 12)?.status, 'Q', 'the car in front is untouched');
+  const rerun = ok(finishFromCourse(event(), { runId: 12, penalty: 'rerun' }, clock));
+  assert.equal(rerun.courseIndex, 0);
+  assert.equal(runOf(rerun.state, 12)?.penalty, 'rerun');
+  assert.equal(
+    /** @type {any} */ (finishFromCourse(event(), { runId: 12 }, clock)).code,
+    'validation',
+  );
+  assert.equal(
+    /** @type {any} */ (finishFromCourse(event(), { runId: 11, rawMs: 1 }, clock)).code,
+    'conflict',
+  );
+  assert.equal(
+    /** @type {any} */ (finishFromCourse(event(), { runId: 99, rawMs: 1 }, clock)).code,
+    'not_found',
+  );
 });
 
 test('resetFinish skips runs that left the course', () => {

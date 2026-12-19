@@ -76,7 +76,7 @@ export const ANONYMIZE_COLUMNS = Object.freeze({
     'id event_id participant_id run_number driver_run_number session run_group_id status raw_ms cones penalty total_ms pax_ms splits_json finished_at rank_overall rank_class rank_pax rank_overall_change rank_class_change rank_pax_change time_off_best_ms time_off_pax_ms legacy_id created_at updated_at rank_combined_overall rank_combined_overall_change rank_combined_class rank_combined_class_change diff_prev_combined_ms',
   ),
   run_cone_hits: keep('run_id station cones'),
-  timer_events: keep('id event_id source kind raw_ms stamp run_id at start_id'),
+  timer_events: keep('id event_id source kind raw_ms stamp run_id at start_id split_index'),
   worker_checkins: {
     ...keep('id event_id participant_id station session run_group_id kind at'),
     name: 'name',

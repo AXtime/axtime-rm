@@ -45,6 +45,7 @@ export const RECORDED_ROUTES = Object.freeze([
   'POST /runs/:id/change-time-move-up',
   'PUT /runs/:id/cones',
   'POST /runs/:id/left-course',
+  'POST /runs/:id/timer-gap',
   'DELETE /runs/:id/queue',
   'POST /runs/:id/swap-driver',
   'PATCH /worker-checkins/:id',

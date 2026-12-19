@@ -145,8 +145,15 @@ test('photo files over the copy stream are limited per address, and off with the
       res.json({ ok: true });
     });
     app.use(
-      /** @type {import('express').ErrorRequestHandler} */
-      (err, _req, res, _next) => res.status(err.status ?? 500).json({ code: err.code }),
+      /**
+       * @param {any} err
+       * @param {import('express').Request} _req
+       * @param {import('express').Response} res
+       * @param {import('express').NextFunction} _next
+       */
+      (err, _req, res, _next) => {
+        res.status(err.status ?? 500).json({ code: err.code });
+      },
     );
     const server = app.listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));

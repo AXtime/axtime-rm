@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { io as connect } from 'socket.io-client';
 import { hashPassword } from '../../src/auth/password.js';
+import { eventsRepo } from '../../src/db/repos/events.js';
 import { EVENTS, STREAMS } from '../../src/realtime/events.js';
+import { noteTimerGap } from '../../src/services/timerGap.js';
 import { aClub, anEvent, aParticipant, aSeason, aUser, TEST_HASH_PARAMS } from '../builders.js';
 import { apiClient } from '../helpers/client.js';
 import { startTestServer } from '../helpers/server.js';
@@ -171,6 +173,14 @@ test('every write route checks login, role, club and body', async (t) => {
     ['recalc', 'post', `${e}/recalc`, {}, 'queuer', { full: true }],
     ['edit run', 'patch', `/runs/${finished}`, { rawMs: 45000 }, 'cones', {}],
     ['cones', 'put', `/runs/${finished}/cones`, { delta: 1 }, 'queuer', { delta: 2 }],
+    [
+      'timer gap',
+      'post',
+      `/runs/${queued}/timer-gap`,
+      { action: 'fine' },
+      'queuer',
+      { action: 'x' },
+    ],
     ['left course', 'post', `/runs/${queued}/left-course`, {}, 'queuer', { penalty: 'off' }],
     [
       'swap driver',
@@ -260,6 +270,53 @@ test('left course: a DNF for the car, and its start comes off course', async (t)
     raw.body.items.map((/** @type {any} */ e) => e.kind),
     ['start', 'start', 'remove_start'],
   );
+});
+
+test('timer gap: the cars to check, a time or a rerun takes the start off course', async (t) => {
+  const { url, db, event, loginAs, keeper, queue } = await setup(t);
+  aParticipant(db, event.id, { carNumber: '3' });
+  const [first, second, third] = await queue('1', '2', '3');
+  const gapPath = `/events/${event.id}/timer-gap`;
+  assert.deepEqual((await keeper.get(gapPath)).body, { gap: null });
+  assert.equal((await keeper.post(`/events/${event.id}/start`, { stamp: '100000' })).status, 200);
+  eventsRepo(db).setLive(event.id);
+  noteTimerGap(db, { reason: 'took-over', at: 1_750_000_000_000 });
+
+  assert.equal((await apiClient(url).get(gapPath)).status, 401);
+  assert.equal((await (await loginAs('queuer')).get(gapPath)).status, 403);
+  assert.equal((await (await loginAs('away')).get(gapPath)).status, 403);
+  const listed = await keeper.get(gapPath);
+  assert.equal(listed.status, 200);
+  assert.deepEqual(
+    listed.body.gap.cars.map((/** @type {any} */ c) => [c.runId, c.onCourse, c.driver.carNumber]),
+    [
+      [first, true, '1'],
+      [second, false, '2'],
+    ],
+  );
+
+  // A queued car the notice doesn't list can't be timed or rerun here.
+  const outside = await keeper.post(`/runs/${third}/timer-gap`, { action: 'rerun' });
+  assert.equal(outside.status, 409);
+  assert.equal((await keeper.get(`/runs/${third}`)).body.run.penalty, '');
+  assert.equal((await keeper.post(`/runs/${first}/timer-gap`, { action: 'time' })).status, 400);
+  const timed = await keeper.post(`/runs/${first}/timer-gap`, { action: 'time', rawMs: 46123 });
+  assert.equal(timed.status, 200, JSON.stringify(timed.body));
+  const run = (await keeper.get(`/runs/${first}`)).body.run;
+  assert.deepEqual([run.status, run.rawMs, run.penalty], ['F', 46123, '']);
+  // Its start came off course, so the next finish pairs with the car behind it.
+  const raw = await keeper.get(`/events/${event.id}/timer-events`);
+  assert.deepEqual(
+    raw.body.items.map((/** @type {any} */ e) => e.kind),
+    ['start', 'remove_start'],
+  );
+  assert.equal((await keeper.post(`/runs/${first}/timer-gap`, { action: 'rerun' })).status, 409);
+
+  // A car that never started gets its rerun without touching the cars on course.
+  const rerun = await keeper.post(`/runs/${second}/timer-gap`, { action: 'rerun' });
+  assert.equal(rerun.status, 200, JSON.stringify(rerun.body));
+  assert.equal((await keeper.get(`/runs/${second}`)).body.run.penalty, 'rerun');
+  assert.deepEqual((await keeper.get(gapPath)).body, { gap: null });
 });
 
 test('editing a run and cones', async (t) => {

@@ -157,6 +157,28 @@ export const clearCourse = (eventId) => post(`/events/${eventId}/clear-course`, 
  */
 export const leftCourse = (runId) => post(`/runs/${runId}/left-course`, {});
 
+/**
+ * A car of the timer-gap notice (P12.10): one on course or first waiting when the timer cable
+ * moved to this computer.
+ * @typedef {{ runId: number, participantId: number, runNumber: number, onCourse: boolean, driver: { carNumber: string, firstName: string, lastName: string, className: string } | null }} TimerGapCar
+ * @typedef {{ at: number, reason: 'took-over' | 'usb-restore', cars: TimerGapCar[] }} TimerGap
+ */
+
+/**
+ * The timer-gap notice, or null.
+ * @param {number} eventId
+ * @returns {Promise<{ gap: TimerGap | null }>}
+ */
+export const getTimerGap = (eventId) => get(`/events/${eventId}/timer-gap`);
+
+/**
+ * Settles one car of the notice: its time from the timer console, a rerun, or nothing to do.
+ * @param {number} runId
+ * @param {{ action: 'time', rawMs: number } | { action: 'rerun' | 'fine' }} body
+ * @returns {Promise<{ ok: true }>}
+ */
+export const settleTimerGap = (runId, body) => post(`/runs/${runId}/timer-gap`, body);
+
 /** @param {number} eventId @returns {Promise<{ ok: true }>} */
 export const recalc = (eventId) => post(`/events/${eventId}/recalc`, {});
 

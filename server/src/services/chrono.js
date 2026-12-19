@@ -5,7 +5,7 @@
 // so a restart mid-event rebuilds exactly what was on course.
 
 import { timerEventsRepo } from '../db/repos/timerEvents.js';
-import { applyTimerEvent, chronoFrom } from '../domain/queue/chrono.js';
+import { applyTimerEvent, chronoFrom, courseWithSplits } from '../domain/queue/chrono.js';
 
 /** @typedef {import('../domain/queue/chrono.js').ChronoState} ChronoState */
 /** @typedef {import('../db/repos/timerEvents.js').TimerEvent} TimerEvent */
@@ -36,7 +36,7 @@ export function createChrono({ db }) {
     /**
      * Stores a timer event and applies it. Call inside the caller's transaction, so the stored
      * event and the state can't disagree; `forget` undoes the in-memory part if it rolls back.
-     * @param {Omit<TimerEvent, 'id' | 'rawMs' | 'stamp' | 'runId' | 'startId'> & Partial<Pick<TimerEvent, 'rawMs' | 'stamp' | 'runId' | 'startId'>>} event
+     * @param {Omit<TimerEvent, 'id' | 'rawMs' | 'stamp' | 'runId' | 'startId' | 'splitIndex'> & Partial<Pick<TimerEvent, 'rawMs' | 'stamp' | 'runId' | 'startId' | 'splitIndex'>>} event
      * @returns {number} The timer event's id.
      */
     record(event) {
@@ -44,6 +44,15 @@ export function createChrono({ db }) {
       const id = timerEvents.record(event);
       states.set(event.eventId, applyTimerEvent(before, { ...event, id }));
       return id;
+    },
+
+    /**
+     * The cars on course with their start stamps and the splits they passed (P12.10), read from
+     * the database rather than memory, since the splits are kept nowhere else.
+     * @param {number} eventId
+     */
+    course(eventId) {
+      return courseWithSplits(timerEvents.sinceLastClear(eventId));
     },
 
     /**

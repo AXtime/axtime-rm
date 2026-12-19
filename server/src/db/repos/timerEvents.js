@@ -14,7 +14,9 @@
  * @property {number | null} rawMs
  * @property {string | null} stamp Device clock reading, as sent.
  * @property {number | null} runId The run it went to, if any.
- * @property {number | null} startId `remove_start`: the timer event id of the start it removes.
+ * @property {number | null} startId `remove_start`: the timer event id of the start it removes;
+ *   `split`: the start of the car that passed the split (P12.10).
+ * @property {number | null} splitIndex `split`: which split timer, 1 for the first (P12.10).
  * @property {number} at Epoch ms.
  */
 
@@ -22,7 +24,7 @@
 export function timerEventsRepo(db) {
   return {
     /**
-     * @param {Omit<TimerEvent, 'id' | 'rawMs' | 'stamp' | 'runId' | 'startId'> & Partial<Pick<TimerEvent, 'rawMs' | 'stamp' | 'runId' | 'startId'>>} entry
+     * @param {Omit<TimerEvent, 'id' | 'rawMs' | 'stamp' | 'runId' | 'startId' | 'splitIndex'> & Partial<Pick<TimerEvent, 'rawMs' | 'stamp' | 'runId' | 'startId' | 'splitIndex'>>} entry
      * @returns {number} The new id.
      */
     record({
@@ -33,15 +35,17 @@ export function timerEventsRepo(db) {
       stamp = null,
       runId = null,
       startId = null,
+      splitIndex = null,
       at,
     }) {
       return Number(
         db
           .prepare(
-            `INSERT INTO timer_events (event_id, source, kind, raw_ms, stamp, run_id, start_id, at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO timer_events
+               (event_id, source, kind, raw_ms, stamp, run_id, start_id, split_index, at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(eventId, source, kind, rawMs, stamp, runId, startId, at).lastInsertRowid,
+          .run(eventId, source, kind, rawMs, stamp, runId, startId, splitIndex, at).lastInsertRowid,
       );
     },
 
@@ -54,7 +58,8 @@ export function timerEventsRepo(db) {
     listByEvent(eventId, { afterId = 0, limit = 100_000 } = {}) {
       return db
         .prepare(
-          `SELECT id, event_id, source, kind, raw_ms, stamp, run_id, start_id, at FROM timer_events
+          `SELECT id, event_id, source, kind, raw_ms, stamp, run_id, start_id, split_index, at
+           FROM timer_events
            WHERE event_id = ? AND id > ? ORDER BY id LIMIT ?`,
         )
         .all(eventId, afterId, limit)
@@ -67,6 +72,7 @@ export function timerEventsRepo(db) {
           stamp: row.stamp == null ? null : String(row.stamp),
           runId: row.run_id == null ? null : Number(row.run_id),
           startId: row.start_id == null ? null : Number(row.start_id),
+          splitIndex: row.split_index == null ? null : Number(row.split_index),
           at: Number(row.at),
         }));
     },

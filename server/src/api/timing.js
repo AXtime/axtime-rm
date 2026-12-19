@@ -6,6 +6,7 @@ import { auditRepo } from '../db/repos/audit.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { runsRepo } from '../db/repos/runs.js';
 import { timerEventsRepo } from '../db/repos/timerEvents.js';
+import { timerGapStore } from '../services/timerGap.js';
 import { HttpError } from './errors.js';
 import {
   ConesSchema,
@@ -19,6 +20,7 @@ import {
   RunsQuerySchema,
   StartSchema,
   SwapDriverSchema,
+  TimerGapSchema,
 } from './schemas/timing.js';
 import { parseBody } from './validate.js';
 
@@ -38,6 +40,7 @@ export function timingRouter({ db, timing }) {
   const runs = runsRepo(db);
   const timerEvents = timerEventsRepo(db);
   const audit = auditRepo(db);
+  const gaps = timerGapStore(db);
 
   /** @param {import('express').Request} req */
   const actorOf = (req) => {
@@ -222,6 +225,42 @@ export function timingRouter({ db, timing }) {
     parseBody(NoBodySchema, req.body);
     const run = runOf(req);
     res.json(apply(req, run.eventId, 'leftCourse', { runId: run.id }));
+  });
+
+  // The timer-gap notice (P12.10): the cars on course or first waiting when the timer cable moved
+  // to this computer (a takeover or a USB restore), for the Time Keeper to check.
+  router.get('/events/:id/timer-gap', onEvent('timing.manage'), (req, res) => {
+    const eventId = Number(req.params.id);
+    const gap = gaps.get(eventId);
+    if (!gap) return res.json({ gap: null });
+    const drivers = new Map(timing.snapshots.queue(eventId).items.map((i) => [i.id, i.driver]));
+    res.json({
+      gap: {
+        at: gap.at,
+        reason: gap.reason,
+        cars: gap.cars.map((car) => ({ ...car, driver: drivers.get(car.runId) ?? null })),
+      },
+    });
+  });
+
+  // One car of the notice: its time from the timer console or a rerun (it comes off course, so the
+  // next finish pairs with the car behind it), or nothing to do.
+  router.post('/runs/:id/timer-gap', onRun('timing.manage'), (req, res) => {
+    const body = parseBody(TimerGapSchema, req.body);
+    const run = runOf(req);
+    // Only a car the notice lists: this is not a way to time or rerun any queued car.
+    if (!gaps.get(run.eventId)?.cars.some((car) => car.runId === run.id)) {
+      throw new HttpError('conflict', 'That car is not on the timer check list.');
+    }
+    /** @type {Record<string, unknown>} */
+    let result = { ok: true };
+    if (body.action === 'time') {
+      result = apply(req, run.eventId, 'finishFromCourse', { runId: run.id, rawMs: body.rawMs });
+    } else if (body.action === 'rerun') {
+      result = apply(req, run.eventId, 'finishFromCourse', { runId: run.id, penalty: 'rerun' });
+    }
+    gaps.settle(run.eventId, run.id);
+    res.json(result);
   });
 
   router.put('/runs/:id/cones', onRun('cones.enter'), (req, res) => {

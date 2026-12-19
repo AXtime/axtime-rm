@@ -7,7 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { parseCapture } from '../../src/hardware/capture.js';
 import { DEVICES, emptyFramer } from '../../src/hardware/framing.js';
 import { decodeChunk } from '../../src/hardware/parsers/index.js';
-import { applyMessage, createTimer, elapsedMs, RESET_DEPTH } from '../../src/hardware/timer.js';
+import {
+  applyMessage,
+  createTimer,
+  elapsedMs,
+  RESET_DEPTH,
+  seedTimer,
+} from '../../src/hardware/timer.js';
 
 const DIR = fileURLToPath(new URL('../fixtures/hardware/', import.meta.url));
 
@@ -268,4 +274,32 @@ test('TLink: a new start with the same stamp as the last start is taken as a res
     events.map((e) => (e.type === 'warning' ? e.code : e.type)),
     ['start', 'finish', 'duplicate_start'],
   );
+});
+
+test('seedTimer gives a fresh timer the cars on course with the splits they passed (P12.10)', () => {
+  const fresh = createTimer({ device: 'jacircuits-chrono', splitCount: 2 });
+  const seeded = seedTimer(fresh, [
+    { stamp: '100000', splits: { 1: 25000, 2: 38000 } },
+    { stamp: '110000', splits: { 1: 21000 } },
+    { stamp: '120000', splits: {} },
+  ]);
+  assert.deepEqual(seeded.starts, ['100000', '110000', '120000']);
+  assert.deepEqual(seeded.splits, [[25000, 21000], [38000]]);
+  assert.equal(seeded.lastStartStamp, '120000');
+  // Car 1 finishes with both splits; the next split 2 is car 2's, which finishes with both too.
+  const one = applyMessage(seeded, { kind: 'finish', stamp: '146000' });
+  assert.deepEqual(one.events, [
+    { type: 'finish', rawMs: 46000, splits: [25000, 38000], start: '100000', stamp: '146000' },
+  ]);
+  let state = applyMessage(one.state, { kind: 'split', index: 2, stamp: '150000' }).state;
+  const two = applyMessage(state, { kind: 'finish', stamp: '157000' });
+  assert.deepEqual(/** @type {any} */ (two.events[0]).splits, [21000, 40000]);
+  state = two.state;
+  assert.deepEqual(state.starts, ['120000']);
+  // A car that missed a split a car behind it passed keeps a null in its place.
+  const missed = seedTimer(createTimer({ device: 'jacircuits-chrono', splitCount: 1 }), [
+    { stamp: '100000', splits: {} },
+    { stamp: '110000', splits: { 1: 9000 } },
+  ]);
+  assert.deepEqual(missed.splits, [[null, 9000]]);
 });
