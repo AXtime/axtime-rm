@@ -174,7 +174,7 @@ Phones and laptops on the same network can open AXti.me at any of these:
 
 The address can change from one event to the next. To keep it the same, so printed signs and QR codes keep working, give the Pi a **fixed address** in the router's settings: look for "DHCP reservation" or "static lease" and pick the Pi in the list. See [Event-day network](event-network.md) for more about the router.
 
-Two AXti.me computers on one network both answer to `axtime.local`. Give one another name:
+A paired backup computer ([Event-day backup](event-day-backup.md)) gives up `axtime.local` by itself and answers at `axtime-standby.local`. Two other AXti.me computers on one network both answer to `axtime.local`. Give one another name:
 ```bash
 sudo nano /var/lib/axtime/axtime.config.json
 ```
@@ -339,6 +339,18 @@ If you put a file back into `/var/lib/axtime` as root, give it back to the servi
 sudo axtime uninstall-service
 ```
 This stops it, stops it starting at boot and removes `/usr/local/bin/axtime`. **Your data stays** in `/var/lib/axtime`, so installing again later brings everything back. To delete the data too (every club, member and result, with no undo), copy a backup off first, then `sudo rm -r /var/lib/axtime` and `sudo userdel axtime`.
+
+## Event day: hardening a Pi
+A Pi can be the timing computer or the backup computer ([Event-day backup](event-day-backup.md)). Things that make it hard to stop:
+
+- **Power it from a power bank or a UPS HAT** that keeps going when the mains or the car's inverter drops out, and use the official power supply (or one as strong) behind it. A weak supply causes freezes that look like software faults ([Troubleshooting](#troubleshooting)).
+- **Keep the data off the SD card.** SD cards are the part most likely to fail. Put the data folder on a small USB SSD mounted at `/var/lib/axtime` (and, with it, the [read-only system](#optional-a-read-only-system) below).
+- **Plug the timing Pi into the router with a cable**, so the timer and the copy to the backup computer don't depend on its Wi-Fi.
+- **Plug in the USB live backup stick** and turn it on once ([Backups](#backups)); `axtime install-service` already mounts it by itself at every start.
+- **Give each Pi its own hostname** in Raspberry Pi Imager (for example `timing-main` and `timing-spare`) and write it on a label, so you know which is which when one says "Lost contact with …".
+- **Set the clock on both** before the first car ([The clock](#the-clock)): a takeover needs the two clocks within 15 seconds of each other to let cars that started before the switch finish on the timer.
+- **Don't upgrade on event morning.** Upgrade at home, and both computers to the same version: a backup computer on a different version stops copying and says which one to update.
+- **Shut down with `sudo poweroff`** at the end ([Shutting down safely](#shutting-down-safely)), and keep a spare SD card with the same setup in the timing box.
 
 ## Optional: a read-only system
 `sudo raspi-config` → Performance → Overlay file system makes the SD card read-only, so pulling the power can never damage the system. **Everything written is then lost at reboot, including AXti.me's data**, so only do this with the data on a separate drive: put it on a USB SSD mounted at `/var/lib/axtime` before turning the overlay on.

@@ -298,6 +298,12 @@ Rebuild the chrono on-course list from replicated `timer_events` on takeover or 
 ### P12.11 — Docs and a drill
 `docs/event-day-backup.md` (which tier to use, setting each up, the three restore paths, which stick to buy), a one-page printable "If the timing computer dies" card for the timing box, the Pi hardening section, `troubleshooting.md` entries. A drill at a test day: pull power on the primary mid-heat, take over, then restore from the stick on a third computer; note the times. A short video of the two screens side by side (Chris, 2026-12-18): the main computer and the backup computer running a live demo event, the main one switched off mid-run, the backup's **Take over**, the Time Keeper carrying on and a phone following, to show clubs how easy it is. Recorded from the demo club with the fake timer (`npm run demo`, the demo timer), so no real data shows; a script makes it again for new versions.
 
+*As built (P12.11a, docs):*
+- `docs/event-day-backup.md`: the three layers side by side, setting up the USB live backup (pointing to `backup-restore.md`) and a backup computer, a before-each-event list (same Wi-Fi, clocks within 15 s for P12.10's timer check, same version, power, cable reach), the three ways to carry on (Take over, the stick on another computer, the last `.axtbak`), checking the cars on course, after the event (rejoin, Hand over, Unpair), which stick to buy (no brands or models, since they change), the drill as steps for the club to time, and how to put back a `before-replace` backup with its `photos-<backup>` folder and `secret.key.<backup>`.
+- `docs/timing-computer-dies-card.md`: one page, plain Markdown, printed from the docs site or GitHub. It has blanks for the two computers' names but not the Time Keeper PIN (a PIN shouldn't sit on paper in the box).
+- Pi hardening is a section of `raspberry-pi.md` ("Event day: hardening a Pi"), not a page of its own.
+- The drill is the club's to run (Chris), not a test here. The side-by-side video and its script are P12.11b.
+
 Order: P12.1 → P12.2 → (P12.3 → P12.4 → P12.5) and (P12.6 → P12.7 → P12.8 → P12.9) → P12.10 → P12.11. The USB tier is shorter and useful alone, so it can ship first.
 
 ---

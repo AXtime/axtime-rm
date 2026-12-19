@@ -16,7 +16,7 @@ Sign in as the install owner and open **Server settings → Backups** (Server se
 Backups hold members' contact details, so only the install owner can make, download or restore them. Keep the files as private as the computer.
 
 ## USB live backup
-A backup made once a day can't save the runs of the day it fails. The USB live backup keeps a copy of everything on a USB drive as it happens, a moment behind the computer, so another computer can carry on from the drive.
+A backup made once a day can't save the runs of the day it fails. (For a second computer that takes over within a minute, see [Event-day backup](event-day-backup.md).) The USB live backup keeps a copy of everything on a USB drive as it happens, a moment behind the computer, so another computer can carry on from the drive.
 
 1. Plug in a good USB stick or a small USB SSD, formatted **exFAT** (any Windows or Mac laptop can then read it). Any name works.
 2. On the **Backups** page, under **USB live backup**, check **Folder on the drive** (`AXtime Backup` unless you type another; `Club/Live backup` makes a folder inside another), then choose **Use this drive** next to the drive.
@@ -38,7 +38,7 @@ If the computer running the event dies, plug its drive into another computer wit
 - **A computer already in use**: on the **Backups** page, under **USB live backup**, choose **Restore** next to the drive, then type RESTORE. A backup in a folder someone named is found too, up to three folders down from the top of the drive. What is there now is saved as a "Before a restore" backup first. Each drive says which computer wrote its backup and when, so check it is the one you mean.
 - **From a command line**, with AXti.me stopped: `axtime restore <drive>` (or the backup folder, or the `axtime-live.db` in it).
 
-A restore also copies the drive's photos onto the computer, keeping photos already there, so a drive with many photos takes a while longer. The drive is only read: if it was pulled out in the middle of a write, the copy taken off it is rolled back to the last whole change. After a restore from the page or the setup, the drive carries on as this computer's live backup (with a fresh copy). Runs timed in the last moment before the failure may need a rerun; a notice for them comes in a later release.
+A restore also copies the drive's photos onto the computer, keeping photos already there, so a drive with many photos takes a while longer. The drive is only read: if it was pulled out in the middle of a write, the copy taken off it is rolled back to the last whole change. After a restore from the page or the setup, the drive carries on as this computer's live backup (with a fresh copy). The Time Keeper then lists the cars that were on course or next to start, to check against the timer console (**Enter time**, **Give a rerun** or **It's fine**); see [Event-day backup](event-day-backup.md#after-the-switch-check-the-cars-on-course).
 
 ## Restore
 On the **Backups** page, choose **Restore** next to a backup, or **Restore from a file…**, then type RESTORE. AXti.me:
