@@ -88,7 +88,7 @@ const TILE_GROUPS = [
       { to: 'timer-display', label: 'Timer display', text: 'The last finish in huge type for a TV, with who is on course and up next.', icon: Monitor },
       { to: 'chrono', label: 'Chrono', text: 'Timer boxes for each car on course and every run with its splits, for the timing crew.', icon: Gauge },
       { to: 'photos', label: 'Photos', text: 'The event’s approved photos, newest first, by car.', icon: Images, photos: true },
-      { to: 'results/print', label: 'Print and export', text: 'Results laid out for paper; organizers also download CSV and an HTML results page here.', icon: Printer },
+      { to: 'results/print', label: 'Print and export', text: 'Results laid out for paper; organizers also download CSV files and get the online link here.', icon: Printer },
     ],
   },
   {
@@ -401,6 +401,7 @@ async function saveNextDay() {
           <LiveSyncCard
             v-if="may('results.publish')"
             :event-id="event.id"
+            :title="`${club?.name ?? 'Club'} ${event.name} results`"
             :settings-path="club && auth.can('club.manage', { clubId: club.id }) ? `/c/${club.shortName}/admin/settings#live` : ''"
           />
           <UsbBackupLine v-if="auth.loggedIn" />

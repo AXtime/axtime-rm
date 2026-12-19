@@ -179,7 +179,7 @@ export const applyClassRunGroups = (id, items) =>
   post(`/events/${id}/class-run-groups/apply`, { items });
 
 /**
- * Where the results exports download from (P6.6). The CSV and HTML need `results.publish`.
+ * Where the results exports download from (P6.6). The CSVs need `results.publish`.
  * @param {number} id
  */
 export const exportUrls = (id) => ({
@@ -187,7 +187,6 @@ export const exportUrls = (id) => ({
   resultsCsv: (board, penaltyColumn) =>
     `/api/v1/events/${id}/export.csv?board=${board}&penaltyColumn=${penaltyColumn}`,
   runsCsv: `/api/v1/events/${id}/runs.csv`,
-  html: `/api/v1/events/${id}/export.html`,
 });
 
 /**

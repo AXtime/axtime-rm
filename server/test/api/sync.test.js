@@ -54,6 +54,11 @@ test('only people who may publish results see or change an event’s sync', asyn
   assert.equal((await tk.get(`/events/${event.id}/sync`)).status, 200);
   assert.equal((await tk.post(`/events/${event.id}/sync`, { action: 'nope' })).status, 400);
   assert.equal((await tk.post(`/events/${event.id}/sync`, {})).status, 400);
+  // Before it's published, the status says whether publishing could reach live.axti.me.
+  const before = (await tk.get(`/events/${event.id}/sync`)).body.sync;
+  assert.equal(before.status, 'off');
+  assert.equal(before.hasKey, false);
+  assert.equal(before.liveEnabled, true);
   assert.equal((await tk.get('/events/9999/sync')).status, 404);
 });
 
@@ -199,6 +204,8 @@ test('with live turned off on this computer, club live settings can be read but 
   const read = await admin.get(`/clubs/${club.id}/sync`);
   assert.equal(read.status, 200);
   assert.equal(read.body.enabled, false);
+  const event = anEvent(running.db, { clubId: club.id, seasonId: aSeason(running.db, club.id).id });
+  assert.equal((await admin.get(`/events/${event.id}/sync`)).body.sync.liveEnabled, false);
   assert.equal((await admin.post(`/clubs/${club.id}/sync/link`)).status, 503);
   assert.equal((await admin.put(`/clubs/${club.id}/sync`, { key: KEY })).status, 503);
   assert.equal(

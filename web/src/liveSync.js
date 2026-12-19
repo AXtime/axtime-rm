@@ -101,3 +101,39 @@ export function linkStatusText(link, now) {
  */
 export const linkActive = (link) =>
   link !== null && (link.status === 'waiting' || link.status === 'review');
+
+/**
+ * The address of an event's embeddable results on live.axti.me, from its page's address
+ * (`https://<club>.axti.me/e/<event>` → `…/embed/e/<event>`, the only live pages any site may
+ * put in a frame). Null for an address that isn't an event page.
+ * @param {string | null | undefined} liveUrl
+ * @returns {string | null}
+ */
+export function embedUrl(liveUrl) {
+  let url;
+  try {
+    url = new URL(String(liveUrl ?? ''));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const m = /^\/e\/([^/]+)\/?$/.exec(url.pathname);
+  if (!m) return null;
+  return `${url.origin}/embed/e/${m[1]}`;
+}
+
+/** @param {string} text */
+const escapeHtml = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * The code a club pastes into its website to show an event's live results (in place of the HTML
+ * results file RM 3 used to make: results stay on live.axti.me, where drivers' choices about how
+ * their names show apply). Empty when the address isn't an event page.
+ * @param {string | null | undefined} liveUrl
+ * @param {string} title What the frame shows, for screen readers.
+ */
+export function embedCode(liveUrl, title) {
+  const src = embedUrl(liveUrl);
+  if (!src) return '';
+  return `<iframe src="${escapeHtml(src)}" title="${escapeHtml(title)}" width="100%" height="480" style="border:0" loading="lazy"></iframe>`;
+}

@@ -130,7 +130,7 @@ Dropped features are also explained in [rm-findings.md](rm-findings.md) or the p
 | `/event/:id` | GET | P3.2 | ☑ |
 | `/event/:id/importmsr` | GET | P11 | ☑ P11.2 (Import registrations, From MotorsportReg) |
 | `/event/:id/importreg` | GET/POST | P3 (registration) | ☑ P3.4 |
-| `/event/:id/postresults` | GET | P10 (live.axti.me); interim HTML export P6.6 | ☐ |
+| `/event/:id/postresults` | GET | P10 (live.axti.me) | ☑ live sync (P10.3) sends the results; Print and export and the Live results online card give the live.axti.me link and embed code (the interim P6.6 HTML export was removed, 2026-12-19) |
 | `/event/:id/registrationimport` | GET | P3 (registration) | ☑ P3.4 |
 | `/event/:id/rungroupbyclass` | GET | P3 (registration) | ☑ P3.5 |
 | `/event/announcer/:id` | GET | P6 | ☑ P6.3 (`/c/:club/events/:id/announcer`) |

@@ -1,0 +1,1 @@
+- **HTML results file:** Print and export no longer downloads a self-contained HTML results page. Results shared online stay on live.axti.me, where drivers choose how their names show.

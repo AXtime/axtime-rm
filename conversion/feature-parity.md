@@ -192,7 +192,7 @@ Status as of 2026-12-06: Phase 0 merged; Phase 1 (#9–#13), Phase 2 (#18–#22)
 | EA-12 | Audit log and printable audit report | `audit.jade`, `audit_report.jade` | P4B.8 | Done |
 | EA-13 | Print results: Class (with all raw times, diff, diff prev), Overall, PAX | `/api/event/:eid/reports/full` | P6.6 | Done (P6.6, with TTOD) |
 | EA-14 | CSV export: name, member #, car #, car, class, best, best indexed, class/PAX/overall rank, rookie, one column per run; optional separate penalty column | `/api/event/export/:id` | P6.6 | Done (P6.6; empty cells instead of `-`) |
-| EA-15 | Post results to AXti.me cloud | `event_postresults.jade` | P6.6 HTML export, then P10 | Changed |
+| EA-15 | Post results to AXti.me cloud | `event_postresults.jade` | P10 | Changed: live sync sends the results; Print and export and the Live results online card give the event's live.axti.me link and embed code (the P6.6 HTML file was removed, Chris 2026-12-19) |
 | EA-16 | Sync with RM Live | `/api/event/:eid/rmlive/sync` | P10.3 | Done (Live results online card on the event home: publish, pause, send everything again, status and link) |
 | EA-17 | Print car label | `print_participant_label.jade` | P3.8 | Done (one label per page, or a 30-up sheet) |
 | EA-18 | Live event chosen by today's date | `engine.setLiveEvent` | P3.1 | Changed: explicit Go Live switch |

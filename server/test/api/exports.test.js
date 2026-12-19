@@ -66,7 +66,7 @@ async function setup(t) {
 
 test('exports need results.publish for the event’s club', async (t) => {
   const { event, loginAs, get } = await setup(t);
-  for (const path of ['export.csv', 'runs.csv', 'export.html']) {
+  for (const path of ['export.csv', 'runs.csv']) {
     const url = `/events/${event.id}/${path}`;
     assert.equal((await get(url, null)).status, 401, path);
     assert.equal((await get(url, (await loginAs('reg')).cookie)).status, 403, path);
@@ -111,17 +111,12 @@ test('results CSV: boards, penalty column, member numbers, validation', async (t
   assert.match(separate, /Run 1,Run 1 Pen\r\n/);
 });
 
-test('all runs CSV and the HTML export', async (t) => {
+test('all runs CSV; no HTML export any more', async (t) => {
   const { event, keeper, get } = await setup(t);
   const runs = await (await get(`/events/${event.id}/runs.csv`, keeper.cookie)).text();
   assert.match(runs, /\r\n1,1,1,1,Ada,Lane,SS,46\.123,0,,46\.123,/);
   assert.equal((await get(`/events/${event.id}/runs.csv?x=1`, keeper.cookie)).status, 400);
 
-  const res = await get(`/events/${event.id}/export.html`, keeper.cookie);
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-type') ?? '', /^text\/html/);
-  const html = await res.text();
-  assert.match(html, /<h1>Round 1<\/h1>/);
-  assert.doesNotMatch(html, /https?:\/\//);
-  assert.doesNotMatch(html, /M-77/);
+  // Clubs share or embed the event's live.axti.me page instead (Chris, 2026-12-19).
+  assert.equal((await get(`/events/${event.id}/export.html`, keeper.cookie)).status, 404);
 });

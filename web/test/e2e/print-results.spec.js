@@ -17,7 +17,7 @@ function tomorrow() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-test('printable results for anyone; CSV and HTML exports for organizers', async ({
+test('printable results for anyone; CSV exports and the online link for organizers', async ({
   page,
   browser,
   outsideRequests,
@@ -89,12 +89,13 @@ test('printable results for anyone; CSV and HTML exports for organizers', async 
   const csv = await (await api.get(/** @type {string} */ (csvHref))).text();
   expect(csv).toContain(`Avery,${last},,11,,SS,45.000`);
   expect(csv).toContain('Run 1,Run 2');
-  const htmlHref = await exportsCard
-    .getByRole('link', { name: 'HTML results page' })
-    .getAttribute('href');
-  const html = await (await api.get(/** @type {string} */ (htmlHref))).text();
-  expect(html).toContain(`<h1>Print ${last}</h1>`);
-  expect(html).not.toMatch(/https?:\/\//);
+  // No HTML results file any more: the event's live.axti.me link and embed code instead, once
+  // it's published there (this one isn't).
+  await expect(exportsCard.getByRole('link', { name: 'HTML results page' })).toHaveCount(0);
+  await expect(exportsCard.getByTestId('share-online')).toBeVisible();
+  await expect(exportsCard.getByTestId('share-link')).toHaveCount(0);
+  // The club isn't connected to live.axti.me, so there's nothing to publish to yet.
+  await expect(exportsCard.getByTestId('share-publish')).toHaveCount(0);
 
   expect(outsideRequests).toEqual([]);
 });

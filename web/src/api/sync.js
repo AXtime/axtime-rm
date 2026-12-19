@@ -13,6 +13,8 @@ import { del, get, post, put } from './client.js';
  * @property {number | null} lastSentAt
  * @property {string | null} error
  * @property {string | null} [photoMessage] Why photo files aren't going to live now.
+ * @property {boolean} [hasKey] The club is connected to live.axti.me.
+ * @property {boolean} [liveEnabled] False when live.axti.me is turned off on this computer.
  */
 
 /** @param {number} eventId @returns {Promise<{ sync: EventSync }>} */
