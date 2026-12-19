@@ -1,0 +1,1 @@
+- **Developer setup script:** `scripts/dev-setup.sh` sets up a Linux computer, a Raspberry Pi or a Mac to work on RM from source in one command: it installs Git and the Node.js version RM needs, clones the repository (a branch or pull request if you name one) and installs its packages. Run it again to switch branches. See CONTRIBUTING and the Raspberry Pi guide.

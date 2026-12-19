@@ -16,6 +16,7 @@ A Raspberry Pi makes a small, cheap timing box that runs all day on a power bank
 - [Troubleshooting](#troubleshooting)
 - [Removing AXti.me](#removing-axtime)
 - [Optional: a read-only system](#optional-a-read-only-system)
+- [Running a branch from source (for developers)](#running-a-branch-from-source-for-developers)
 
 ## What you need
 | | Recommended |
@@ -354,6 +355,22 @@ A Pi can be the timing computer or the backup computer ([Event-day backup](event
 
 ## Optional: a read-only system
 `sudo raspi-config` → Performance → Overlay file system makes the SD card read-only, so pulling the power can never damage the system. **Everything written is then lost at reboot, including AXti.me's data**, so only do this with the data on a separate drive: put it on a USB SSD mounted at `/var/lib/axtime` before turning the overlay on.
+
+## Running a branch from source (for developers)
+To try a branch or pull request that hasn't been released yet, set the Pi up from source instead of a release. This installs Git and Node.js (into `~/.local`), clones RM into `~/axtime-rm` and installs its packages:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AXtime/axtime-rm/main/scripts/dev-setup.sh | sh -s -- --branch <branch-name>
+```
+
+Use `--pr <number>` for a pull request, or leave both out for `main`. Then sign out and back in (or run `export PATH="$HOME/.local/bin:$PATH"`), and build and start it so phones and laptops can reach it:
+
+```bash
+cd ~/axtime-rm
+npm run build && npm start
+```
+
+It answers on `http://<pi-name>.local:5181`, with its data in `~/axtime-rm/data`. Run the same `curl` command again to switch to another branch or pick up new commits. It needs the 64-bit system (step 1 of the [Quick start](#quick-start)), and it is separate from an installed service: stop the service first (`sudo systemctl stop axtime`) if both would use port 5181.
 
 ## Tips
 - Keep a spare SD card with the same setup in the timing box.
