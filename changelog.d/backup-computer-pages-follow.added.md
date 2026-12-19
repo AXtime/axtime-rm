@@ -1,1 +1,0 @@
-Backup computer: after a takeover, open pages move to the computer that took over by themselves, still signed in, and say "Switched to the backup computer". PIN cards and the photo upload sign also show the `axtime.local` address, which always reaches the main computer (P12.9b).
