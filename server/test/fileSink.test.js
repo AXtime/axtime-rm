@@ -35,6 +35,23 @@ test('fileSink passes on an error opening the file', async () => {
   );
 });
 
+test('fileSink destroyed during a write closes the file only after that write, without throwing', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'axtime-sink-'));
+  try {
+    const sink = fileSink(path.join(dir, 'out.bin'));
+    // Once the first write is back, the file is open.
+    await new Promise((resolve) => sink.write(Buffer.alloc(1), resolve));
+    const closed = new Promise((resolve) => sink.on('close', resolve));
+    sink.on('error', () => {});
+    sink.write(Buffer.alloc(4 * 1024 * 1024, 1));
+    sink.destroy(new Error('cancelled'));
+    await closed;
+    assert.equal(sink.destroyed, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Inside the single executable, fs.createWriteStream crashes on Node 26.14 ("h.writev is not a
 // function", see fileSink.js), and only a packaged build shows it. Keep it out of the server.
 test('server code writes files with fileSink, not fs.createWriteStream', () => {

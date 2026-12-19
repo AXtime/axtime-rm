@@ -17,6 +17,11 @@ import { Writable } from 'node:stream';
 export function fileSink(file) {
   /** @type {number | null} */
   let fd = null;
+  let writing = false;
+  let stopped = false;
+  /** Set by destroy while a write runs: it closes once that write has come back. @type {(() => void) | null} */
+  let closeWhenDone = null;
+
   return new Writable({
     construct(callback) {
       open(file, 'w', (err, opened) => {
@@ -26,12 +31,22 @@ export function fileSink(file) {
     },
     write(chunk, _encoding, callback) {
       const buffer = /** @type {Buffer} */ (chunk);
+      writing = true;
       /** @param {number} offset */
       const rest = (offset) => {
-        if (offset >= buffer.length) return callback();
-        write(/** @type {number} */ (fd), buffer, offset, buffer.length - offset, null, (err, n) =>
-          err ? callback(err) : rest(offset + n),
+        if (stopped || fd === null) return done(new Error('the file was closed'));
+        if (offset >= buffer.length) return done(null);
+        write(fd, buffer, offset, buffer.length - offset, null, (err, n) =>
+          err ? done(err) : rest(offset + n),
         );
+      };
+      /** @param {Error | null} err */
+      const done = (err) => {
+        writing = false;
+        const close = closeWhenDone;
+        closeWhenDone = null;
+        close?.();
+        callback(err);
       };
       rest(0);
     },
@@ -41,11 +56,15 @@ export function fileSink(file) {
       if (opened === null) return callback();
       close(opened, (err) => callback(err));
     },
+    // The descriptor is closed only once no write is using it: a number closed under a running
+    // write could be handed to the next file opened, which would then get these bytes.
     destroy(err, callback) {
+      stopped = true;
       const opened = fd;
       fd = null;
-      if (opened === null) return callback(err);
-      close(opened, () => callback(err));
+      const finish = () => (opened === null ? callback(err) : close(opened, () => callback(err)));
+      if (writing) closeWhenDone = finish;
+      else finish();
     },
   });
 }
