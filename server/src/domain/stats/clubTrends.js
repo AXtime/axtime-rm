@@ -4,7 +4,7 @@
 // a season against another, over the last 12 months or a season. Pure: the range comes from a
 // `today` argument, and the rows from the stats repo.
 
-import { median, nameKey } from './eventReport.js';
+import { driverKeys, median, nameKey } from './eventReport.js';
 
 /** First-timers from the last this many days have had no chance to come back yet. */
 export const COME_BACK_DAYS = 60;
@@ -139,9 +139,10 @@ const byDate = (list) => [...list].sort((a, b) => a.date.localeCompare(b.date) |
 const ratio = (n, d) => (d > 0 ? Math.round((n * 10) / d) / 10 : 0);
 
 /**
- * Drivers across the whole club: a member link, or a name for entries never linked. An unlinked
- * entry whose name matches a linked one at any event counts as that member (decision 3).
- * @param {readonly ClubEntry[]} entries
+ * Drivers across the whole club, for counting them once over many events: a member link, or a
+ * name for entries never linked. An unlinked entry whose name matches a linked one counts as that
+ * member (decision 3); when two members share the name, the one who entered first.
+ * @param {readonly ClubEntry[]} entries In date order.
  * @returns {(e: ClubEntry) => string}
  */
 function clubDriverKeys(entries) {
@@ -163,44 +164,85 @@ function clubDriverKeys(entries) {
 }
 
 /**
+ * Each event's first-timers by the event page's own rule (eventReport `people`), so both pages
+ * name the same drivers: a linked entry is new when its member and its name (unlinked) have no
+ * earlier entry; an unlinked one when its name has none. Every entry counts as having been there,
+ * no-shows too, as on the event page.
+ * @param {readonly ClubEvent[]} dated
+ * @param {Map<number, ClubEntry[]>} entriesOf
+ * @returns {Map<number, ClubEntry[]>} One entry per new driver.
+ */
+function firstTimersByEvent(dated, entriesOf) {
+  /** @type {Set<number>} */
+  const members = new Set();
+  /** @type {Set<string>} */
+  const names = new Set();
+  /** @type {Set<string>} */
+  const unlinkedNames = new Set();
+  /** @type {Map<number, ClubEntry[]>} */
+  const out = new Map();
+  for (const ev of dated) {
+    const list = entriesOf.get(ev.id) ?? [];
+    const keyOf = driverKeys(list);
+    /** @type {Set<string>} */
+    const seen = new Set();
+    /** @param {ClubEntry} e */
+    const isNew = (e) =>
+      e.memberId != null
+        ? !members.has(e.memberId) && !unlinkedNames.has(nameKey(e))
+        : !names.has(nameKey(e));
+    out.set(
+      ev.id,
+      list.filter((e) => {
+        const key = keyOf(e);
+        if (seen.has(key) || !isNew(e)) return false;
+        seen.add(key);
+        return true;
+      }),
+    );
+    for (const e of list) {
+      names.add(nameKey(e));
+      if (e.memberId != null) members.add(e.memberId);
+      else unlinkedNames.add(nameKey(e));
+    }
+  }
+  return out;
+}
+
+/**
  * The club stats page.
  * @param {{ today: string, query: RangeQuery, events: readonly ClubEvent[],
  *   entries: readonly ClubEntry[] }} input
  */
 export function clubTrends({ today, query, events, entries }) {
   const range = rangeOf(today, query);
-  const keyOf = clubDriverKeys(entries);
   const dated = byDate(events);
   /** @type {Map<number, ClubEvent>} */
   const eventById = new Map(dated.map((e) => [e.id, e]));
+  /** @type {Map<number, number>} Position in date order. */
+  const position = new Map(dated.map((e, i) => [e.id, i]));
+  const inOrder = entries
+    .filter((e) => eventById.has(e.eventId))
+    .sort(
+      (a, b) =>
+        /** @type {number} */ (position.get(a.eventId)) -
+          /** @type {number} */ (position.get(b.eventId)) || a.id - b.id,
+    );
+  const keyOf = clubDriverKeys(inOrder);
   /** @type {Map<number, ClubEntry[]>} */
   const entriesOf = new Map();
-  for (const e of entries) {
-    if (!eventById.has(e.eventId)) continue;
+  for (const e of inOrder) {
     const list = entriesOf.get(e.eventId) ?? [];
     list.push(e);
     entriesOf.set(e.eventId, list);
   }
-  // Each driver's events in date order, from the club's whole history (any event they entered,
-  // as the event page counts first-timers), so a first-timer is the same on both pages.
-  /** @type {Map<string, number[]>} */
-  const eventsOfDriver = new Map();
-  for (const ev of dated) {
-    for (const e of entriesOf.get(ev.id) ?? []) {
-      const list = eventsOfDriver.get(keyOf(e)) ?? [];
-      if (list.at(-1) !== ev.id) list.push(ev.id);
-      eventsOfDriver.set(keyOf(e), list);
-    }
-  }
-  const firstEventOf = (/** @type {string} */ key) => eventsOfDriver.get(key)?.[0];
-  /** @type {Map<number, number>} Position in date order. */
-  const position = new Map(dated.map((e, i) => [e.id, i]));
+  const newAt = firstTimersByEvent(dated, entriesOf);
 
   /** @param {(e: ClubEvent) => boolean} has */
   const section = (has) => {
     const list = dated.filter(has);
     const rows = list.map((ev, i) =>
-      eventRow(ev, i + 1, entriesOf.get(ev.id) ?? [], keyOf, firstEventOf),
+      eventRow(ev, i + 1, entriesOf.get(ev.id) ?? [], keyOf, newAt.get(ev.id)?.length ?? 0),
     );
     return { list, rows, totals: totalsOf(rows, list, entriesOf, keyOf) };
   };
@@ -209,34 +251,38 @@ export function clubTrends({ today, query, events, entries }) {
   const inRange = main.list;
   const rangeEntries = inRange.flatMap((ev) => entriesOf.get(ev.id) ?? []);
 
-  // Came back: of the range's first-timers, those with an entry at a later event (any later
-  // event, even past the range). Those from the last COME_BACK_DAYS before today haven't had
-  // the chance yet, so they are left out of the count.
-  const cutoff = addDays(today, -COME_BACK_DAYS);
-  /** @type {Set<string>} */
-  const firstTimers = new Set();
-  for (const ev of inRange) {
-    for (const e of entriesOf.get(ev.id) ?? []) {
-      if (firstEventOf(keyOf(e)) === ev.id) firstTimers.add(keyOf(e));
-    }
+  // The events each driver drove at (a finished run), in date order.
+  /** @type {Map<string, number[]>} */
+  const droveAt = new Map();
+  for (const e of inOrder) {
+    if (!e.ran) continue;
+    const list = droveAt.get(keyOf(e)) ?? [];
+    if (list.at(-1) !== e.eventId) list.push(e.eventId);
+    droveAt.set(keyOf(e), list);
   }
-  const counted = [...firstTimers].filter((key) => {
-    const first = eventById.get(/** @type {number} */ (firstEventOf(key)));
-    return first !== undefined && first.date <= cutoff;
-  });
-  const cameBack = counted.filter((key) => {
-    const list = /** @type {number[]} */ (eventsOfDriver.get(key));
-    const first = /** @type {number} */ (position.get(list[0]));
-    return list.some((id) => {
+
+  // Came back: of the range's first-timers, those who drove at a later event (any later event,
+  // even past the range). Those from the last COME_BACK_DAYS before today haven't had the chance
+  // yet, so they are left out of the count.
+  const cutoff = addDays(today, -COME_BACK_DAYS);
+  const firstTimers = inRange.flatMap((ev) =>
+    (newAt.get(ev.id) ?? []).map((e) => ({ key: keyOf(e), at: ev })),
+  );
+  const counted = firstTimers.filter((f) => f.at.date <= cutoff);
+  const cameBack = counted.filter((f) => {
+    const first = /** @type {number} */ (position.get(f.at.id));
+    return (droveAt.get(f.key) ?? []).some((id) => {
       const ev = /** @type {ClubEvent} */ (eventById.get(id));
-      return (position.get(id) ?? -1) > first && ev.hasRuns && ev.date <= today;
+      return /** @type {number} */ (position.get(id)) > first && ev.date <= today;
     });
   });
 
-  // Events attended in the range, per driver (an event counts once however many cars).
+  // Events driven at in the range, per driver (an event counts once however many cars); a
+  // registration with no runs isn't attending.
   /** @type {Map<string, Set<number>>} */
   const attended = new Map();
   for (const e of rangeEntries) {
+    if (!e.ran) continue;
     const set = attended.get(keyOf(e)) ?? new Set();
     set.add(e.eventId);
     attended.set(keyOf(e), set);
@@ -255,7 +301,7 @@ export function clubTrends({ today, query, events, entries }) {
     totals: main.totals,
     events: main.rows,
     retention: {
-      firstTimers: firstTimers.size,
+      firstTimers: firstTimers.length,
       counted: counted.length,
       cameBack: cameBack.length,
       cutoff,
@@ -287,9 +333,9 @@ function compareSeason(year, section) {
  * @param {number} number Its place in the range, from 1 (the compare chart lines events up).
  * @param {readonly ClubEntry[]} list
  * @param {(e: ClubEntry) => string} keyOf
- * @param {(key: string) => number | undefined} firstEventOf
+ * @param {number} firstTimers
  */
-function eventRow(ev, number, list, keyOf, firstEventOf) {
+function eventRow(ev, number, list, keyOf, firstTimers) {
   const drivers = new Set(list.map(keyOf));
   const s = ev.summary;
   const ttodEntry = s?.ttod ? list.find((e) => e.id === s.ttod?.participantId) : undefined;
@@ -305,7 +351,7 @@ function eventRow(ev, number, list, keyOf, firstEventOf) {
     drivers: drivers.size,
     showedUp: showed,
     noRuns: list.length - showed,
-    firstTimers: [...drivers].filter((key) => firstEventOf(key) === ev.id).length,
+    firstTimers,
     runs: s?.runs ?? 0,
     driverRuns: s?.driverRuns ?? 0,
     cones: s?.cones ?? 0,

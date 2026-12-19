@@ -36,8 +36,8 @@ export function createStatsService({ db }) {
   const summaries = new Map();
 
   /**
-   * Whole club pages, kept while nothing they read has changed: every event's data_rev, the
-   * member links, today and the query. A few kept at a time, the newest last.
+   * Whole club pages, kept while nothing they read has changed: every event's data_rev (which
+   * moves with member links too, migration 030), names and sites, today and the query. A few kept at a time, the newest last.
    * @type {Map<string, ReturnType<typeof clubTrends>>}
    */
   const pages = new Map();
@@ -118,7 +118,6 @@ export function createStatsService({ db }) {
         clubId,
         today,
         query,
-        stats.clubLinks(clubId),
         events.map((e) => [e.id, e.dataRev, e.maxRunsPerDriver, e.hasRuns, e.date, e.seasonYear]),
         // Names and sites show on the page but don't move data_rev.
         events.map((e) => [e.name, e.location, e.courseDesigner]),

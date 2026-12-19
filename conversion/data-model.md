@@ -388,5 +388,8 @@ Recreates `sync_participants_update` with the combined columns of migration 015,
 ## Migration 029 — participant name index (Phase 18, P18.1)
 An index on `lower(trim(first_name)) || '|' || lower(trim(last_name))` of `participants`, so the stats pages find a club's earlier entries of a driver with no member link by name (case and outer spaces ignored) without reading every entry the club ever had. No table changes.
 
+## Migration 030 — member links move the data counter (Phase 18, P18.3)
+`participants_rev_update` (007, 022, 023) also fires on `member_id`, so linking an entry to a member, or unlinking it, moves the event's `data_rev`. The club stats page caches its numbers until a `data_rev` moves, and counts drivers by member link. No table changes.
+
 ## Sizing
 A busy club season is about 15 events × 150 drivers × 8 runs, which is 18,000 runs a year. Ten years is under 200,000 rows in `runs`, a database of tens of MB. SQLite handles this trivially, and re-ranking one event (≤ 300 participants, ≤ 3,000 runs) takes single-digit milliseconds.

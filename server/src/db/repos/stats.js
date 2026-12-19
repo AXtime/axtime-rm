@@ -255,23 +255,6 @@ export function statsRepo(db) {
     },
 
     /**
-     * A cheap fingerprint of which entries are linked to which members at the club's events.
-     * data_rev doesn't move when an entry is linked to a member, and the club page counts
-     * drivers by those links, so its cache checks this too.
-     * @param {number} clubId
-     * @returns {string}
-     */
-    clubLinks(clubId) {
-      const row = db
-        .prepare(
-          `SELECT COUNT(p.member_id) AS linked, TOTAL(p.member_id * p.id) AS weight
-           FROM participants p JOIN events e ON e.id = p.event_id WHERE e.club_id = ?`,
-        )
-        .get(clubId);
-      return `${Number(row?.linked ?? 0)}:${Number(row?.weight ?? 0)}`;
-    },
-
-    /**
      * An event's finished runs, for the club page's run numbers (P18.3).
      * @param {number} eventId
      * @returns {import('../../domain/stats/eventReport.js').StatsRun[]}

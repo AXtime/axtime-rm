@@ -190,8 +190,9 @@ test('club trends: came back, leaving out the last 60 days', () => {
 test('club trends: events attended, classes against before, sites, top drivers', () => {
   const { events, entries } = season();
   const t = clubTrends({ today: '2026-12-19', query: { kind: '12m' }, events, entries });
+  // No Show registered but never drove, so isn't counted as attending.
   assert.deepEqual(t.attendance, [
-    { label: '1', drivers: 3 },
+    { label: '1', drivers: 2 },
     { label: '2–3', drivers: 2 },
     { label: '4–6', drivers: 0 },
     { label: '7+', drivers: 0 },
@@ -243,6 +244,42 @@ test('club trends: a season against another, and an empty one', () => {
   assert.deepEqual(
     [empty.compare?.totals.events, empty.compare?.totals.averageEntries, empty.compare?.events],
     [0, 0, []],
+  );
+});
+
+test('club trends: a registration with no runs is not coming back or attending', () => {
+  nextId = 1;
+  const events = [ev(1, '2026-03-01'), ev(2, '2026-05-01'), ev(3, '2026-06-01')];
+  const entries = [
+    en(1, 'Try Once'),
+    en(2, 'Try Once', { ran: false }), // signed up again, never came
+    en(1, 'Came Twice'),
+    en(3, 'Came Twice'),
+  ];
+  const t = clubTrends({ today: '2026-12-19', query: { kind: '12m' }, events, entries });
+  assert.deepEqual([t.retention.counted, t.retention.cameBack], [2, 1]);
+  assert.deepEqual(t.topDrivers, [
+    { name: 'Came Twice', events: 2 },
+    { name: 'Try Once', events: 1 },
+  ]);
+});
+
+test('club trends: first-timers match the event page when two members share a name', () => {
+  nextId = 1;
+  const events = [ev(1, '2026-03-01'), ev(2, '2026-04-01'), ev(3, '2026-05-01')];
+  // Member 2 pre-registered early (a lower entry id) for the last event; member 1 raced first.
+  const pre = en(3, 'John Smith', { memberId: 2 });
+  const entries = [
+    pre,
+    en(1, 'John Smith', { memberId: 1 }),
+    en(2, 'John Smith'), // walk-up, never linked
+  ];
+  const t = clubTrends({ today: '2026-12-19', query: { kind: '12m' }, events, entries });
+  // Event page: event 1 has a new member; event 2's unlinked John Smith was seen (by name); event
+  // 3's member 2 has an earlier unlinked John Smith, so isn't new either.
+  assert.deepEqual(
+    t.events.map((r) => r.firstTimers),
+    [1, 0, 0],
   );
 });
 
