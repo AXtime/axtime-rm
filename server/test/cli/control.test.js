@@ -360,3 +360,45 @@ test('windows restart waits for the old copy to end before running the task agai
   assert.equal(await runControl('restart', win.io, win.deps), 0);
   assert.equal(win.out[0], 'AXti.me is running again.');
 });
+
+test('status and stop while the service is stopped but a hand-started copy answers', async () => {
+  const pi = aComputer({ running: false, answers: () => true });
+  assert.equal(await runControl('status', pi.io, pi.deps), 3);
+  assert.match(
+    pi.out.join('\n'),
+    /answers on port 5181 \(version 3.0.0-alpha.9\), but not the service/,
+  );
+  assert.equal(await runControl('stop', pi.io, pi.deps), 1);
+  assert.match(pi.err.join('\n'), /still answers on port 5181/);
+  assert.deepEqual(pi.ran, []);
+});
+
+test('windows restart gives up when the old copy never ends', async () => {
+  const win = aComputer({ machine: { platform: 'win32' } });
+  const realExec = win.deps.exec;
+  win.deps.exec = (cmd, args) =>
+    cmd === 'powershell.exe'
+      ? { status: 0, stdout: 'Running\r\n', stderr: '' }
+      : realExec(cmd, args);
+  assert.equal(await runControl('restart', win.io, win.deps), 1);
+  assert.match(win.err.join('\n'), /didn’t end within 15 seconds/);
+  assert.ok(!win.ran.some((line) => line.includes('/Run')));
+});
+
+test('restart doesn’t take the old server’s answer for the new one', async () => {
+  const pi = aComputer();
+  // systemctl restart "returns" but the old server (60 s old) keeps answering for 3 s.
+  const realExec = pi.deps.exec;
+  pi.deps.exec = (cmd, args) => {
+    const r = realExec(cmd, args);
+    if (args[0] === 'restart') pi.state.startedAt = -60_000;
+    return r;
+  };
+  const realSleep = pi.deps.sleep;
+  pi.deps.sleep = async (ms) => {
+    await realSleep(ms);
+    if (pi.state.now === 3000) pi.state.startedAt = 3000;
+  };
+  assert.equal(await runControl('restart', pi.io, pi.deps), 0);
+  assert.equal(pi.state.now, 3000);
+});

@@ -254,6 +254,11 @@ function openAt(deps, config) {
   return lines;
 }
 
+/** @param {{ port: number }} config */
+function stillAnswers(config) {
+  return `The service is stopped, but something still answers on port ${config.port}: perhaps a copy started by hand (Ctrl+C in its window stops it).`;
+}
+
 /** @param {Machine} machine */
 function afterStop(machine) {
   if (machine.platform === 'linux') {
@@ -305,6 +310,13 @@ export async function runControl(command, io, deps) {
         `(Its settings can only be read with sudo, so this assumes port ${config.port}. Changed the port or name? Run: sudo axtime status)`,
       );
     }
+    if (answer && before.state !== 'running') {
+      // 0 means the service runs: an answer while it doesn't comes from something else.
+      io.out(
+        `Something answers on port ${config.port} (version ${answer.version}), but not the service: perhaps a copy started by hand.`,
+      );
+      return 3;
+    }
     if (answer) {
       io.out(`Version: ${answer.version}`);
       for (const line of openAt(deps, config)) io.out(line);
@@ -325,10 +337,16 @@ export async function runControl(command, io, deps) {
     return 0;
   }
   if (command === 'stop' && before.state === 'stopped') {
+    if (await health(deps, config)) {
+      io.err(stillAnswers(config));
+      return 1;
+    }
     io.out('AXti.me is already stopped.');
     return 0;
   }
 
+  // What answers before a restart: the old server, to tell apart from the new one below.
+  const old = command === 'restart' ? await health(deps, config) : null;
   const startedAt = deps.clock();
   for (const [cmd, ...args] of controlSteps(machine, command, before.state)) {
     const done = deps.exec(cmd, args);
@@ -340,17 +358,23 @@ export async function runControl(command, io, deps) {
     }
     // The task runs one copy at a time (IgnoreNew): a Run while the old one is still exiting
     // would be ignored, and the restart left to the every-minute trigger.
-    if (cmd === 'schtasks' && args[0] === '/End') {
-      await waitUntil(deps, async () => serviceState(deps).state !== 'running', 15_000);
+    if (cmd === 'schtasks' && args[0] === '/End' && command === 'restart') {
+      const ended = await waitUntil(
+        deps,
+        async () => serviceState(deps).state !== 'running',
+        15_000,
+      );
+      if (!ended) {
+        io.err('The running AXti.me didn’t end within 15 seconds, so it wasn’t started again.');
+        return 1;
+      }
     }
   }
 
   if (command === 'stop') {
     const gone = await waitUntil(deps, async () => !(await health(deps, config)), 20_000);
     if (!gone) {
-      io.err(
-        `The service is stopped, but something still answers on port ${config.port}: perhaps a copy started by hand (Ctrl+C in its window stops it).`,
-      );
+      io.err(stillAnswers(config));
       return 1;
     }
     io.out('AXti.me is stopped.');
@@ -358,13 +382,22 @@ export async function runControl(command, io, deps) {
     return 0;
   }
 
-  // A restart must be answered by the new server, not the old one on its way out.
+  // A restart must be answered by the new server, not the old one on its way out. Uptime is
+  // whole seconds rounded down, so a server under elapsed + 1 s is new only when the old one was
+  // at least 2 s old. One younger than that (a restart right after a start) can't be told apart;
+  // then the service managers vouch: systemctl restart and launchctl kickstart -k end the old
+  // one before they return, and on Windows the task was seen to end above.
+  let sawDown = false;
   const fresh = await waitUntil(
     deps,
     async () => {
       const answer = await health(deps, config);
-      if (!answer) return false;
-      return command === 'start' || answer.uptimeSec * 1000 <= deps.clock() - startedAt + 1000;
+      if (!answer) {
+        sawDown = true;
+        return false;
+      }
+      if (command === 'start' || !old || old.uptimeSec < 2 || sawDown) return true;
+      return answer.uptimeSec * 1000 < deps.clock() - startedAt + 1000;
     },
     deps.waitMs ?? 60_000,
   );
