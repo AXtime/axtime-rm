@@ -192,6 +192,7 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 
 ### P18.8 — Docs
 - Guide `docs/stats.md` (what each number means, how no-shows and first-timers are counted, the printable report, the public slice), in the docs site sidebar and `docs/README.md`; `docs/features.md` and `feature-parity.md` rows; changelog entries per chunk.
+- **As built (2026-12-19):** `docs/stats.md` (Running events in the docs site sidebar and `docs/README.md`), linked from `docs/features.md` Event stats; feature-parity EA-19 now Done (run counts on the Stats page). Changelog entries went in with each chunk (`changelog.d/270-*.md`).
 
 **Done when:** an admin can open any event's stats during the day and see them follow the runs within seconds, the club page shows 12 months or two seasons of trends from RM 3 and imported RM 2.x events, both fit the Pi speed budget, a printable report goes to the board without names, and scoring, golden tests and timing are untouched.
 
