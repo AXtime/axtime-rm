@@ -248,6 +248,10 @@ export function timingRouter({ db, timing }) {
   router.post('/runs/:id/timer-gap', onRun('timing.manage'), (req, res) => {
     const body = parseBody(TimerGapSchema, req.body);
     const run = runOf(req);
+    // Only a car the notice lists: this is not a way to time or rerun any queued car.
+    if (!gaps.get(run.eventId)?.cars.some((car) => car.runId === run.id)) {
+      throw new HttpError('conflict', 'That car is not on the timer check list.');
+    }
     /** @type {Record<string, unknown>} */
     let result = { ok: true };
     if (body.action === 'time') {

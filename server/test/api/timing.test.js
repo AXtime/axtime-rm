@@ -274,7 +274,8 @@ test('left course: a DNF for the car, and its start comes off course', async (t)
 
 test('timer gap: the cars to check, a time or a rerun takes the start off course', async (t) => {
   const { url, db, event, loginAs, keeper, queue } = await setup(t);
-  const [first, second] = await queue('1', '2');
+  aParticipant(db, event.id, { carNumber: '3' });
+  const [first, second, third] = await queue('1', '2', '3');
   const gapPath = `/events/${event.id}/timer-gap`;
   assert.deepEqual((await keeper.get(gapPath)).body, { gap: null });
   assert.equal((await keeper.post(`/events/${event.id}/start`, { stamp: '100000' })).status, 200);
@@ -294,6 +295,10 @@ test('timer gap: the cars to check, a time or a rerun takes the start off course
     ],
   );
 
+  // A queued car the notice doesn't list can't be timed or rerun here.
+  const outside = await keeper.post(`/runs/${third}/timer-gap`, { action: 'rerun' });
+  assert.equal(outside.status, 409);
+  assert.equal((await keeper.get(`/runs/${third}`)).body.run.penalty, '');
   assert.equal((await keeper.post(`/runs/${first}/timer-gap`, { action: 'time' })).status, 400);
   const timed = await keeper.post(`/runs/${first}/timer-gap`, { action: 'time', rawMs: 46123 });
   assert.equal(timed.status, 200, JSON.stringify(timed.body));
