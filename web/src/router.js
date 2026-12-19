@@ -274,6 +274,12 @@ export const routes = [
     meta: { layout: 'operator', title: 'Raw times', permission: 'timing.manage' },
   },
   {
+    path: '/c/:clubShort/stats',
+    name: 'club-stats',
+    component: () => import('./views/club/ClubStatsView.vue'),
+    meta: { layout: 'admin', title: 'Club stats', permission: 'stats.view' },
+  },
+  {
     path: '/c/:clubShort/events/:id(\\d+)/stats',
     name: 'event-stats',
     component: () => import('./views/club/EventStatsView.vue'),

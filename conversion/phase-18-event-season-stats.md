@@ -160,6 +160,10 @@ A club setting **Share event stats on live.axti.me** (off by default, decision 5
 ### P18.4 — Club Stats page
 - `views/club/ClubStatsView.vue`, club nav item, range picker (12 months, season, compare), `LineChart`, sections above, click-through to event stats.
 - **Tests:** Playwright smoke on the demo club: Stats shows the demo season's events, Compare seasons shows two columns; a Time Keeper can't open it.
+- **As built (2026-12-19):** `views/club/ClubStatsView.vue` (route `/c/:club/stats`, admin layout), `components/charts/LineChart.vue` (in the UI kit), `web/src/clubStats.js` (range in the address, words), `getClubStats` in `api/stats.js`; **Stats** in the club navigation after Seasons. Differences from the plan above:
+  - The range lives in the address (`?season=2026`, `?season=2026&compare=2025`), so a link or a reload opens the same view; the Season and Compare chips show only when the club has one or two seasons with runs.
+  - The e2e test makes its own seasons and events through the API instead of using the demo club (the demo club's data is the next chunk), and checks a Time Keeper is refused.
+  - The second line of the compare chart is dashed and muted, with a legend, so the two seasons differ by more than color.
 
 ### P18.5 — Demo data that tells a story
 - Check that the demo club (`domain/demo.js`) gives trends worth showing: a season of events with first-timers who come back or don't, a class that grows, two sites with different runs per hour, a no-show or two per event. Adjust the generator (seeded, so the e2e numbers stay fixed) where it doesn't.

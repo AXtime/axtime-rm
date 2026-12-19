@@ -9,3 +9,20 @@ import { get } from './client.js';
  * @returns {Promise<EventStats>}
  */
 export const getEventStats = (eventId) => get(`/events/${eventId}/stats`);
+
+/** @typedef {ReturnType<typeof import('../../../server/src/domain/stats/clubTrends.js').clubTrends>} ClubStats */
+
+/**
+ * The club stats page (phase-18 P18.3): the last 12 months, a season, or a season against
+ * another. Club and event admins only (`stats.view`).
+ * @param {number} clubId
+ * @param {{ season?: number | null, compare?: number | null }} [range] No season: last 12 months.
+ * @returns {Promise<ClubStats>}
+ */
+export function getClubStats(clubId, { season = null, compare = null } = {}) {
+  const query = new URLSearchParams();
+  if (season != null) query.set('season', String(season));
+  if (season != null && compare != null) query.set('compare', String(compare));
+  const text = query.toString();
+  return get(`/clubs/${clubId}/stats${text ? `?${text}` : ''}`);
+}
