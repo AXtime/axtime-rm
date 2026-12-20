@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import {
+  browseServices,
   mdnsAnswer,
   SERVICE_TYPE,
   serviceInstanceName,
@@ -159,7 +160,10 @@ function fakeMdns() {
   const mdns = Object.assign(new EventEmitter(), {
     /** @type {unknown[][]} */
     sent: [],
+    /** @type {unknown[]} */
+    queries: [],
     destroyed: false,
+    query: (/** @type {unknown} */ q) => mdns.queries.push(q),
     respond: (/** @type {unknown[]} */ ...args) => mdns.sent.push(args),
     destroy: () => {
       mdns.destroyed = true;
@@ -255,7 +259,7 @@ test('servicesIn finds AXti.me computers from browse answers, with their TXT val
     // The same answer twice counts once.
     { type: 'SRV', name, data: { target: 'pi-timing.local', port: 5181 } },
   ];
-  assert.deepEqual(servicesIn(records), [
+  assert.deepEqual(servicesIn([{ records }]), [
     {
       instance: 'Pi timing',
       address: '192.168.8.20',
@@ -264,6 +268,89 @@ test('servicesIn finds AXti.me computers from browse answers, with their TXT val
     },
   ]);
   assert.deepEqual(servicesIn([]), []);
+});
+
+test('servicesIn never mixes two computers that both call themselves axtime.local', () => {
+  /** @param {string} host @param {string} ip @param {string} iid */
+  const answer = (host, ip, iid) => {
+    const name = `AXtime RM on ${host}.${SERVICE_TYPE}`;
+    return {
+      from: ip,
+      records: [
+        { type: 'SRV', name, data: { target: 'axtime.local', port: 5181 } },
+        { type: 'TXT', name, data: [`iid=${iid}`] },
+        { type: 'A', name: 'axtime.local', data: ip },
+      ],
+    };
+  };
+  // The spare hears its own answer too; whichever arrives last, both are listed apart. Two Pis
+  // with the same host name keep their own TXT values.
+  for (const packets of [
+    [answer('raspberrypi', '192.168.8.30', 'spare'), answer('raspberrypi', '192.168.8.20', 'main')],
+    [answer('raspberrypi', '192.168.8.20', 'main'), answer('raspberrypi', '192.168.8.30', 'spare')],
+  ]) {
+    const found = servicesIn(packets).sort((x, y) => x.address.localeCompare(y.address));
+    assert.deepEqual(
+      found.map((f) => [f.address, f.txt.iid]),
+      [
+        ['192.168.8.20', 'main'],
+        ['192.168.8.30', 'spare'],
+      ],
+    );
+  }
+});
+
+test('servicesIn uses the address an answer came from when it has no A record', () => {
+  const name = `Laptop.${SERVICE_TYPE}`;
+  const records = [{ type: 'SRV', name, data: { target: 'laptop.local', port: 5181 } }];
+  assert.deepEqual(servicesIn([{ records, from: '10.42.0.5' }]), [
+    { instance: 'Laptop', address: '10.42.0.5', port: 5181, txt: {} },
+  ]);
+  assert.deepEqual(servicesIn([{ records, from: 'fe80::1' }]), []);
+});
+
+test('browseServices asks on every network, not only the one with the default route', async () => {
+  /** @type {Record<string, ReturnType<typeof fakeMdns>>} */
+  const opened = {};
+  const interfaces = () => ({
+    eth0: [{ address: '192.168.1.40', netmask: '255.255.255.0', family: 'IPv4', internal: false }],
+    wlan0: [{ address: '192.168.8.30', netmask: '255.255.255.0', family: 'IPv4', internal: false }],
+    broken: [{ address: '10.0.0.9', netmask: '255.0.0.0', family: 'IPv4', internal: false }],
+  });
+  const pending = browseServices({
+    timeoutMs: 20,
+    interfaces: /** @type {any} */ (interfaces),
+    create: async (ip) => {
+      if (ip === '10.0.0.9') throw new Error('EADDRNOTAVAIL');
+      opened[ip] = fakeMdns();
+      return /** @type {any} */ (opened[ip]);
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(Object.keys(opened).sort(), ['192.168.1.40', '192.168.8.30']);
+  for (const mdns of Object.values(opened)) {
+    assert.deepEqual(mdns.queries, [{ questions: [{ name: SERVICE_TYPE, type: 'PTR' }] }]);
+  }
+  // The main computer answers on the event Wi-Fi only.
+  const name = `AXtime RM on laptop.${SERVICE_TYPE}`;
+  opened['192.168.8.30'].emit(
+    'response',
+    {
+      answers: [{ type: 'PTR', name: SERVICE_TYPE, data: name }],
+      additionals: [
+        { type: 'SRV', name, data: { target: 'axtime.local', port: 5181 } },
+        { type: 'A', name: 'axtime.local', data: '192.168.8.20' },
+      ],
+    },
+    { address: '192.168.8.20', port: 5353 },
+  );
+  const found = await pending;
+  assert.deepEqual(
+    found.map((f) => f.address),
+    ['192.168.8.20'],
+  );
+  assert.ok(Object.values(opened).every((m) => m.destroyed));
+  assert.deepEqual(await browseServices({ interfaces: () => ({}) }), []);
 });
 
 test('startMdns update: the backup computer gives up axtime.local with a goodbye and announces its role', async () => {

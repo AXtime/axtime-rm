@@ -18,13 +18,26 @@ Plug a good USB stick into the timing computer, then on **Server settings → Ba
 A red bar on every race-day screen says when the stick is pulled out, full or behind. Leave it alone until the event ends, then **Stop and remove safely**.
 
 ## Set up a backup computer
-You need a second computer with AXti.me on it (any laptop or a Raspberry Pi, see [Quick start](quick-start.md) or the [Raspberry Pi guide](raspberry-pi.md)), on the same Wi-Fi as the timing computer. It doesn't need a timer cable until it takes over.
+You need a second computer (any laptop or a Raspberry Pi) on the same Wi-Fi as the timing computer. It doesn't need a timer cable until it takes over.
 
-1. **On the spare:** start AXti.me and open its page. On the setup page, under the setup form, choose **Be the backup computer**. It lists the AXti.me computers on the Wi-Fi; pick the timing computer (or type its address if it isn't listed).
+### Start AXti.me on the spare
+The backup computer runs the same AXti.me program as the timing computer. There is no separate backup program, command or setting to start: a new install becomes the backup computer when you choose **Be the backup computer** on its setup page, and from then on, every time AXti.me starts there, it carries on as the backup computer by itself.
+
+So start it the way you would start AXti.me on any computer, but **don't fill in the setup wizard**:
+
+- **Raspberry Pi:** follow the [Raspberry Pi quick start](raspberry-pi.md#quick-start) to the end of step 8 (`sudo ./axtime install-service`), and stop there: step 9's setup wizard is where you choose **Be the backup computer** instead. `axtime status` prints the Pi's address.
+- **Laptop:** download it as in the [Quick start](quick-start.md) and install it as a service ([step 5 there](quick-start.md#5-start-it-with-the-computer-optional)), or start it by hand (`./axtime`, or double-click `axtime.exe`).
+
+Install it as a service if you can. Then switching the spare on is all it takes on event morning: AXti.me starts with it, finds the timing computer again and catches up. Started by hand, it only copies while its window stays open, and someone has to remember to start it.
+
+Open the spare's page **by its number address** (`http://192.168…:5181`, printed when it starts), from the spare itself or another device on the Wi-Fi. Not `axtime.local`: until the spare is paired, the timing computer answers that name too, so it may open the timing computer's page instead.
+
+### Pair it
+1. **On the spare:** on the setup page, under the setup form, choose **Be the backup computer**. It lists the AXti.me computers on the Wi-Fi and looks again every few seconds; pick the timing computer (or type its address, shown on its event page, if it isn't listed).
 2. **On the timing computer:** a club admin, event admin or Time Keeper opens the live event's page (the install owner can also use **Server settings → Backups**) and chooses **Pair a backup computer**. It waits 10 minutes.
 3. **Both screens show a six-digit number.** If they are the same, press **They match** on each. If they differ, press **They don't match**: something else answered, so start again.
 
-That's all. The spare copies everything, then every change as it happens. It remembers the pair, so next time you only switch both on. Pair it once, at home or at a test day, not on the morning of an event.
+That's all. The spare copies everything, then every change as it happens. It remembers the pair, so next time you only switch both on (with AXti.me started on each, which a service does by itself). Pair it once, at home or at a test day, not on the morning of an event.
 
 A computer that already has data of its own (an old timing laptop) can be the backup computer too: on its **Backups** page choose **Make this the backup computer…** and type REPLACE. It keeps a backup of its own data first; see [Putting back the data of a replaced computer](#putting-back-the-data-of-a-replaced-computer).
 

@@ -76,6 +76,17 @@ function toInt(ip) {
 }
 
 /**
+ * Whether `remote` is on the network of one of this computer's addresses.
+ * @param {string} remote IPv4 address.
+ * @param {{ address: string, netmask: string }} own
+ */
+export function onNetwork(remote, own) {
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(remote)) return false;
+  const mask = toInt(own.netmask);
+  return (toInt(own.address) & mask) === (toInt(remote) & mask);
+}
+
+/**
  * The addresses on the same network as `remote` (the phone that asked), or all of them when none
  * is: so an mDNS answer names the address the phone can actually reach.
  * @param {string} remote
@@ -84,9 +95,6 @@ function toInt(ip) {
  */
 export function addressesFacing(remote, addresses) {
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(remote)) return addresses.map((a) => a.address);
-  const same = addresses.filter((a) => {
-    const mask = toInt(a.netmask);
-    return (toInt(a.address) & mask) === (toInt(remote) & mask);
-  });
+  const same = addresses.filter((a) => onNetwork(remote, a));
   return (same.length > 0 ? same : addresses).map((a) => a.address);
 }
