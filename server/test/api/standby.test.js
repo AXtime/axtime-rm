@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { oneEachComputer } from '../../src/api/standby.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { clubsRepo } from '../../src/db/repos/clubs.js';
 import { loadSecretKey, SECRET_KEY_FILE } from '../../src/integrations/secretBox.js';
@@ -446,3 +447,33 @@ test('make this the backup computer: a computer with data of its own, typed REPL
 function spareDirOf(server) {
   return path.dirname(server.running.photoFiles.root);
 }
+
+test('oneEachComputer lists a computer on two networks once, at the address on the best network', () => {
+  const networks = [
+    { address: '192.168.8.30', netmask: '255.255.255.0' }, // event Wi-Fi, best first
+    { address: '10.1.0.40', netmask: '255.255.0.0' }, // cable to the home router
+  ];
+  const info = { name: 'Timing laptop', installId: 'main' };
+  for (const order of [
+    ['http://10.1.0.20:5181', 'http://192.168.8.20:5181'],
+    ['http://192.168.8.20:5181', 'http://10.1.0.20:5181'],
+  ]) {
+    const found = oneEachComputer(
+      [
+        ...order.map((address) => ({ address, ...info })),
+        null, // didn't answer the probe
+        { address: 'http://192.168.8.30:5181', name: 'This Pi', installId: 'me' },
+        { address: 'http://172.20.0.5:5181', name: 'Other', installId: 'other' },
+      ],
+      'me',
+      networks,
+    );
+    assert.deepEqual(
+      found.map((c) => [c.installId, c.address]),
+      [
+        ['main', 'http://192.168.8.20:5181'],
+        ['other', 'http://172.20.0.5:5181'],
+      ],
+    );
+  }
+});

@@ -9,6 +9,7 @@ import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
 import { eventsRepo } from '../db/repos/events.js';
 import { usersRepo } from '../db/repos/users.js';
+import { lanAddresses, onNetwork } from '../lan.js';
 import { browseServices } from '../mdns.js';
 import { listPhotoFiles } from '../services/photoCopy.js';
 import { isStoredPhotoName } from '../services/photos.js';
@@ -37,6 +38,34 @@ import {
 } from './schemas/standby.js';
 import { NoBodySchema } from './schemas/timing.js';
 import { parseBody } from './validate.js';
+
+/**
+ * The AXti.me computers found on the network, each once, leaving out this one. A computer on two
+ * of this computer's networks (a cable to the home router and the event Wi-Fi) answers on both:
+ * it is listed at the address on this computer's best network (`lanAddresses` puts the likely
+ * Wi-Fi first), so the pair doesn't hang on a cable that stays at home. A backup computer finds
+ * its partner again anyway if the address stops working (P12.9c).
+ * @template {{ address: string, installId: string }} C
+ * @param {(C | null)[]} candidates
+ * @param {string} own This computer's install id.
+ * @param {{ address: string, netmask: string }[]} networks This computer's addresses, best first.
+ * @returns {C[]}
+ */
+export function oneEachComputer(candidates, own, networks) {
+  /** @param {string} address */
+  const closeness = (address) => {
+    const at = networks.findIndex((m) => onNetwork(new URL(address).hostname, m));
+    return at === -1 ? networks.length : at;
+  };
+  /** @type {Map<string, C>} */
+  const byInstall = new Map();
+  for (const c of candidates) {
+    if (!c || c.installId === own) continue;
+    const kept = byInstall.get(c.installId);
+    if (!kept || closeness(c.address) < closeness(kept.address)) byInstall.set(c.installId, c);
+  }
+  return [...byInstall.values()];
+}
 
 /** Why Take over isn't offered, in words. */
 const NOT_OFFERED = {
@@ -85,6 +114,8 @@ const NOT_OFFERED = {
  * @param {ReturnType<typeof import('../services/standby.js').createStandbyService>} deps.standby
  * @param {() => number} [deps.defaultPort]
  * @param {typeof browseServices} [deps.browse]
+ * @param {() => { address: string, netmask: string }[]} [deps.networks] This computer's network
+ *   addresses, best first (tests replace them).
  * @param {() => object | null} [deps.health] How the copy stream is doing (P12.7).
  * @param {() => boolean} [deps.unpairedByMain] The main computer says it isn't paired with this
  *   backup computer any more (it was unpaired while this one was off): it may unpair here.
@@ -96,6 +127,7 @@ export function standbyRouter({
   standby,
   defaultPort = () => 5181,
   browse = browseServices,
+  networks = () => lanAddresses(),
   health = () => null,
   unpairedByMain = () => false,
   takeOver,
@@ -291,8 +323,7 @@ export function standbyRouter({
         return info ? { address, ...info } : null;
       }),
     );
-    const own = standby.info().installId;
-    return candidates.filter((c) => c && c.installId !== own);
+    return oneEachComputer(candidates, standby.info().installId, networks());
   };
 
   // --- A computer with data of its own becomes the backup computer anyway (P12.9c) -----------
