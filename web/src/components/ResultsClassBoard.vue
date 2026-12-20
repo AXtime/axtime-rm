@@ -73,7 +73,7 @@ const rankOf = (g) =>
         <p class="hero-label">{{ top.label }}</p>
         <p class="hero-time">{{ top.text }}</p>
         <p v-if="top.driver" class="hero-who">
-          <strong>#{{ top.driver.carNumber }}</strong> {{ top.driver.firstName }} {{ top.driver.lastName }}
+          <strong class="car-number">#{{ top.driver.carNumber }}</strong> {{ top.driver.firstName }} {{ top.driver.lastName }}
           <span class="muted">{{ top.driver.className }}</span>
         </p>
       </div>
@@ -82,7 +82,7 @@ const rankOf = (g) =>
           <span class="muted small">{{ c.label }}</span>
           <span class="other-line">
             <span class="other-time">{{ c.text }}</span>
-            <span v-if="c.driver" class="small other-who">#{{ c.driver.carNumber }} {{ c.driver.firstName }} {{ c.driver.lastName }}
+            <span v-if="c.driver" class="small other-who"><span class="car-number">#{{ c.driver.carNumber }}</span> {{ c.driver.firstName }} {{ c.driver.lastName }}
               <span class="muted">{{ c.driver.className }}</span></span>
           </span>
         </li>

@@ -79,7 +79,7 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
       </button>
       <button class="who" type="button" :aria-expanded="open" @click="emit('toggle', driver.id)">
         <span class="name">
-          <strong>#{{ driver.carNumber }}</strong> {{ driver.firstName }} {{ driver.lastName }}
+          <strong class="car-number">#{{ driver.carNumber }}</strong> {{ driver.firstName }} {{ driver.lastName }}
         </span>
         <span class="muted small meta">
           {{ driver.className }}<template v-if="driver.isFun"> · FUN</template>

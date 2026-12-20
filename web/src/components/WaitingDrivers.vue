@@ -27,7 +27,7 @@ const emit = defineEmits(['star']);
         :aria-label="`${starred.has(p.carNumber) ? 'Unstar' : 'Star'} #${p.carNumber} ${p.firstName} ${p.lastName}`"
         @click="emit('star', p.carNumber)"
       ><Star :size="16" aria-hidden="true" :fill="starred.has(p.carNumber) ? 'currentColor' : 'none'" /></button>
-      <span><strong>#{{ p.carNumber }}</strong> {{ p.firstName }} {{ p.lastName }}</span>
+      <span><strong class="car-number">#{{ p.carNumber }}</strong> {{ p.firstName }} {{ p.lastName }}</span>
     </li>
   </ol>
 </template>

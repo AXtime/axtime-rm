@@ -68,7 +68,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
               aria-pressed="true"
               @click="emit('star', f.driver.carNumber)"
             ><Star :size="18" fill="currentColor" aria-hidden="true" /></button>
-            <h3><strong>#{{ f.driver.carNumber }}</strong> {{ f.driver.firstName }} {{ f.driver.lastName }}</h3>
+            <h3><strong class="car-number">#{{ f.driver.carNumber }}</strong> {{ f.driver.firstName }} {{ f.driver.lastName }}</h3>
             <span class="muted small">{{ f.group }}</span>
           </header>
           <dl class="follow-facts">
@@ -97,7 +97,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
         <li v-for="(f, i) in finishes" :key="f.run.id" :class="{ extra: i >= PHONE_FINISHES }">
           <span class="run-no muted">#{{ f.run.runNumber }}</span>
           <span class="finish-who">
-            <strong>#{{ f.driver.carNumber }}</strong> {{ f.driver.firstName }} {{ f.driver.lastName }}
+            <strong class="car-number">#{{ f.driver.carNumber }}</strong> {{ f.driver.firstName }} {{ f.driver.lastName }}
             <span class="muted small finish-note">{{ f.note }}<template v-if="f.move">
               <span class="move" :class="f.move > 0 ? 'up' : 'down'" aria-hidden="true"> {{ moveText(f.move) }}</span><span class="visually-hidden">, {{ moveWords(f.move) }}</span></template></span>
           </span>
@@ -118,7 +118,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
       <ul class="tops-list">
         <li v-for="c in cards" :key="c.key" :data-stat="c.key">
           <span class="muted small top-label">{{ c.label }}</span>
-          <span v-if="c.driver" class="small top-who">#{{ c.driver.carNumber }} {{ c.driver.firstName }} {{ c.driver.lastName }}</span>
+          <span v-if="c.driver" class="small top-who"><span class="car-number">#{{ c.driver.carNumber }}</span> {{ c.driver.firstName }} {{ c.driver.lastName }}</span>
           <span class="top-value">{{ c.text }}</span>
         </li>
       </ul>
@@ -352,5 +352,14 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
     position: sticky;
     top: var(--space-3);
   }
+}
+/* A best run looks the same as in the Table view's run columns. */
+.live-board :deep(.time-cell.best) {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-1);
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 var(--border-width) color-mix(in srgb, var(--color-accent) 60%, transparent);
+  color: var(--color-accent);
+  text-decoration: none;
 }
 </style>
