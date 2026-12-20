@@ -8,6 +8,7 @@
 import { ChevronDown, ChevronRight, Star } from '@lucide/vue';
 import { computed } from 'vue';
 import { bestRunId, bestText, gapText } from '../results.js';
+import { columnRuns } from '../resultsViews.js';
 import CarColor from './CarColor.vue';
 import RunGroupBadge from './RunGroupBadge.vue';
 import TimeCell from './TimeCell.vue';
@@ -49,7 +50,9 @@ const emit = defineEmits(['toggle', 'star']);
 
 const best = computed(() => bestRunId(props.runs, props.driver.bestMs));
 /** Empty columns after the driver's runs, so a driver with fewer runs still lines up. */
-const emptySlots = computed(() => Math.max(0, props.runSlots - props.runs.length));
+/** The runs shown in the row: in aligned columns, reruns are left out (columnRuns). */
+const inline = computed(() => (props.runSlots > 0 ? columnRuns(props.runs) : props.runs));
+const emptySlots = computed(() => Math.max(0, props.runSlots - inline.value.length));
 const placeLabel = computed(() => {
   const at = props.place ? `Place ${props.place}` : 'No place yet';
   if (props.move > 0) return `${at}, up ${props.move}`;
@@ -91,7 +94,7 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
       <!-- A glance at every run for sighted readers on a wide list; the opened list below is the
            accessible one, with links. -->
       <span v-if="inlineRuns" class="runs-inline" aria-hidden="true" :style="runSlots ? { '--run-slots': runSlots } : undefined">
-        <TimeCell v-for="r in runs" :key="r.id" :run="r" :best="r.id === best" />
+        <TimeCell v-for="r in inline" :key="r.id" :run="r" :best="r.id === best" />
         <span v-for="n in emptySlots" :key="`empty-${n}`" class="empty-slot">·</span>
       </span>
       <span class="best">

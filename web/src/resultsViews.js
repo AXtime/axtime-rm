@@ -25,14 +25,21 @@ export function viewOf(value) {
 }
 
 /**
- * How many run columns a list needs so every row's runs line up: the most runs any driver in it
- * has, at least one.
+ * The runs that go in the Run 1, Run 2… columns: every finished run but reruns, which don't use
+ * up a run and would push the real runs into the wrong column (the opened row still lists them).
+ * @param {readonly ResultRun[]} runs
+ */
+export const columnRuns = (runs) => runs.filter((r) => r.penalty !== 'rerun');
+
+/**
+ * How many run columns a list needs so every row's runs line up: the most runs (reruns left
+ * out) any driver in it has, at least one.
  * @param {readonly ResultItem[]} drivers
  * @param {ReadonlyMap<number, readonly ResultRun[]>} runs Finished runs by driver.
  */
 export function runSlots(drivers, runs) {
   let most = 1;
-  for (const p of drivers) most = Math.max(most, runs.get(p.id)?.length ?? 0);
+  for (const p of drivers) most = Math.max(most, columnRuns(runs.get(p.id) ?? []).length);
   return most;
 }
 
@@ -61,6 +68,7 @@ function classGroupSizes(list) {
  * @property {number} place Class place, 0 for none yet.
  * @property {number} size Drivers in the class group.
  * @property {number} bestMs The time the class ranks on (PAX when the group runs on PAX).
+ * @property {boolean} usesPax Whether that is a PAX time (the card says "Best PAX").
  * @property {ResultRun | null} lastRun
  * @property {boolean} lastIsBest
  * @property {string} gapNote "+0.212 to P10 · +2.265 to the lead", or what stands instead.
@@ -90,6 +98,7 @@ export function followCards(list, starred, runs) {
         place,
         size,
         bestMs: usesPax ? driver.bestPaxMs : driver.bestMs,
+        usesPax,
         lastRun,
         lastIsBest: lastRun !== null && lastRun.id === bestRunId(mine, driver.bestMs),
         gapNote: followGapNote(driver, place),

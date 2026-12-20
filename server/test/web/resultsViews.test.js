@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   classPlaces,
+  columnRuns,
   finishNote,
   followCards,
   latestFinishes,
@@ -77,6 +78,15 @@ test('runSlots: the most runs in the list, at least one', () => {
   assert.equal(runSlots([], runs), 1);
 });
 
+test('runSlots and columnRuns leave reruns out of the Run 1, Run 2… columns', () => {
+  const mine = [run(1), run(2, { penalty: 'rerun', totalMs: 0 }), run(3, { driverRunNumber: 2 })];
+  assert.deepEqual(
+    columnRuns(mine).map((r) => r.id),
+    [1, 3],
+  );
+  assert.equal(runSlots([driver(1)], new Map([[1, mine]])), 2);
+});
+
 test('followCards: starred drivers with class place, size, best, last run and gaps', () => {
   const list = [
     driver(1, { bestMs: 50000, rankClass: 1 }),
@@ -109,7 +119,9 @@ test('followCards: starred drivers with class place, size, best, last run and ga
 
 test('followCards: a class on PAX shows the PAX best', () => {
   const list = [driver(1, { paxClass: 'S', bestMs: 50000, bestPaxMs: 41000, rankClass: 1 })];
-  assert.equal(followCards(list, new Set(['1']), new Map())[0].bestMs, 41000);
+  const [card] = followCards(list, new Set(['1']), new Map());
+  assert.equal(card.bestMs, 41000);
+  assert.equal(card.usesPax, true);
 });
 
 test('latestFinishes: newest first, with what each run did', () => {

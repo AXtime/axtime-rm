@@ -77,7 +77,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
               <dd class="place">{{ f.place ? `P${f.place}` : '–' }}<span class="muted small"> of {{ f.size }}</span></dd>
             </div>
             <div>
-              <dt>Best</dt>
+              <dt>{{ f.usesPax ? 'Best PAX' : 'Best' }}</dt>
               <dd class="mono">{{ bestText(f.bestMs) }}</dd>
             </div>
             <div class="last">
