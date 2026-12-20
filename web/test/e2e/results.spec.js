@@ -201,6 +201,15 @@ test('live results: class, PAX and overall tabs, live updates, runs, search and 
       .getByRole('list', { name: 'Lime results' })
       .getByRole('button', { name: `Star #44 Drew ${last}` }),
   ).toBeVisible();
+  // A DNF is a run: the class shows as results with the DNF, not as names waiting to run.
+  await run('44', 52000);
+  const finished = (await (await api.get(`/api/v1/events/${event.id}/runs?status=F`)).json()).items;
+  const drewRun = finished.find((/** @type {any} */ r) => r.participantId === drew.id);
+  await api.patch(`/api/v1/runs/${drewRun.id}`, { data: { penalty: 'dnf' } });
+  await expect(lr.locator('ol.waiting-drivers[aria-label="Lime results"]')).toHaveCount(0);
+  await expect(
+    lr.getByRole('list', { name: 'Lime results' }).locator('li[data-car="44"]'),
+  ).toBeVisible();
 
   // The event page links here.
   await page.goto(base);

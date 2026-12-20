@@ -60,7 +60,8 @@ function go(step) {
 }
 
 /** @param {import('../results.js').ResultGroup} g */
-const placed = (g) => g.drivers.some((p) => p.bestMs > 0);
+// Any finished run (a DNF too) shows the class as results, not "No runs yet".
+const placed = (g) => g.drivers.some((p) => p.totalRuns > 0);
 /** @param {import('../results.js').ResultGroup} g */
 const rankOf = (g) =>
   props.groupRank === 'group' ? 'overall' : g.usesPax ? 'classPax' : 'class';

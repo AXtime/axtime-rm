@@ -141,7 +141,9 @@ const groups = computed(() => {
 });
 const flat = computed(() => (tab.value === 'pax' ? paxOrder(found.value) : overallOrder(found.value)));
 /** @param {{ drivers: import('../../results.js').ResultItem[] }} g */
-const hasTimes = (g) => g.drivers.some((p) => p.bestMs > 0);
+// Any finished run, DNFs and reruns included, puts a class in the results: only a class nobody
+// has run in yet is a list of names.
+const hasTimes = (g) => g.drivers.some((p) => p.totalRuns > 0);
 // The Classes view shows every class (a phone pages through them), so it ignores the class chips.
 // Classes with times first, so a card of names-only waiting classes doesn't lead the board.
 const boardGroups = computed(() => {
