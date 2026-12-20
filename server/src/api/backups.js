@@ -37,6 +37,9 @@ export function backupsRouter({ db, backups }) {
   // The Daily backup switch.
   router.put('/backups/daily', manage, (req, res) => {
     const { enabled } = parseBody(DailySchema, req.body);
+    if (db.readOnly) {
+      throw new HttpError('conflict', 'This is the backup computer: change it on the main one.');
+    }
     if (backups.daily().locked) {
       throw new HttpError(
         'conflict',

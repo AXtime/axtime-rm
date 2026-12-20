@@ -274,14 +274,18 @@ export async function startServer({
       // The change log (phase 12) keeps a day, and what the USB drive still needs for a week;
       // only an hour when there is no USB drive or backup computer to copy it.
       const usbKeep = usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY;
+      const copies = Number.isFinite(usbKeep) || standby.node().role !== 'single';
       const pruned =
         changeLogOf(openDb)?.prune({
           keepFromSeq: Math.min(usbKeep, replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY),
           limits: {
-            ...logLimitsFor({
-              copies: Number.isFinite(usbKeep) || standby.node().role !== 'single',
+            ...logLimitsFor({ copies }),
+            maxBytes: logCapFor({
+              // A container's memory limit, where there is one, not the host's.
+              totalMemBytes: Math.min(os.totalmem(), process.constrainedMemory() || Infinity),
+              freeDiskBytes: freeDisk(),
+              copies,
             }),
-            maxBytes: logCapFor({ totalMemBytes: os.totalmem(), freeDiskBytes: freeDisk() }),
           },
         }) ?? 0;
       if (pruned > 0) log.debug(`Removed ${pruned} old change log entries`);
@@ -410,6 +414,7 @@ export async function startServer({
     dataDir: config.dataDir,
     version: VERSION,
     log,
+    settings: machineSettingsRepo(openDb, install.id),
     dailyOverride: config.dailyBackups,
     // The timer must not feed the database while it is swapped.
     beforeSwap: async () => {

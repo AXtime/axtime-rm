@@ -352,6 +352,8 @@ function clubsIn(file) {
  *   hardware) before the database changes.
  * @param {(swapped: boolean) => Promise<void> | void} [deps.afterSwap] Resumes it; when
  *   `swapped`, first drops what other parts of the server keep in memory.
+ * @param {{ get: (key: string) => unknown, set: (key: string, value: unknown) => void }} [deps.settings]
+ *   Where the Daily backup switch is kept: this computer's own settings (machineSettingsRepo).
  * @param {boolean} [deps.dailyOverride] Set by the config (`AXTIME_DAILY_BACKUPS`, for a demo or
  *   test server): wins over the Daily backup switch, which then can't be changed.
  */
@@ -364,6 +366,7 @@ export function createBackupService({
   migrationsDir,
   beforeSwap = () => {},
   afterSwap = () => {},
+  settings = settingsRepo(db),
   dailyOverride,
 }) {
   const dir = path.join(dataDir, 'backups');
@@ -771,19 +774,19 @@ export function createBackupService({
 
   /**
    * The Daily backup switch.
-   * @returns {{ enabled: boolean, locked: boolean }} `locked` when the config overrides it.
+   * @returns {{ enabled: boolean, locked: boolean }} `locked` when the config overrides it, or on
+   *   a backup computer.
    */
   function daily() {
     if (dailyOverride !== undefined) return { enabled: dailyOverride, locked: true };
-    const saved = /** @type {{ enabled?: unknown } | undefined} */ (
-      settingsRepo(db).get(DAILY_SETTING)
-    );
-    return { enabled: saved?.enabled !== false, locked: false };
+    const saved = /** @type {{ enabled?: unknown } | undefined} */ (settings.get(DAILY_SETTING));
+    // A backup computer changes nothing of its own (P12.7) and makes no daily backup.
+    return { enabled: saved?.enabled !== false, locked: Boolean(db.readOnly) };
   }
 
   /** @param {boolean} enabled */
   function setDaily(enabled) {
-    settingsRepo(db).set(DAILY_SETTING, { enabled });
+    settings.set(DAILY_SETTING, { enabled });
     return daily();
   }
 

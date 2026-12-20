@@ -82,15 +82,17 @@ onMounted(async () => {
 
 /** @param {Event} e */
 async function changeDaily(e) {
-  const enabled = /** @type {HTMLInputElement} */ (e.target).checked;
+  const input = /** @type {HTMLInputElement} */ (e.target);
+  const enabled = input.checked;
   savingDaily.value = true;
   try {
     daily.value = (await backupsApi.setDaily(enabled)).daily;
     toasts.success(enabled ? 'Daily backups are on.' : 'Daily backups are off.');
   } catch (err) {
     toasts.error(err instanceof Error ? err.message : String(err));
-    // Show the switch as it really is.
+    // Show the switch as it really is: Vue won't write `checked` back when the value is the same.
     await load().catch(() => {});
+    input.checked = daily.value?.enabled ?? !enabled;
   } finally {
     savingDaily.value = false;
   }

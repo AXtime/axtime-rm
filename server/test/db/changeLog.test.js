@@ -261,6 +261,11 @@ test('the log cap shrinks with a small computer’s memory and free disk', () =>
   // A nearly full disk: a tenth of what's free, but never under 16 MB.
   assert.equal(logCapFor({ totalMemBytes: 16 * GB, freeDiskBytes: 500 * MB }), 50 * MB);
   assert.equal(logCapFor({ totalMemBytes: 16 * GB, freeDiskBytes: 10 * MB }), 16 * MB);
+  // With a USB drive or backup computer to feed, a busy event day still fits.
+  assert.equal(
+    logCapFor({ totalMemBytes: 16 * GB, freeDiskBytes: 10 * MB, copies: true }),
+    64 * MB,
+  );
   // Free space unknown: memory alone decides.
   assert.equal(logCapFor({ totalMemBytes: 2 * GB, freeDiskBytes: null }), 256 * MB);
 });
