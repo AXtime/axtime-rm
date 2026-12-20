@@ -15,6 +15,18 @@ export const LOG_LIMITS = Object.freeze({
   maxBytes: 256 * 1024 * 1024,
 });
 
+/**
+ * The limits to prune with. With no USB live backup or backup computer set up, nothing reads the
+ * log back but an event-day recording, moments after each write, so an hour is plenty; one set
+ * up later starts with a full copy anyway. Without this a demo timer running day and night kept
+ * a day of log, hundreds of MB, and the database and every backup carried it.
+ * @param {{ copies: boolean }} state Whether a USB drive or backup computer is set up.
+ * @returns {Partial<typeof LOG_LIMITS>}
+ */
+export function logLimitsFor({ copies }) {
+  return copies ? {} : { minAgeMs: HOUR_MS };
+}
+
 const EMPTY_HASH = new Uint8Array(32);
 
 /**

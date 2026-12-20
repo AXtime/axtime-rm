@@ -12,7 +12,7 @@ import { ConfigError, loadConfig } from './config.js';
 import { defaultDataDir } from './dataDir.js';
 import { ACTIVITY_DB_FILE_NAME, openActivityDatabase } from './db/activity.js';
 import { replaceDatabase } from './db/backup.js';
-import { changeLogOf } from './db/changeLog.js';
+import { changeLogOf, logLimitsFor } from './db/changeLog.js';
 import { schemaVersion as currentSchema, listMigrations, MigrationError } from './db/migrate.js';
 import { followAsCopy, migrateCopyAware, promoteInPlace, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
@@ -262,14 +262,15 @@ export async function startServer({
       if (openDb.readOnly) return;
       const removed = sessions.purgeExpired();
       if (removed > 0) log.debug(`Removed ${removed} expired sessions`);
-      // The change log (phase 12) keeps a day, and what the USB drive still needs for a week.
+      // The change log (phase 12) keeps a day, and what the USB drive still needs for a week;
+      // only an hour when there is no USB drive or backup computer to copy it.
+      const usbKeep = usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY;
       const pruned =
         changeLogOf(openDb)?.prune({
-          keepFromSeq: Math.min(
-            usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
-            replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
-          ),
-          limits: { maxBytes: config.changeLogMaxMb * 1024 * 1024 },
+          keepFromSeq: Math.min(usbKeep, replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY),
+          limits: logLimitsFor({
+            copies: Number.isFinite(usbKeep) || standby.node().role !== 'single',
+          }),
         }) ?? 0;
       if (pruned > 0) log.debug(`Removed ${pruned} old change log entries`);
       // Rejected photos go after a week, uploads that never finished after a day (phase 13).
@@ -451,8 +452,6 @@ export async function startServer({
     }
     // A backup computer's copy is the main computer's data; the main computer keeps those.
     if (openDb.readOnly) return;
-    // Off on a public demo by default: its data is made up and rebuilds itself.
-    if (!config.dailyBackups) return;
     if (usersRepo(openDb).count() > 0) backups.dailyIfDue();
   };
   const firstDaily = setTimeout(daily, 60 * 1000);
