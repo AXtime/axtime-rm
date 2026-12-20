@@ -15,19 +15,23 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  closeSync,
   existsSync,
+  fsyncSync,
   linkSync,
   mkdirSync,
+  openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { copyFile, cp, mkdir, readdir, rename } from 'node:fs/promises';
 import path from 'node:path';
-import { strToU8, unzipSync, zipSync } from 'fflate';
+import { strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import * as v from 'valibot';
 import { inspectDatabase, replaceDatabase, snapshotDatabase } from '../db/backup.js';
 import { listMigrations, migrate, resumeChangeLog, schemaVersion } from '../db/migrate.js';
@@ -61,6 +65,11 @@ const EXPANSION_ALLOWED = 2;
 const EXPANSION_SLACK = 16 * 2 ** 20;
 // How long a restore waits for changes already under way before giving up.
 const DRAIN_MS = 30_000;
+// How much of a file a backup reads at a time.
+const ZIP_CHUNK = 2 ** 20;
+// Working folders older than this are left over from a backup or restore that never finished
+// (the server was killed or the power went), and are removed.
+const LEFTOVER_MS = 60 * 60 * 1000;
 const NOT_A_BACKUP = 'This is not an AXti.me backup (.axtbak) file.';
 
 const ManifestSchema = v.object({
@@ -241,6 +250,66 @@ function filesUnder(dir, prefix = '') {
 }
 
 /**
+ * Writes a backup zip to `file` from files on disk, a chunk at a time, so memory use stays small
+ * however big the database is. Each file is hashed as it goes in, and the manifest, which lists
+ * the hashes, is written last (readers find entries from the zip's directory, so order doesn't
+ * matter). Files are stored, not compressed: compressing a big database would hold up the event
+ * for seconds on a Pi, and course maps are compressed already. The manifest is deflated.
+ * @param {string} file
+ * @param {[name: string, from: string][]} entries
+ * @param {(files: Manifest['files']) => Manifest} manifestOf
+ */
+function writeZip(file, entries, manifestOf) {
+  const out = openSync(file, 'wx');
+  try {
+    /** @type {Error | null} */
+    let failed = null;
+    // fflate calls back synchronously here: stored entries and a sync deflate do no async work.
+    const zip = new Zip((err, chunk) => {
+      if (err) failed = err;
+      else if (!failed) writeSync(out, chunk);
+    });
+    const check = () => {
+      if (failed) throw failed;
+    };
+    /** @type {Manifest['files']} */
+    const files = {};
+    const chunk = Buffer.alloc(ZIP_CHUNK);
+    for (const [name, from] of entries) {
+      const entry = new ZipPassThrough(name);
+      zip.add(entry);
+      const hash = createHash('sha256');
+      let bytes = 0;
+      const input = openSync(from, 'r');
+      try {
+        for (;;) {
+          const n = readSync(input, chunk, 0, chunk.length, null);
+          if (n === 0) break;
+          hash.update(chunk.subarray(0, n));
+          bytes += n;
+          // A copy: fflate may keep a reference to the piece until the next one arrives.
+          entry.push(new Uint8Array(chunk.subarray(0, n)));
+          check();
+        }
+      } finally {
+        closeSync(input);
+      }
+      entry.push(new Uint8Array(0), true);
+      check();
+      files[name] = { bytes, sha256: hash.digest('hex') };
+    }
+    const manifest = new ZipDeflate('manifest.json', { level: 6 });
+    zip.add(manifest);
+    manifest.push(strToU8(JSON.stringify(manifestOf(files), null, 2)), true);
+    zip.end();
+    check();
+    fsyncSync(out);
+  } finally {
+    closeSync(out);
+  }
+}
+
+/**
  * A copy's position, after rolling back a transaction a pulled stick left half written.
  * @param {string} file A copy already copied off the drive.
  */
@@ -319,6 +388,30 @@ export function createBackupService({
     return true;
   }
 
+  /**
+   * Removes working folders that a backup or restore killed halfway left behind (each holds a
+   * whole copy of the database). Only ones over an hour old: another process (the CLI) may be
+   * making a backup right now.
+   * @returns {number} How many were removed.
+   */
+  function clearLeftovers() {
+    if (!existsSync(dir)) return 0;
+    let removed = 0;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('.work-')) continue;
+      const folder = path.join(dir, entry.name);
+      try {
+        if (clock() - statSync(folder).mtimeMs < LEFTOVER_MS) continue;
+        rmSync(folder, { recursive: true, force: true });
+        removed++;
+      } catch (err) {
+        log.warn('Could not remove a leftover backup folder', { err, folder: entry.name });
+      }
+    }
+    if (removed > 0) log.info('Removed leftover backup working folders', { removed });
+    return removed;
+  }
+
   /** @returns {BackupInfo[]} Newest first. */
   function list() {
     if (!existsSync(dir)) return [];
@@ -357,6 +450,7 @@ export function createBackupService({
    */
   function create(kind) {
     mkdirSync(dir, { recursive: true });
+    clearLeftovers();
     const now = clock();
     let name = '';
     const work = path.join(dir, `.work-${randomUUID()}`);
@@ -367,34 +461,33 @@ export function createBackupService({
       // A backup computer's database is a copy (triggers disarmed, P12.7): the backup must be an
       // ordinary database, or restoring it would look like an unfinished unpair and be emptied.
       if (readCopyMeta(snapshot)) promoteCopy(snapshot);
-      /** @type {Record<string, Uint8Array>} */
-      const files = { 'axtime.db': readFileSync(snapshot) };
-      for (const relative of filesUnder(uploadsDir)) {
-        files[`uploads/${relative}`] = readFileSync(path.join(uploadsDir, ...relative.split('/')));
-      }
-      /** @type {Manifest} */
-      const manifest = {
-        format: FORMAT,
-        formatVersion: 1,
-        app: version,
-        schemaVersion: schemaVersion(db),
-        createdAt: new Date(now).toISOString(),
-        kind,
-        clubs: clubsNow(),
-        files: Object.fromEntries(
-          Object.entries(files).map(([n, data]) => [
-            n,
-            { bytes: data.length, sha256: sha256(data) },
-          ]),
-        ),
-      };
-      // Stored, not compressed: compressing a big database would hold up the event for seconds
-      // on a Pi, and course maps are compressed already. The manifest is tiny.
-      /** @type {import('fflate').Zippable} */
-      const zippable = { 'manifest.json': strToU8(JSON.stringify(manifest, null, 2)) };
-      for (const [n, data] of Object.entries(files)) zippable[n] = [data, { level: 0 }];
       const partial = path.join(work, 'backup.partial');
-      writeFileSync(partial, zipSync(zippable, { level: 6 }));
+      // Streamed into the file a piece at a time: reading the database into memory whole (it can
+      // be hundreds of MB, mostly change log) got RM killed on a 1 GB server, again on every
+      // restart, leaving a copy behind each time until the disk was full.
+      writeZip(
+        partial,
+        [
+          ['axtime.db', snapshot],
+          ...filesUnder(uploadsDir).map(
+            (relative) =>
+              /** @type {[string, string]} */ ([
+                `uploads/${relative}`,
+                path.join(uploadsDir, ...relative.split('/')),
+              ]),
+          ),
+        ],
+        (checked) => ({
+          format: FORMAT,
+          formatVersion: 1,
+          app: version,
+          schemaVersion: schemaVersion(db),
+          createdAt: new Date(now).toISOString(),
+          kind,
+          clubs: clubsNow(),
+          files: checked,
+        }),
+      );
       // A hard link fails if the name is taken, unlike a rename: two backups made in the same
       // second (the CLI and the web page) each get their own name.
       for (let n = 1; ; n++) {
@@ -687,6 +780,7 @@ export function createBackupService({
     restore,
     restoreUsb,
     dailyIfDue,
+    clearLeftovers,
     holdRequest,
     /** True while a restore swaps the data: other requests wait. */
     get restoring() {

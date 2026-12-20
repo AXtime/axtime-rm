@@ -1,0 +1,2 @@
+- **Backups on small computers:** making a backup no longer reads the whole database into memory, so a big database can't get RM killed on a 1 GB computer (it then tried again after every restart, leaving a copy of the database behind each time until the disk was full). Working copies left by a backup that was cut off are cleared when RM starts and at the next backup.
+- **Public demo:** a public demo no longer makes a daily backup; its data is made up and rebuilds itself.

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -94,6 +95,51 @@ test('a backup holds a manifest, the database and the uploads, with checksums', 
   assert.equal(Buffer.from(read.files['uploads/events/1/course-map-x.png']).toString(), 'png!');
   // No working files left behind.
   assert.deepEqual(readdirSync(path.join(dataDir, 'backups')), [item.name]);
+});
+
+test('a backup bigger than one read streams into the zip intact, empty files too', (t) => {
+  const { db, dataDir, service } = setup(t);
+  // A few MB of change log, more than the 1 MiB the backup reads at a time.
+  db.exec('CREATE TABLE filler (id INTEGER PRIMARY KEY, blob BLOB)');
+  const insert = db.prepare('INSERT INTO filler (blob) VALUES (randomblob(?))');
+  for (let i = 0; i < 40; i++) insert.run(100_000);
+  mkdirSync(path.join(dataDir, 'uploads'), { recursive: true });
+  writeFileSync(path.join(dataDir, 'uploads', 'empty.txt'), '');
+
+  const item = service.create('manual');
+  const read = readBackup(fileIn(dataDir, item.name));
+  assert.ok(read.ok);
+  assert.ok(read.manifest.files['axtime.db'].bytes > 3 * 2 ** 20);
+  assert.equal(read.manifest.files['uploads/empty.txt'].bytes, 0);
+  assert.equal(read.files['uploads/empty.txt'].length, 0);
+  const restored = path.join(dataDir, 'check.db');
+  writeFileSync(restored, read.files['axtime.db']);
+  const other = openDatabase(restored, { readOnly: true });
+  t.after(() => other.close());
+  assert.equal(other.prepare('SELECT COUNT(*) AS n FROM filler').get()?.n, 40);
+});
+
+test('working folders left by a backup killed halfway are cleared once an hour old', (t) => {
+  const { dataDir, service, advance } = setup(t);
+  const backups = path.join(dataDir, 'backups');
+  const hour = 60 * 60 * 1000;
+  /** @param {string} name @param {number} at */
+  const folderAt = (name, at) => {
+    mkdirSync(path.join(backups, name), { recursive: true });
+    writeFileSync(path.join(backups, name, 'axtime.db'), 'half a copy');
+    utimesSync(path.join(backups, name), new Date(at), new Date(at));
+  };
+  folderAt('.work-old', T0 - hour - 1000);
+  // Another process may be making a backup right now.
+  folderAt('.work-just-now', T0 - 1000);
+  writeFileSync(path.join(backups, 'keep-me.txt'), 'not ours');
+
+  assert.equal(service.clearLeftovers(), 1);
+  assert.deepEqual(readdirSync(backups).sort(), ['.work-just-now', 'keep-me.txt']);
+  // Making a backup clears them too.
+  advance(2 * hour);
+  const item = service.create('manual');
+  assert.deepEqual(readdirSync(backups).sort(), [item.name, 'keep-me.txt']);
 });
 
 test('a backup taken while another connection is writing holds only committed data', (t) => {

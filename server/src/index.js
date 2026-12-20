@@ -432,10 +432,20 @@ export async function startServer({
       await hardware.start();
     },
   });
+  // A backup killed halfway (the server ran out of memory, the power went) leaves its working
+  // copy behind; clear those now rather than at the next backup.
+  try {
+    backups.clearLeftovers();
+  } catch (err) {
+    log.warn('Could not clear leftover backup folders', { err });
+  }
   // The daily backup: checked a minute after start and then every hour (P8.5).
   const daily = () => {
     // A backup computer's copy is the main computer's data; the main computer keeps those.
     if (openDb.readOnly) return;
+    // The public demo's data is made up and rebuilds itself: nothing worth keeping, and its
+    // nonstop demo timer grows the database quickly.
+    if (config.publicDemo) return;
     if (usersRepo(openDb).count() > 0) backups.dailyIfDue();
   };
   const firstDaily = setTimeout(daily, 60 * 1000);

@@ -68,5 +68,5 @@ A small Linux machine is enough: RM runs on a Raspberry Pi. Any cloud server wit
 
 - `sudo axtime doctor` prints a health report. `journalctl -u axtime` shows the log, including each time the demo is put back as new.
 - To update RM, follow [upgrading](upgrading.md). The demo is put back as new on the next start if the date changed.
-- Nothing on the server needs backing up: everything in it is made up and rebuilt by itself.
+- Nothing on the server needs backing up: everything in it is made up and rebuilt by itself, so a public demo makes no daily backup.
 - The app's App Store review notes give reviewers this server's address and the PINs above.
