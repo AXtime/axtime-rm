@@ -144,9 +144,6 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
     font-size: var(--font-size-1);
     color: var(--color-text-muted);
   }
-  .runs-inline :deep(.best) {
-    color: var(--color-text);
-  }
   /* Aligned run columns (the Table view): the name takes the spare width, then each run under
      its run number, then the best, so the times sit together instead of across a gap. */
   .with-runs.aligned .line {
@@ -166,11 +163,18 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
   }
   .runs-inline :deep(.time-cell.best) {
     justify-self: end;
-    padding: 0 var(--space-1);
-    border-radius: var(--radius-1);
-    background: var(--color-accent-soft);
-    text-decoration: none;
   }
+}
+/* The best run pops: accent text on a soft accent fill with a thin accent outline (Chris,
+   2026-12-20, from the redesign mockup). The words "(best)" stay for screen readers. */
+.runs-inline :deep(.time-cell.best),
+.runs :deep(.time-cell.best) {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-1);
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 var(--border-width) color-mix(in srgb, var(--color-accent) 60%, transparent);
+  color: var(--color-accent);
+  text-decoration: none;
 }
 .empty-slot {
   color: var(--color-border);
