@@ -81,8 +81,8 @@ test('live results: class, PAX and overall tabs, live updates, runs, search and 
   await expect(lr.getByRole('list', { name: 'STR results' })).toContainText('46.000');
 
   // Results first on a phone: the top times are one swipeable strip, so the first result shows on
-  // the first screen. On a laptop the top times sit in a column beside the results, and each row
-  // shows every run.
+  // the first screen. On a laptop the top times are one row above the results, and each row
+  // shows every run in a column under its run number.
   const firstRow = ss.locator('li[data-car]').first();
   if (phone) {
     const box = await firstRow.boundingBox();
@@ -90,11 +90,16 @@ test('live results: class, PAX and overall tabs, live updates, runs, search and 
     expect(box && box.y + box.height <= height).toBe(true);
   } else {
     await lr.setViewportSize({ width: 1280, height: 800 });
-    const side = await lr.getByTestId('ttod').boundingBox();
+    const strip = await lr.getByTestId('ttod').boundingBox();
     const list = await ss.boundingBox();
-    expect(side && list && list.x + list.width <= side.x).toBe(true);
+    expect(strip && list && strip.y + strip.height <= list.y).toBe(true);
     await expect(firstRow.locator('.runs-inline')).toBeVisible();
+    await expect(lr.locator('.results-table .head').first()).toContainText('Run 1');
   }
+
+  // The back link, the title and the three views share the header.
+  const views = lr.getByRole('navigation', { name: 'Results view' });
+  await expect(views.getByRole('link', { name: 'Table' })).toHaveAttribute('aria-current', 'page');
 
   // PAX and overall order differ.
   await lr.getByRole('tab', { name: 'PAX' }).click();
@@ -136,6 +141,41 @@ test('live results: class, PAX and overall tabs, live updates, runs, search and 
   await expect(lr.getByTestId('starred')).toContainText('Casey');
   await expect(lr.getByRole('tab', { name: 'Overall' })).toHaveAttribute('aria-selected', 'true');
 
+  // The Classes view: the top time large, a card per class (a phone pages through them).
+  await views.getByRole('link', { name: 'Classes' }).click();
+  await expect(lr).toHaveURL(/view=classes/);
+  await expect(lr).toHaveURL(/tab=overall/);
+  await lr.getByRole('tab', { name: 'Class' }).click();
+  await expect(lr.getByTestId('ttod')).toContainText('45.500');
+  await expect(
+    lr.getByRole('list', { name: 'SS results' }).locator('li[data-car]').first(),
+  ).toHaveAttribute('data-car', '22');
+  if (phone) {
+    // One class at a time: SS first, then the next class.
+    await expect(lr.getByRole('list', { name: 'STR results' })).toBeHidden();
+    await lr.getByRole('button', { name: 'Next class' }).click();
+    await expect(lr.getByRole('list', { name: 'STR results' })).toBeVisible();
+  } else {
+    await expect(lr.getByRole('list', { name: 'STR results' })).toBeVisible();
+  }
+
+  // The Live view: the starred driver as a card, and what the latest finishes did.
+  await views.getByRole('link', { name: 'Live' }).click();
+  await expect(lr).toHaveURL(/view=live/);
+  await expect(lr.getByTestId('following').locator('[data-car="33"]')).toContainText('P1');
+  const feed = lr.getByTestId('just-finished');
+  await expect(feed.locator('li').first()).toContainText('#22 Blake');
+  await expect(feed.locator('li').first()).toContainText('No improvement');
+  await run('11', 44000);
+  await expect(feed.locator('li').first()).toContainText('#11 Avery');
+  await expect(feed.locator('li').first()).toContainText('Top time of the day');
+  // Blake moved down one place in SS while the page watched.
+  await expect(
+    lr.getByRole('list', { name: 'SS results' }).locator('li[data-car="22"] .place'),
+  ).toHaveAttribute('aria-label', 'Place 2, down 1');
+  await views.getByRole('link', { name: 'Table' }).click();
+  await lr.getByRole('tab', { name: 'Overall' }).click();
+
   // Registration changes reach the page live: a new driver, then a new run group for them.
   const added = await api.post(`/api/v1/events/${event.id}/participants`, {
     data: { firstName: 'Drew', lastName: last, carNumber: '44', className: 'SS' },
@@ -155,6 +195,21 @@ test('live results: class, PAX and overall tabs, live updates, runs, search and 
   await api.patch(`/api/v1/participants/${drew.id}`, { data: { runGroupId: lime.id } });
   await lr.getByRole('tab', { name: 'Run group' }).click();
   await expect(lr.getByRole('list', { name: 'Lime results' })).toContainText('Drew');
+  // Nobody in Lime has a time yet: names on a line, each still with its star.
+  await expect(
+    lr
+      .getByRole('list', { name: 'Lime results' })
+      .getByRole('button', { name: `Star #44 Drew ${last}` }),
+  ).toBeVisible();
+  // A DNF is a run: the class shows as results with the DNF, not as names waiting to run.
+  await run('44', 52000);
+  const finished = (await (await api.get(`/api/v1/events/${event.id}/runs?status=F`)).json()).items;
+  const drewRun = finished.find((/** @type {any} */ r) => r.participantId === drew.id);
+  await api.patch(`/api/v1/runs/${drewRun.id}`, { data: { penalty: 'dnf' } });
+  await expect(lr.locator('ol.waiting-drivers[aria-label="Lime results"]')).toHaveCount(0);
+  await expect(
+    lr.getByRole('list', { name: 'Lime results' }).locator('li[data-car="44"]'),
+  ).toBeVisible();
 
   // The event page links here.
   await page.goto(base);

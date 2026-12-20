@@ -6,6 +6,7 @@
 -->
 <script setup>
 import { computed } from 'vue';
+import { runSlots } from '../resultsViews.js';
 import { seasonRankText } from '../standings.js';
 import DriverRow from './DriverRow.vue';
 
@@ -37,6 +38,11 @@ const props = defineProps({
   /** Combined places in words by entry id (phase-14, multi-day events), shown in open rows. */
   /** @type {import('vue').PropType<Map<number, string>>} */
   combinedTexts: { type: Map, default: () => new Map() },
+  /** Line every row's runs up in columns under a Run 1, Run 2… header (the Table view). */
+  alignRuns: { type: Boolean, default: false },
+  /** Class places gained or lost lately by entry id (the Live view). */
+  /** @type {import('vue').PropType<Map<number, number>>} */
+  moves: { type: Map, default: () => new Map() },
 });
 const emit = defineEmits(['toggle', 'star']);
 
@@ -54,10 +60,22 @@ function columns(p) {
   }
 }
 const rows = computed(() => props.drivers.map((p) => ({ p, ...columns(p) })));
+const slots = computed(() => (props.alignRuns ? runSlots(props.drivers, props.runs) : 0));
+const timeLabel = computed(() => (props.rank === 'pax' || props.rank === 'classPax' ? 'PAX' : 'Best'));
 </script>
 
 <template>
-  <ol class="results-table" :aria-label="label">
+  <div class="results-table">
+  <!-- Column names for sighted readers on a wide list; each row's place, name and times carry
+       their own labels for screen readers. -->
+  <div v-if="slots > 0 && inlineRuns" class="head" aria-hidden="true" :style="{ '--run-slots': slots }">
+    <span class="h-place">Pos</span>
+    <span />
+    <span>Driver</span>
+    <span class="h-runs"><span v-for="n in slots" :key="n">Run {{ n }}</span></span>
+    <span class="h-best">{{ timeLabel }}</span>
+  </div>
+  <ol class="rows" :aria-label="label">
     <DriverRow
       v-for="row in rows"
       :key="row.p.id"
@@ -75,18 +93,57 @@ const rows = computed(() => props.drivers.map((p) => ({ p, ...columns(p) })));
       :season-text="open.has(row.p.id) ? seasonRankText(seasonRanks.get(row.p.id)) : ''"
       :combined-text="open.has(row.p.id) ? (combinedTexts.get(row.p.id) ?? '') : ''"
       :photos-href="open.has(row.p.id) && photosHref ? photosHref(row.p) : ''"
+      :run-slots="slots"
+      :move="moves.get(row.p.id) ?? 0"
       @toggle="emit('toggle', $event)"
       @star="emit('star', $event)"
     />
   </ol>
+  </div>
 </template>
 
 <style scoped>
 .results-table {
   /* Rows can lay out by the list's own width (DriverRow shows the runs inline when it is wide). */
   container-type: inline-size;
+}
+.rows {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.head {
+  display: none;
+}
+/* The same columns as a wide DriverRow (its .with-runs .line), so the names sit over them. */
+@container (min-width: 44rem) {
+  .head {
+    --run-col: 6.5rem;
+    display: grid;
+    grid-template-columns: var(--space-6) var(--tap-target) minmax(12rem, 1fr) minmax(0, max-content) auto;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: var(--border-width) solid var(--color-border);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-0);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .h-place {
+    text-align: right;
+  }
+  .h-runs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, var(--run-col));
+    justify-content: start;
+    width: calc(var(--run-slots) * var(--run-col) + (var(--run-slots) - 1) * var(--space-2));
+    max-width: 100%;
+    gap: 0 var(--space-2);
+    text-align: right;
+  }
+  .h-best {
+    min-width: 5rem;
+    text-align: right;
+  }
 }
 </style>

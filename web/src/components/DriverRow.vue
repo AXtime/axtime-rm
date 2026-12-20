@@ -8,6 +8,7 @@
 import { ChevronDown, ChevronRight, Star } from '@lucide/vue';
 import { computed } from 'vue';
 import { bestRunId, bestText, gapText } from '../results.js';
+import { columnRuns } from '../resultsViews.js';
 import CarColor from './CarColor.vue';
 import RunGroupBadge from './RunGroupBadge.vue';
 import TimeCell from './TimeCell.vue';
@@ -40,17 +41,34 @@ const props = defineProps({
   combinedText: { type: String, default: '' },
   /** Where this car's photos are, when the club shows photos (phase-13); none when empty. */
   photosHref: { type: String, default: '' },
+  /** Run columns in this list, so every row's runs line up under the same run number. */
+  runSlots: { type: Number, default: 0 },
+  /** Class places gained (+) or lost (−) lately (the Live view), 0 for none. */
+  move: { type: Number, default: 0 },
 });
 const emit = defineEmits(['toggle', 'star']);
 
 const best = computed(() => bestRunId(props.runs, props.driver.bestMs));
+/** Empty columns after the driver's runs, so a driver with fewer runs still lines up. */
+/** The runs shown in the row: in aligned columns, reruns are left out (columnRuns). */
+const inline = computed(() => (props.runSlots > 0 ? columnRuns(props.runs) : props.runs));
+const emptySlots = computed(() => Math.max(0, props.runSlots - inline.value.length));
+const placeLabel = computed(() => {
+  const at = props.place ? `Place ${props.place}` : 'No place yet';
+  if (props.move > 0) return `${at}, up ${props.move}`;
+  return props.move < 0 ? `${at}, down ${-props.move}` : at;
+});
 const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName} ${props.driver.lastName}`);
 </script>
 
 <template>
-  <li class="driver-row" :class="{ starred, open, 'with-runs': inlineRuns }" :data-car="driver.carNumber">
+  <li class="driver-row" :class="{ starred, open, 'with-runs': inlineRuns, aligned: runSlots > 0, unplaced: !place }" :data-car="driver.carNumber">
     <div class="line">
-      <span class="place" :aria-label="place ? `Place ${place}` : 'No place yet'">{{ place || '–' }}</span>
+      <span class="place" :aria-label="placeLabel">
+        {{ place || '–' }}
+        <span v-if="move > 0" class="move up" aria-hidden="true">▲{{ move }}</span>
+        <span v-else-if="move < 0" class="move down" aria-hidden="true">▼{{ -move }}</span>
+      </span>
       <span v-if="!canStar" aria-hidden="true" />
       <button
         v-else
@@ -64,7 +82,7 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
       </button>
       <button class="who" type="button" :aria-expanded="open" @click="emit('toggle', driver.id)">
         <span class="name">
-          <strong>#{{ driver.carNumber }}</strong> {{ driver.firstName }} {{ driver.lastName }}
+          <strong class="car-number">#{{ driver.carNumber }}</strong> {{ driver.firstName }} {{ driver.lastName }}
         </span>
         <span class="muted small meta">
           {{ driver.className }}<template v-if="driver.isFun"> · FUN</template>
@@ -75,8 +93,9 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
       </button>
       <!-- A glance at every run for sighted readers on a wide list; the opened list below is the
            accessible one, with links. -->
-      <span v-if="inlineRuns" class="runs-inline" aria-hidden="true">
-        <TimeCell v-for="r in runs" :key="r.id" :run="r" :best="r.id === best" />
+      <span v-if="inlineRuns" class="runs-inline" aria-hidden="true" :style="runSlots ? { '--run-slots': runSlots } : undefined">
+        <TimeCell v-for="r in inline" :key="r.id" :run="r" :best="r.id === best" />
+        <span v-for="n in emptySlots" :key="`empty-${n}`" class="empty-slot">·</span>
       </span>
       <span class="best">
         <span class="time">{{ bestText(bestMs) }}</span>
@@ -128,9 +147,52 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
     font-size: var(--font-size-1);
     color: var(--color-text-muted);
   }
-  .runs-inline .best {
-    color: var(--color-text);
+  /* Aligned run columns (the Table view): the name takes the spare width, then each run under
+     its run number, then the best, so the times sit together instead of across a gap. */
+  .with-runs.aligned .line {
+    grid-template-columns: var(--space-6) var(--tap-target) minmax(12rem, 1fr) minmax(0, max-content) auto;
   }
+  .runs-inline[style] {
+    --run-col: 6.5rem;
+    display: grid;
+    /* Too many runs for the width: they wrap onto a second line, the same in every row and the
+       header, so the columns still line up. */
+    grid-template-columns: repeat(auto-fill, var(--run-col));
+    justify-content: start;
+    width: calc(var(--run-slots) * var(--run-col) + (var(--run-slots) - 1) * var(--space-2));
+    max-width: 100%;
+    gap: 0 var(--space-2);
+    text-align: right;
+  }
+  .runs-inline :deep(.time-cell.best) {
+    justify-self: end;
+  }
+}
+/* The best run pops: accent text on a soft accent fill with a thin accent outline (Chris,
+   2026-12-20, from the redesign mockup). The words "(best)" stay for screen readers. */
+.runs-inline :deep(.time-cell.best),
+.runs :deep(.time-cell.best) {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-1);
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 var(--border-width) color-mix(in srgb, var(--color-accent) 60%, transparent);
+  color: var(--color-accent);
+  text-decoration: none;
+}
+.empty-slot {
+  color: var(--color-border);
+}
+.move {
+  display: block;
+  font-size: var(--font-size-0);
+  font-weight: normal;
+  line-height: 1;
+}
+.move.up {
+  color: var(--color-ok);
+}
+.move.down {
+  color: var(--color-danger);
 }
 .place {
   font-weight: bold;
@@ -163,9 +225,11 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
   grid-row: 1 / span 2;
   grid-column: 2;
 }
-.best {
+/* The best time and gap (`.line >`: the best run's TimeCell also has a `best` class). */
+.line > .best {
   display: grid;
   justify-items: end;
+  min-width: 5rem;
 }
 .time {
   font-family: var(--font-mono);
@@ -188,5 +252,8 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
 }
 .runs .season {
   flex-basis: 100%;
+}
+.unplaced .who {
+  color: var(--color-text-muted);
 }
 </style>

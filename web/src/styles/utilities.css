@@ -26,6 +26,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A car number beside a name on the results screens: accent and monospaced, so it pops. */
+.car-number {
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-weight: bold;
+}
+
 .card {
   padding: var(--space-4);
   background: var(--color-surface);

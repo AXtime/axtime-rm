@@ -153,7 +153,7 @@ Status as of 2026-12-06: Phase 0 merged; Phase 1 (#9–#13), Phase 2 (#18–#22)
 | ID | Feature | rm source | RM 3 | Status |
 |---|---|---|---|---|
 | PR-01 | Event home: details, current session/run group, course map, role links | `event_home.jade` | P3.2 | Done (summary card, now running, role tiles, course map) |
-| PR-02 | Live results: Raw / Class / PAX views, class picker | `liveresults.jade` | P6.2 | Done: Class, PAX, Overall and Run group tabs, class picker |
+| PR-02 | Live results: Raw / Class / PAX views, class picker | `liveresults.jade` | P6.2 | Done: Class, PAX, Overall and Run group tabs, class picker; Table, Classes and Live views (UI redesign step 21) |
 | PR-03 | Result row: ranks, number, class, name, best with cones/penalty, gaps; details toggle (DNFs, reruns, cones) | `liveresults.js` | P6.1, P6.2 | Done: the row opens to every run with cones and penalty marks, best marked |
 | PR-04 | Filter box and car search | `liveresults.jade` | P6.2 | Done: one search box (car, name or class) |
 | PR-05 | TTOD: overall, PAX, men's, women's, FUN, cone killer, most DNFs, most reruns | `liveresults.js`, `engine.js` | P4A.4, P6.2 | Done |
