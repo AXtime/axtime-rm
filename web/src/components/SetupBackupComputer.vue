@@ -51,8 +51,9 @@ const status = ref(null);
 
 const joining = computed(() => status.value?.joining ?? null);
 
-async function look() {
-  looking.value = true;
+/** @param {{ quiet?: boolean }} [options] `quiet`: a background look keeps the list on screen. */
+async function look({ quiet = false } = {}) {
+  if (!quiet) looking.value = true;
   try {
     candidates.value = (await calls.find()).candidates;
   } catch {
@@ -62,6 +63,8 @@ async function look() {
   }
 }
 
+/** Seconds between looks for the main computer while nothing is being paired. */
+const LOOK_EVERY_S = 5;
 /** @type {ReturnType<typeof setInterval> | undefined} */
 let timer;
 onMounted(async () => {
@@ -71,8 +74,17 @@ onMounted(async () => {
     // Setup carries on; the list below still works.
   }
   look();
+  // Looks again by itself every few seconds, so the main computer shows up (and turns to
+  // "waiting") once it is switched on or someone presses Pair a backup computer there.
+  let tick = 0;
   timer = setInterval(async () => {
-    if (joining.value?.state !== 'waiting') return;
+    tick += 1;
+    if (joining.value?.state !== 'waiting') {
+      if (tick % LOOK_EVERY_S === 0 && !looking.value && !busy.value && !document.hidden) {
+        look({ quiet: true });
+      }
+      return;
+    }
     try {
       status.value = (await calls.status()).status;
       if (status.value.role === 'standby') emit('paired', status.value);
@@ -201,7 +213,7 @@ async function again() {
         </li>
       </ul>
       <p>
-        <button class="btn" type="button" :disabled="looking" @click="look">
+        <button class="btn" type="button" :disabled="looking" @click="look()">
           <RefreshCw :size="16" aria-hidden="true" /> Look again
         </button>
       </p>

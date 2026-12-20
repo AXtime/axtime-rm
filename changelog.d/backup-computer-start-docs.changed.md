@@ -1,0 +1,1 @@
+- **Event-day backup guide:** says how to start AXti.me on the spare (the same program, installed as a service on a Pi, with **Be the backup computer** instead of the setup wizard), and to open it by its number address while the timing computer answers `axtime.local`.

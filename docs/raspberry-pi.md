@@ -97,7 +97,7 @@ sudo ./axtime install-service
 
 It ends with `AXti.me is installed and running.`
 
-**9. Do the setup.** On your laptop, open `http://axtime.local:5181` (or the `192.168…` address from step 7). The setup wizard asks for your club's name and the owner's username and password. Write the password down. To look around first, choose **Try the demo club** on the last screen ([the demo club](demo.md)).
+**9. Do the setup.** (Making this Pi a backup computer? Open its `192.168…` address and choose **Be the backup computer** under the setup form instead of filling it in: see [Event-day backup](event-day-backup.md#set-up-a-backup-computer).) On your laptop, open `http://axtime.local:5181` (or the `192.168…` address from step 7). The setup wizard asks for your club's name and the owner's username and password. Write the password down. To look around first, choose **Try the demo club** on the last screen ([the demo club](demo.md)).
 
 > [!WARNING]
 > **Install the service first, then do the setup.** AXti.me started by hand (`./axtime`) and the service keep their data in two different folders:

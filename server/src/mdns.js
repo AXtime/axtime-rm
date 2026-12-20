@@ -361,71 +361,110 @@ async function open(address) {
  */
 
 /**
+ * One mDNS answer as it arrived: its records (answers and additionals together) and the address
+ * it came from.
+ * @typedef {object} BrowsePacket
+ * @property {{ type: string, name: string, data: any }[]} records
+ * @property {string} [from]
+ */
+
+/**
  * Picks the AXti.me computers out of mDNS answers: a service's SRV gives host and port, its TXT
- * the key=value strings, and the host's A record the address. Pure, for tests.
- * @param {{ type: string, name: string, data: any }[]} records Answers and additionals together.
+ * the key=value strings, and the host's A record the address. Each answer is read on its own:
+ * every AXti.me computer that isn't a backup computer calls itself `axtime.local`, and two Pis
+ * can have the same host name, so records from different computers must never be mixed. An
+ * answer with no A record for its SRV's host uses the address it came from. Pure, for tests.
+ * @param {BrowsePacket[]} packets
  * @returns {FoundService[]}
  */
-export function servicesIn(records) {
+export function servicesIn(packets) {
   const suffix = `.${SERVICE_TYPE}`.toLowerCase();
-  /** @type {Map<string, string>} */
-  const addressOf = new Map();
-  for (const r of records) {
-    if (r.type === 'A' && typeof r.data === 'string') addressOf.set(r.name.toLowerCase(), r.data);
-  }
   /** @type {Map<string, FoundService>} */
   const found = new Map();
-  for (const r of records) {
-    if (r.type !== 'SRV' || !r.name.toLowerCase().endsWith(suffix)) continue;
-    const address = addressOf.get(String(r.data?.target ?? '').toLowerCase());
-    if (!address || !Number.isInteger(r.data?.port)) continue;
-    const instance = r.name.slice(0, r.name.length - suffix.length);
-    /** @type {Record<string, string>} */
-    const txt = {};
-    for (const t of records) {
-      if (t.type !== 'TXT' || t.name.toLowerCase() !== r.name.toLowerCase()) continue;
-      for (const part of [t.data].flat()) {
-        const text = Buffer.isBuffer(part) ? part.toString('utf8') : String(part);
-        const eq = text.indexOf('=');
-        if (eq > 0) txt[text.slice(0, eq)] = text.slice(eq + 1);
-      }
+  for (const { records, from } of packets) {
+    /** @type {Map<string, string>} */
+    const addressOf = new Map();
+    for (const r of records) {
+      if (r.type === 'A' && typeof r.data === 'string') addressOf.set(r.name.toLowerCase(), r.data);
     }
-    found.set(`${address}:${r.data.port}`, { instance, address, port: r.data.port, txt });
+    for (const r of records) {
+      if (r.type !== 'SRV' || !r.name.toLowerCase().endsWith(suffix)) continue;
+      const target = String(r.data?.target ?? '').toLowerCase();
+      const address =
+        addressOf.get(target) ?? (from && /^\d+\.\d+\.\d+\.\d+$/.test(from) ? from : '');
+      if (!address || !Number.isInteger(r.data?.port)) continue;
+      const instance = r.name.slice(0, r.name.length - suffix.length);
+      /** @type {Record<string, string>} */
+      const txt = {};
+      for (const t of records) {
+        if (t.type !== 'TXT' || t.name.toLowerCase() !== r.name.toLowerCase()) continue;
+        for (const part of [t.data].flat()) {
+          const text = Buffer.isBuffer(part) ? part.toString('utf8') : String(part);
+          const eq = text.indexOf('=');
+          if (eq > 0) txt[text.slice(0, eq)] = text.slice(eq + 1);
+        }
+      }
+      found.set(`${address}:${r.data.port}`, { instance, address, port: r.data.port, txt });
+    }
   }
   return [...found.values()];
 }
 
 /**
- * Asks the network which AXti.me computers are there and gathers answers for `timeoutMs`.
- * Nothing found (or multicast blocked) is an empty list, never an error: the screen then offers
- * to type an address.
- * @param {{ timeoutMs?: number, log?: import('./log.js').Logger }} [options]
+ * Asks the network which AXti.me computers are there and gathers answers for `timeoutMs`. The
+ * question goes out through every network this computer is on, not just the one with the
+ * default route: a Pi with Ethernet to the home router and Wi-Fi to the event router (or a
+ * field network with no gateway at all, where a plain query has nowhere to go) still finds the
+ * main computer. Nothing found (or multicast blocked) is an empty list, never an error: the
+ * screen then offers to type an address.
+ * @param {object} [options]
+ * @param {number} [options.timeoutMs]
+ * @param {import('./log.js').Logger} [options.log]
+ * @param {() => ReturnType<typeof networkInterfaces>} [options.interfaces]
+ * @param {(address: string) => Promise<import('multicast-dns').MulticastDNS>} [options.create]
+ *   Opens a socket on one address; tests replace it.
  * @returns {Promise<FoundService[]>}
  */
-export async function browseServices({ timeoutMs = 2000, log } = {}) {
-  let mdns;
-  try {
-    const { default: multicastDns } = await import('multicast-dns');
-    mdns = multicastDns();
-  } catch (err) {
-    log?.debug('mDNS browse could not start', { err });
-    return [];
-  }
-  /** @type {{ type: string, name: string, data: any }[]} */
-  const records = [];
-  return new Promise((resolve) => {
-    mdns.on('response', (/** @type {any} */ packet) => {
-      records.push(...(packet.answers ?? []), ...(packet.additionals ?? []));
+export async function browseServices({
+  timeoutMs = 2000,
+  log,
+  interfaces = networkInterfaces,
+  create = open,
+} = {}) {
+  const addresses = lanAddresses(interfaces()).map((a) => a.address);
+  /** @type {BrowsePacket[]} */
+  const packets = [];
+  const sockets = (
+    await Promise.all(
+      addresses.map(async (address) => {
+        try {
+          return await create(address);
+        } catch (err) {
+          log?.debug(`mDNS browse could not start on ${address}`, { err });
+          return null;
+        }
+      }),
+    )
+  ).filter((s) => s !== null);
+  if (sockets.length === 0) return [];
+  for (const mdns of sockets) {
+    mdns.on('response', (/** @type {any} */ packet, /** @type {any} */ rinfo) => {
+      packets.push({
+        records: [...(packet.answers ?? []), ...(packet.additionals ?? [])],
+        from: rinfo?.address,
+      });
     });
     mdns.on('error', () => {});
     try {
       mdns.query({ questions: [{ name: SERVICE_TYPE, type: 'PTR' }] });
     } catch {
-      // Nothing to send through: no network.
+      // Nothing to send through on this network.
     }
+  }
+  return new Promise((resolve) => {
     setTimeout(() => {
-      mdns.destroy();
-      resolve(servicesIn(records));
+      for (const mdns of sockets) mdns.destroy();
+      resolve(servicesIn(packets));
     }, timeoutMs).unref();
   });
 }
