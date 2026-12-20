@@ -150,13 +150,17 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
   /* Aligned run columns (the Table view): the name takes the spare width, then each run under
      its run number, then the best, so the times sit together instead of across a gap. */
   .with-runs.aligned .line {
-    grid-template-columns: var(--space-6) var(--tap-target) minmax(10rem, 1fr) auto auto;
+    grid-template-columns: var(--space-6) var(--tap-target) minmax(12rem, 1fr) minmax(0, max-content) auto;
   }
   .runs-inline[style] {
     --run-col: 6.5rem;
     display: grid;
-    grid-template-columns: repeat(var(--run-slots), var(--run-col));
+    /* Too many runs for the width: they wrap onto a second line, the same in every row and the
+       header, so the columns still line up. */
+    grid-template-columns: repeat(auto-fill, var(--run-col));
     justify-content: start;
+    width: calc(var(--run-slots) * var(--run-col) + (var(--run-slots) - 1) * var(--space-2));
+    max-width: 100%;
     gap: 0 var(--space-2);
     text-align: right;
   }

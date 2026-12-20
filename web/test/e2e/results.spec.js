@@ -195,6 +195,12 @@ test('live results: class, PAX and overall tabs, live updates, runs, search and 
   await api.patch(`/api/v1/participants/${drew.id}`, { data: { runGroupId: lime.id } });
   await lr.getByRole('tab', { name: 'Run group' }).click();
   await expect(lr.getByRole('list', { name: 'Lime results' })).toContainText('Drew');
+  // Nobody in Lime has a time yet: names on a line, each still with its star.
+  await expect(
+    lr
+      .getByRole('list', { name: 'Lime results' })
+      .getByRole('button', { name: `Star #44 Drew ${last}` }),
+  ).toBeVisible();
 
   // The event page links here.
   await page.goto(base);

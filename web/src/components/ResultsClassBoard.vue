@@ -7,8 +7,9 @@
 -->
 <script setup>
 import { ChevronLeft, ChevronRight } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import ResultsTable from './ResultsTable.vue';
+import WaitingDrivers from './WaitingDrivers.vue';
 
 /** Drivers a class card shows before "All 12 in BS". */
 const CARD_ROWS = 6;
@@ -42,14 +43,15 @@ function expand(key) {
   expanded.value = next;
 }
 
-// A phone shows one class at a time.
-const current = ref(0);
-watch(
-  () => props.groups.length,
-  (n) => {
-    if (current.value >= n) current.value = Math.max(0, n - 1);
+// A phone shows one class at a time. It is kept by name: classes move when their first time
+// comes in (timed classes lead) or a search narrows the list.
+const currentKey = ref('');
+const current = computed({
+  get: () => Math.max(0, props.groups.findIndex((g) => g.key === currentKey.value)),
+  set: (i) => {
+    currentKey.value = props.groups[i]?.key ?? '';
   },
-);
+});
 const shown = computed(() => props.groups[current.value] ?? null);
 /** @param {number} step */
 function go(step) {
@@ -129,9 +131,7 @@ const rankOf = (g) =>
           </template>
           <template v-else>
             <p class="muted small waiting-note">No runs yet.</p>
-            <ol class="waiting-names" :aria-label="`${g.label} results`">
-              <li v-for="p in g.drivers" :key="p.id" :data-car="p.carNumber"><strong>#{{ p.carNumber }}</strong> {{ p.firstName }} {{ p.lastName }}</li>
-            </ol>
+            <WaitingDrivers :drivers="g.drivers" :label="`${g.label} results`" :starred="rowProps.starred" @star="emit('star', $event)" />
           </template>
         </section>
       </div>
@@ -233,15 +233,6 @@ const rankOf = (g) =>
 }
 .waiting-note {
   margin: 0;
-}
-.waiting-names {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--font-size-1);
 }
 .pager {
   display: grid;

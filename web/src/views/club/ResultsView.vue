@@ -17,6 +17,7 @@ import ResultsLiveBoard from '../../components/ResultsLiveBoard.vue';
 import ResultsTable from '../../components/ResultsTable.vue';
 import ResultsTools from '../../components/ResultsTools.vue';
 import TtodCard from '../../components/TtodCard.vue';
+import WaitingDrivers from '../../components/WaitingDrivers.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
 import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventResults } from '../../composables/useEventResults.js';
@@ -74,7 +75,7 @@ const { runs } = useAllRuns(eventId, { onError: showError });
 const { ranks: seasonRanks, refresh: refreshSeasonRanks } = useSeasonRanks(eventId);
 const { status } = useConnectionStatus();
 const runCount = computed(() => runs.value.length);
-const { moves, reset: resetMoves } = useRecentMoves(items, runCount);
+const { moves, reset: resetMoves } = useRecentMoves(items, runCount, snapshotAt);
 watch(eventId, resetMoves);
 
 // Multi-day events (phase-14 P14.5): day 2 and later also have the combined boards, and open on
@@ -426,13 +427,11 @@ watch(() => route.params.id, load);
                 :rank="tab === 'group' ? 'overall' : g.usesPax ? 'classPax' : 'class'"
                 :label="`${g.label} results`"
                 v-bind="rowProps"
-                :moves="moves"
+                :moves="tab === 'class' ? moves : undefined"
                 @toggle="toggle"
                 @star="star"
               />
-              <ol v-else class="waiting-names" :aria-label="`${g.label} results`">
-                <li v-for="p in g.drivers" :key="p.id" :data-car="p.carNumber"><strong>#{{ p.carNumber }}</strong> {{ p.firstName }} {{ p.lastName }}</li>
-              </ol>
+              <WaitingDrivers v-else :drivers="g.drivers" :label="`${g.label} results`" :starred="starred" @star="star" />
             </section>
           </template>
           <ResultsTable
@@ -441,7 +440,6 @@ watch(() => route.params.id, load);
             :rank="tab === 'pax' ? 'pax' : 'overall'"
             :label="tab === 'pax' ? 'PAX results' : 'Overall results'"
             v-bind="rowProps"
-            :moves="moves"
             @toggle="toggle"
             @star="star"
           />
@@ -464,9 +462,7 @@ watch(() => route.params.id, load);
               @star="star"
             />
             <!-- Nobody in the group has a time yet: their names on a line, not rows of dashes. -->
-            <ol v-else class="waiting-names" :aria-label="`${g.label} results`">
-              <li v-for="p in g.drivers" :key="p.id" :data-car="p.carNumber"><strong>#{{ p.carNumber }}</strong> {{ p.firstName }} {{ p.lastName }}</li>
-            </ol>
+            <WaitingDrivers v-else :drivers="g.drivers" :label="`${g.label} results`" :starred="starred" @star="star" />
           </section>
         </template>
 
@@ -488,6 +484,8 @@ watch(() => route.params.id, load);
 
 <style scoped>
 .results-page {
+  /* Named so the Live view's class chips hide exactly when its class list shows (both by width). */
+  container: results-page / inline-size;
   display: grid;
   gap: var(--space-3);
 }
@@ -550,7 +548,6 @@ watch(() => route.params.id, load);
   }
   .res-bar {
     width: 100%;
-    flex-wrap: nowrap;
     gap: var(--space-2);
   }
   .view-link {
@@ -613,7 +610,7 @@ watch(() => route.params.id, load);
   z-index: 2;
 }
 /* A laptop: the Live view's class list on the left takes the place of the class chips. */
-@media (min-width: 80rem) {
+@container results-page (min-width: 70rem) {
   .view-live .tools :deep(.classes) {
     display: none;
   }
@@ -630,13 +627,5 @@ watch(() => route.params.id, load);
 }
 .group.waiting .group-title {
   margin-top: var(--space-3);
-}
-.waiting-names {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 </style>

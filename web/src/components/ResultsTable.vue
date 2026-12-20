@@ -120,7 +120,7 @@ const timeLabel = computed(() => (props.rank === 'pax' || props.rank === 'classP
   .head {
     --run-col: 6.5rem;
     display: grid;
-    grid-template-columns: var(--space-6) var(--tap-target) minmax(10rem, 1fr) auto auto;
+    grid-template-columns: var(--space-6) var(--tap-target) minmax(12rem, 1fr) minmax(0, max-content) auto;
     gap: var(--space-2);
     padding: var(--space-1) 0;
     border-bottom: var(--border-width) solid var(--color-border);
@@ -134,8 +134,10 @@ const timeLabel = computed(() => (props.rank === 'pax' || props.rank === 'classP
   }
   .h-runs {
     display: grid;
-    grid-template-columns: repeat(var(--run-slots), var(--run-col));
+    grid-template-columns: repeat(auto-fill, var(--run-col));
     justify-content: start;
+    width: calc(var(--run-slots) * var(--run-col) + (var(--run-slots) - 1) * var(--space-2));
+    max-width: 100%;
     gap: 0 var(--space-2);
     text-align: right;
   }
