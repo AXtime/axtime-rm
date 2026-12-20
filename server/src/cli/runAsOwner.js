@@ -95,7 +95,10 @@ export function ownerOf(dir) {
  */
 export function becomeOwner({ uid, gid }) {
   try {
-    process.initgroups?.(uid, gid);
+    // Node 26 still has initgroups (POSIX only), but @types/node 25+ leaves it out.
+    /** @type {{ initgroups?: (user: number | string, extraGroup: number | string) => void }} */ (
+      /** @type {unknown} */ (process)
+    ).initgroups?.(uid, gid);
   } catch {
     // A folder whose owner has no account any more: just its group.
     process.setgroups?.([gid]);
