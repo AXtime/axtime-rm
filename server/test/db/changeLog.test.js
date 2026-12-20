@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { snapshotDatabase } from '../../src/db/backup.js';
-import { chainHash, changeLogOf, startChangeLog } from '../../src/db/changeLog.js';
+import {
+  chainHash,
+  changeLogOf,
+  logCapFor,
+  logLimitsFor,
+  startChangeLog,
+} from '../../src/db/changeLog.js';
 import { migrate } from '../../src/db/migrate.js';
 import { replicaLogRepo } from '../../src/db/repos/replicaLog.js';
 import { settingsRepo } from '../../src/db/repos/settings.js';
@@ -224,6 +230,44 @@ test('pruning keeps a day, what a copy needs for a week, and at most maxBytes', 
   assert.deepEqual(seqs(), [5]);
   // Pruning is not itself logged.
   assert.equal(replicaLogRepo(db).last()?.seq, 5);
+});
+
+test('with no USB drive or backup computer set up, the log keeps an hour, not a day', (t) => {
+  const HOUR = 60 * 60 * 1000;
+  let now = 0;
+  const db = testDb(t, { clock: () => now });
+  const settings = settingsRepo(db);
+  for (const at of [0, HOUR, 3 * HOUR - 1]) {
+    now = at;
+    settings.set(`k${at}`, 'x');
+  }
+  const seqs = () => entries(db).map((e) => e.seq);
+  assert.deepEqual(logLimitsFor({ copies: true }), {});
+  // With a copy set up, a day stays.
+  log(db).prune({ now: 3 * HOUR, limits: logLimitsFor({ copies: true }) });
+  assert.deepEqual(seqs(), [1, 2, 3]);
+  // Without one, only the last hour (and always the newest).
+  log(db).prune({ now: 3 * HOUR, limits: logLimitsFor({ copies: false }) });
+  assert.deepEqual(seqs(), [3]);
+});
+
+test('the log cap shrinks with a small computer’s memory and free disk', () => {
+  const MB = 1024 * 1024;
+  const GB = 1024 * MB;
+  // A laptop with room: the usual 256 MB.
+  assert.equal(logCapFor({ totalMemBytes: 16 * GB, freeDiskBytes: 200 * GB }), 256 * MB);
+  // A 1 GB server: an eighth of its memory.
+  assert.equal(logCapFor({ totalMemBytes: GB, freeDiskBytes: 30 * GB }), 128 * MB);
+  // A nearly full disk: a tenth of what's free, but never under 16 MB.
+  assert.equal(logCapFor({ totalMemBytes: 16 * GB, freeDiskBytes: 500 * MB }), 50 * MB);
+  assert.equal(logCapFor({ totalMemBytes: 16 * GB, freeDiskBytes: 10 * MB }), 16 * MB);
+  // With a USB drive or backup computer to feed, a busy event day still fits.
+  assert.equal(
+    logCapFor({ totalMemBytes: 16 * GB, freeDiskBytes: 10 * MB, copies: true }),
+    64 * MB,
+  );
+  // Free space unknown: memory alone decides.
+  assert.equal(logCapFor({ totalMemBytes: 2 * GB, freeDiskBytes: null }), 256 * MB);
 });
 
 test('no write escapes: replaying the log rebuilds the database exactly', async (t) => {

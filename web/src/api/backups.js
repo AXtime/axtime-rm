@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { get, post, upload } from './client.js';
+import { get, post, put, upload } from './client.js';
 
 /**
  * @typedef {object} Backup
@@ -15,8 +15,17 @@ import { get, post, upload } from './client.js';
  * @property {string} before The backup of what was there before.
  */
 
-/** @returns {Promise<{ items: Backup[], dir: string }>} */
+/**
+ * @typedef {object} DailySetting
+ * @property {boolean} enabled Whether AXti.me makes a backup each day.
+ * @property {boolean} locked Set by the computer's settings (AXTIME_DAILY_BACKUPS), not here.
+ */
+
+/** @returns {Promise<{ items: Backup[], dir: string, daily: DailySetting }>} */
 export const listBackups = () => get('/backups');
+
+/** @param {boolean} enabled @returns {Promise<{ daily: DailySetting }>} */
+export const setDaily = (enabled) => put('/backups/daily', { enabled });
 
 /** @returns {Promise<{ item: Backup }>} */
 export const createBackup = () => post('/backups', {});

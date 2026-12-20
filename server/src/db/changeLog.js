@@ -15,6 +15,35 @@ export const LOG_LIMITS = Object.freeze({
   maxBytes: 256 * 1024 * 1024,
 });
 
+/**
+ * The limits to prune with. With no USB live backup or backup computer set up, nothing reads the
+ * log back but an event-day recording, moments after each write, so an hour is plenty; one set
+ * up later starts with a full copy anyway. Without this a demo timer running day and night kept
+ * a day of log, hundreds of MB, and the database and every backup carried it.
+ * @param {{ copies: boolean }} state Whether a USB drive or backup computer is set up.
+ * @returns {Partial<typeof LOG_LIMITS>}
+ */
+export function logLimitsFor({ copies }) {
+  return copies ? {} : { minAgeMs: HOUR_MS };
+}
+
+/**
+ * The change log's byte cap for this computer: 256 MB at most, less on a small one. A tenth of
+ * the free disk, so the log never crowds out backups and photos, and an eighth of the memory, so
+ * a restore (which reads a backup into memory) still fits on a 1 GB Pi or server. Never under
+ * 16 MB, or 64 MB with a USB drive or backup computer set up, so a busy event day (tens of MB)
+ * still fits and a copy that was off for a while catches up rather than starting over.
+ * @param {{ totalMemBytes: number, freeDiskBytes: number | null, copies?: boolean }} computer
+ *   `freeDiskBytes` is null when it can't be read.
+ * @returns {number}
+ */
+export function logCapFor({ totalMemBytes, freeDiskBytes, copies = false }) {
+  const MB = 1024 * 1024;
+  let cap = Math.min(LOG_LIMITS.maxBytes, Math.floor(totalMemBytes / 8));
+  if (freeDiskBytes !== null) cap = Math.min(cap, Math.floor(freeDiskBytes / 10));
+  return Math.max((copies ? 64 : 16) * MB, cap);
+}
+
 const EMPTY_HASH = new Uint8Array(32);
 
 /**

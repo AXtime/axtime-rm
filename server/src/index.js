@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { once } from 'node:events';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -12,7 +12,7 @@ import { ConfigError, loadConfig } from './config.js';
 import { defaultDataDir } from './dataDir.js';
 import { ACTIVITY_DB_FILE_NAME, openActivityDatabase } from './db/activity.js';
 import { replaceDatabase } from './db/backup.js';
-import { changeLogOf } from './db/changeLog.js';
+import { changeLogOf, logCapFor, logLimitsFor } from './db/changeLog.js';
 import { schemaVersion as currentSchema, listMigrations, MigrationError } from './db/migrate.js';
 import { followAsCopy, migrateCopyAware, promoteInPlace, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
@@ -51,6 +51,7 @@ import { createLiveLink } from './services/liveLink.js';
 import { createPhotoCopier } from './services/photoCopy.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
+
 import { createRecordingService } from './services/recording.js';
 import { createReplicaFollower, createReplicaSource, emptyDatabase } from './services/replica.js';
 import { createStandbyService, StandbyError } from './services/standby.js';
@@ -255,19 +256,37 @@ export async function startServer({
     stopFollowing(openDb);
     log.info('Finished unpairing this computer: it is an empty install again');
   }
+  /** Free bytes on the data folder's disk, or null when it can't be read. */
+  const freeDisk = () => {
+    try {
+      const fs = statfsSync(config.dataDir);
+      return fs.bavail * fs.bsize;
+    } catch {
+      return null;
+    }
+  };
   const purge = setInterval(
     () => {
       // A backup computer changes nothing of its own (P12.7); the main computer purges.
       if (openDb.readOnly) return;
       const removed = sessions.purgeExpired();
       if (removed > 0) log.debug(`Removed ${removed} expired sessions`);
-      // The change log (phase 12) keeps a day, and what the USB drive still needs for a week.
+      // The change log (phase 12) keeps a day, and what the USB drive still needs for a week;
+      // only an hour when there is no USB drive or backup computer to copy it.
+      const usbKeep = usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY;
+      const copies = Number.isFinite(usbKeep) || standby.node().role !== 'single';
       const pruned =
         changeLogOf(openDb)?.prune({
-          keepFromSeq: Math.min(
-            usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
-            replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
-          ),
+          keepFromSeq: Math.min(usbKeep, replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY),
+          limits: {
+            ...logLimitsFor({ copies }),
+            maxBytes: logCapFor({
+              // A container's memory limit, where there is one, not the host's.
+              totalMemBytes: Math.min(os.totalmem(), process.constrainedMemory() || Infinity),
+              freeDiskBytes: freeDisk(),
+              copies,
+            }),
+          },
         }) ?? 0;
       if (pruned > 0) log.debug(`Removed ${pruned} old change log entries`);
       // Rejected photos go after a week, uploads that never finished after a day (phase 13).
@@ -395,6 +414,8 @@ export async function startServer({
     dataDir: config.dataDir,
     version: VERSION,
     log,
+    settings: machineSettingsRepo(openDb, install.id),
+    dailyOverride: config.dailyBackups,
     // The timer must not feed the database while it is swapped.
     beforeSwap: async () => {
       demoTimer.stop();
@@ -432,8 +453,21 @@ export async function startServer({
       await hardware.start();
     },
   });
+  // A backup killed halfway (the server ran out of memory, the power went) leaves its working
+  // copy behind; clear those now rather than at the next backup.
+  try {
+    backups.clearLeftovers();
+  } catch (err) {
+    log.warn('Could not clear leftover backup folders', { err });
+  }
   // The daily backup: checked a minute after start and then every hour (P8.5).
   const daily = () => {
+    // Also hourly: folders under an hour old at start are kept, and a public demo makes none.
+    try {
+      backups.clearLeftovers();
+    } catch (err) {
+      log.warn('Could not clear leftover backup folders', { err });
+    }
     // A backup computer's copy is the main computer's data; the main computer keeps those.
     if (openDb.readOnly) return;
     if (usersRepo(openDb).count() > 0) backups.dailyIfDue();

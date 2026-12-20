@@ -94,6 +94,7 @@ export const NOT_RECORDED_ROUTES = Object.freeze([
   'POST /events/:id/worker-pins',
   'DELETE /events/:id/worker-pins/:role',
   'POST /backups',
+  'PUT /backups/daily',
   'POST /backups/:name/restore',
   'POST /backups/restore',
   'PUT /usb-backup',

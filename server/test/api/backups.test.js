@@ -129,3 +129,36 @@ test('restore from an upload or a listed backup puts the data back', async (t) =
     404,
   );
 });
+
+test('the owner turns the daily backup off and on; others may not; a bad body is refused', async (t) => {
+  const { url, loginAs } = await setup(t);
+  const owner = await loginAs('owner');
+  assert.deepEqual((await owner.get('/backups')).body.daily, { enabled: true, locked: false });
+
+  const off = await owner.put('/backups/daily', { enabled: false });
+  assert.equal(off.status, 200);
+  assert.deepEqual(off.body.daily, { enabled: false, locked: false });
+  assert.deepEqual((await owner.get('/backups')).body.daily, { enabled: false, locked: false });
+  assert.equal((await owner.put('/backups/daily', { enabled: true })).body.daily.enabled, true);
+
+  const bad = await owner.put('/backups/daily', { enabled: 'yes' });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error.code, 'validation');
+  assert.equal((await owner.put('/backups/daily', {})).status, 400);
+
+  const admin = await loginAs('admin');
+  assert.equal((await admin.put('/backups/daily', { enabled: false })).status, 403);
+  assert.equal((await apiClient(url).put('/backups/daily', { enabled: false })).status, 401);
+});
+
+test('AXTIME_DAILY_BACKUPS overrides the switch, which then can’t be changed', async (t) => {
+  const { url, running } = await startTestServer(t, { env: { AXTIME_DAILY_BACKUPS: '0' } });
+  const passwordHash = await hashPassword(PASSWORD, TEST_HASH_PARAMS);
+  aUser(running.db, { clubId: null, username: 'owner', role: 'owner', passwordHash });
+  const owner = apiClient(url);
+  await owner.post('/auth/login', { username: 'owner', password: PASSWORD });
+  assert.deepEqual((await owner.get('/backups')).body.daily, { enabled: false, locked: true });
+  const refused = await owner.put('/backups/daily', { enabled: true });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error.code, 'conflict');
+});
