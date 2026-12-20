@@ -51,6 +51,7 @@ import { createLiveLink } from './services/liveLink.js';
 import { createPhotoCopier } from './services/photoCopy.js';
 import { clearStalePhotos, createPhotoFiles } from './services/photos.js';
 import { createPublicDemo } from './services/publicDemo.js';
+
 import { createRecordingService } from './services/recording.js';
 import { createReplicaFollower, createReplicaSource, emptyDatabase } from './services/replica.js';
 import { createStandbyService, StandbyError } from './services/standby.js';
@@ -70,6 +71,9 @@ import { createUsbBackupService } from './services/usbBackup.js';
 import { installTag } from './standby/crypto.js';
 import { listDrives } from './usb/drives.js';
 import { BUILD, VERSION } from './version.js';
+
+/** The change log a public demo keeps: an hour, at most 16 MB. */
+const PUBLIC_DEMO_LOG_LIMITS = { minAgeMs: 60 * 60 * 1000, maxBytes: 16 * 1024 * 1024 };
 
 /** Names the `before-replace` backup whose photos still need moving aside (P12.9c). */
 const PHOTOS_ASIDE_FILE = 'photos-aside.txt';
@@ -268,6 +272,9 @@ export async function startServer({
             usbBackup?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
             replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY,
           ),
+          // A public demo has no USB drive or backup computer to feed, and its nonstop demo
+          // timer writes about 300 MB of log a day (every finish rescores the event): keep little.
+          limits: config.publicDemo ? PUBLIC_DEMO_LOG_LIMITS : undefined,
         }) ?? 0;
       if (pruned > 0) log.debug(`Removed ${pruned} old change log entries`);
       // Rejected photos go after a week, uploads that never finished after a day (phase 13).
