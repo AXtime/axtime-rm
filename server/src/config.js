@@ -40,6 +40,12 @@ export const LOG_LEVELS = /** @type {const} */ (['debug', 'info', 'warn', 'error
  *   app reviewers and clubs trying RM): only the demo club, kept running and fresh by itself; no
  *   password sign-in, setup wizard or photo uploads; live.axti.me, MotorsportReg, updates and
  *   axtime.local off (`AXTIME_PUBLIC_DEMO=1` or `"publicDemo": true`). See docs/public-demo.md.
+ * @property {boolean} dailyBackups Makes the automatic daily backup (P8.5). On unless set off
+ *   (`AXTIME_DAILY_BACKUPS=0` or `"dailyBackups": false`); a public demo defaults to off.
+ * @property {number} changeLogMaxMb The most the change log (phase 12, what a USB backup or backup
+ *   computer copies from) may hold, in MB; the oldest entries are trimmed hourly past it. A copy
+ *   that falls further behind takes a fresh full copy instead (`AXTIME_CHANGE_LOG_MAX_MB` or
+ *   `"changeLogMaxMb"`). 256 by default; a public demo defaults to 16.
  * @property {boolean} trustProxy RM is reached through a reverse proxy on this computer (Caddy for
  *   HTTPS): a request from this computer is counted by the address in its X-Forwarded-For header,
  *   so rate limits see each visitor (`AXTIME_TRUST_PROXY=1` or `"trustProxy": true`).
@@ -75,6 +81,16 @@ export const DEFAULT_SESSION_REQUESTS_PER_MINUTE = 600;
  * per browser tab: a laptop running the Time Keeper, the announcer and two TV displays uses four.
  */
 export const DEFAULT_SOCKETS_PER_ADDRESS = 20;
+
+/** The change log's cap in MB, unless the config sets another (`changeLogMaxMb`). */
+export const DEFAULT_CHANGE_LOG_MAX_MB = 256;
+
+/**
+ * A public demo's own defaults where the config doesn't say: it has made-up data that rebuilds
+ * itself, no USB backup or backup computer, and a demo timer that runs all day and night (about
+ * 18 MB of change log an hour).
+ */
+const PUBLIC_DEMO_DEFAULTS = Object.freeze({ dailyBackups: false, changeLogMaxMb: 16 });
 
 /** Values written to a new config file on first run. The data dir is never stored in the file. */
 export const DEFAULTS = Object.freeze({
@@ -155,6 +171,14 @@ const FileSchema = v.object({
   ),
   publicDemo: v.optional(v.boolean('must be true or false')),
   trustProxy: v.optional(v.boolean('must be true or false')),
+  dailyBackups: v.optional(v.boolean('must be true or false')),
+  changeLogMaxMb: v.optional(
+    v.pipe(
+      v.number('must be a number'),
+      v.integer('must be a whole number'),
+      v.minValue(1, 'must be 1 or more'),
+    ),
+  ),
 });
 
 /** Thrown for any config problem; the message is written for the person running the server. */
@@ -220,10 +244,12 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
   if (env.AXTIME_UPDATES_ENABLED) fromEnv.updatesEnabled = flagOf(env.AXTIME_UPDATES_ENABLED);
   if (env.AXTIME_PUBLIC_DEMO) fromEnv.publicDemo = flagOf(env.AXTIME_PUBLIC_DEMO);
   if (env.AXTIME_TRUST_PROXY) fromEnv.trustProxy = flagOf(env.AXTIME_TRUST_PROXY);
+  if (env.AXTIME_DAILY_BACKUPS) fromEnv.dailyBackups = flagOf(env.AXTIME_DAILY_BACKUPS);
   for (const [key, name] of /** @type {const} */ ([
     ['rateLimit', 'AXTIME_RATE_LIMIT'],
     ['sessionRateLimit', 'AXTIME_SESSION_RATE_LIMIT'],
     ['socketsPerAddress', 'AXTIME_SOCKETS_PER_ADDRESS'],
+    ['changeLogMaxMb', 'AXTIME_CHANGE_LOG_MAX_MB'],
   ])) {
     const value = env[name];
     if (value) fromEnv[key] = /^\d+$/.test(value) ? Number(value) : value;
@@ -246,6 +272,8 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
       socketsPerAddress: 'AXTIME_SOCKETS_PER_ADDRESS',
       publicDemo: 'AXTIME_PUBLIC_DEMO',
       trustProxy: 'AXTIME_TRUST_PROXY',
+      dailyBackups: 'AXTIME_DAILY_BACKUPS',
+      changeLogMaxMb: 'AXTIME_CHANGE_LOG_MAX_MB',
     });
     throw new ConfigError(`Invalid environment variables:\n${issues}`);
   }
@@ -264,6 +292,9 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
     socketsPerAddress: DEFAULT_SOCKETS_PER_ADDRESS,
     publicDemo: false,
     trustProxy: false,
+    dailyBackups: true,
+    changeLogMaxMb: DEFAULT_CHANGE_LOG_MAX_MB,
+    ...((parsedEnv.output.publicDemo ?? parsedFile.output.publicDemo) ? PUBLIC_DEMO_DEFAULTS : {}),
     ...parsedFile.output,
     ...parsedEnv.output,
     dataDir,

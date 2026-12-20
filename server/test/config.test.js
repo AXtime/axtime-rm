@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import {
   CONFIG_FILE_NAME,
   ConfigError,
+  DEFAULT_CHANGE_LOG_MAX_MB,
   DEFAULT_LIVE_URL,
   DEFAULT_MSR_URL,
   DEFAULT_REQUESTS_PER_MINUTE,
@@ -33,6 +34,8 @@ test('first run creates the config file with defaults in ./data', (t) => {
     socketsPerAddress: DEFAULT_SOCKETS_PER_ADDRESS,
     publicDemo: false,
     trustProxy: false,
+    dailyBackups: true,
+    changeLogMaxMb: DEFAULT_CHANGE_LOG_MAX_MB,
     dataDir: path.join(cwd, 'data'),
   });
   const written = JSON.parse(readFileSync(path.join(cwd, 'data', CONFIG_FILE_NAME), 'utf8'));
@@ -62,6 +65,8 @@ test('the config file overrides defaults and env vars override the file', (t) =>
     socketsPerAddress: DEFAULT_SOCKETS_PER_ADDRESS,
     publicDemo: false,
     trustProxy: false,
+    dailyBackups: true,
+    changeLogMaxMb: DEFAULT_CHANGE_LOG_MAX_MB,
     dataDir,
   });
 
@@ -98,6 +103,8 @@ test('the config file overrides defaults and env vars override the file', (t) =>
     socketsPerAddress: 5,
     publicDemo: false,
     trustProxy: false,
+    dailyBackups: true,
+    changeLogMaxMb: DEFAULT_CHANGE_LOG_MAX_MB,
     dataDir,
   });
 });
@@ -234,5 +241,38 @@ test('a public demo turns off live.axti.me, MotorsportReg, updates and axtime.lo
     () => loadConfig({ env: { AXTIME_PUBLIC_DEMO: 'yes' }, cwd }),
     (err) =>
       err instanceof ConfigError && /AXTIME_PUBLIC_DEMO must be true or false/.test(err.message),
+  );
+});
+
+test('daily backups and the change log cap are settings; a public demo has its own defaults', (t) => {
+  const cwd = tempDir(t);
+  const dir = path.join(cwd, 'data');
+  const normal = loadConfig({ env: {}, cwd });
+  assert.equal(normal.dailyBackups, true);
+  assert.equal(normal.changeLogMaxMb, 256);
+
+  const demo = loadConfig({ env: { AXTIME_PUBLIC_DEMO: '1' }, cwd });
+  assert.equal(demo.dailyBackups, false);
+  assert.equal(demo.changeLogMaxMb, 16);
+
+  // What the file or the environment says wins, on a public demo too.
+  writeFileSync(
+    path.join(dir, CONFIG_FILE_NAME),
+    JSON.stringify({ publicDemo: true, dailyBackups: true, changeLogMaxMb: 64 }),
+  );
+  const set = loadConfig({ env: { AXTIME_CHANGE_LOG_MAX_MB: '32' }, cwd });
+  assert.equal(set.dailyBackups, true);
+  assert.equal(set.changeLogMaxMb, 32);
+  assert.equal(loadConfig({ env: { AXTIME_DAILY_BACKUPS: '0' }, cwd }).dailyBackups, false);
+
+  assert.throws(
+    () => loadConfig({ env: { AXTIME_CHANGE_LOG_MAX_MB: '0' }, cwd }),
+    (err) =>
+      err instanceof ConfigError && /AXTIME_CHANGE_LOG_MAX_MB must be 1 or more/.test(err.message),
+  );
+  assert.throws(
+    () => loadConfig({ env: { AXTIME_DAILY_BACKUPS: 'maybe' }, cwd }),
+    (err) =>
+      err instanceof ConfigError && /AXTIME_DAILY_BACKUPS must be true or false/.test(err.message),
   );
 });
