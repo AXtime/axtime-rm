@@ -4,13 +4,18 @@
 // start it on a fresh data folder, wait for /api/v1/health, check the version and commit, load
 // the web app and one of its scripts, run the setup wizard and list serial ports (serialport
 // loads inside the executable, ADR 002), choose a pretend USB stick and wait for the live
-// copy (its writer thread loads from inside the executable, Phase 12), check it is still running,
+// copy (its writer thread loads from inside the executable, Phase 12), download a pretend update
+// from a local stand-in for GitHub (file writes inside the executable: Node 26's virtual file
+// system once crashed them, see server/src/fileSink.js), check it is still running,
 // stop it, and check it stopped cleanly. Prints cold start
 // and resident memory for ADR 001's budget (cold start under 2 s, idle RSS under 120 MB).
 //
 //   node scripts/smoke-sea.js dist/release/axtime-<version>-<target>[.exe]
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -36,6 +41,54 @@ const check = (ok, what) => {
   if (!ok) failures.push(what);
 };
 
+// A stand-in for GitHub's releases API: one release, 99.0.0, whose file for every target is 4 MB
+// sent in many small pieces, so pieces wait while the download file is still opening.
+const UPDATE = Buffer.alloc(4 * 1024 * 1024, 7);
+const UPDATE_SHA = createHash('sha256').update(UPDATE).digest('hex');
+const TARGETS = ['linux-x64', 'linux-arm64', 'darwin-arm64', 'darwin-x64', 'win-x64'];
+/** @param {string} target */
+const updateName = (target) =>
+  `axtime-99.0.0-${target}${target.startsWith('linux') ? '.tar.gz' : '.zip'}`;
+const github = createServer((req, res) => {
+  const here = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (github.address()).port}`;
+  if (req.url?.startsWith('/repos/')) {
+    res.setHeader('content-type', 'application/json');
+    res.end(
+      JSON.stringify([
+        {
+          tag_name: 'v99.0.0',
+          name: 'v99.0.0',
+          body: '',
+          draft: false,
+          prerelease: false,
+          published_at: '2026-01-01T00:00:00Z',
+          html_url: `${here}/release`,
+          assets: [
+            ...TARGETS.map((t) => ({
+              name: updateName(t),
+              size: UPDATE.length,
+              browser_download_url: `${here}/dl/${updateName(t)}`,
+            })),
+            { name: 'SHA256SUMS', size: 1000, browser_download_url: `${here}/dl/SHA256SUMS` },
+          ],
+        },
+      ]),
+    );
+  } else if (req.url === '/dl/SHA256SUMS') {
+    res.end(TARGETS.map((t) => `${UPDATE_SHA}  ${updateName(t)}\n`).join(''));
+  } else if (req.url?.startsWith('/dl/')) {
+    res.setHeader('content-length', String(UPDATE.length));
+    for (let i = 0; i < UPDATE.length; i += 16 * 1024) res.write(UPDATE.subarray(i, i + 16 * 1024));
+    res.end();
+  } else {
+    res.statusCode = 404;
+    res.end();
+  }
+});
+github.listen(0, '127.0.0.1');
+await once(github, 'listening');
+const githubUrl = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (github.address()).port}`;
+
 report('executable size', `${(statSync(exe).size / 2 ** 20).toFixed(1)} MB`);
 
 let log = '';
@@ -47,6 +100,7 @@ const server = spawn(exe, [], {
     AXTIME_PORT: String(port),
     AXTIME_HOST: '127.0.0.1',
     AXTIME_USB_ROOTS: usbRoot,
+    AXTIME_UPDATES_URL: githubUrl,
   },
 });
 server.stdout.on('data', (d) => {
@@ -141,9 +195,38 @@ try {
     const rss = await rssMb(server.pid);
     if (rss !== null) report('RSS with the USB copy running', `${rss.toFixed(1)} MB`);
   }
+
+  // Check for updates and Download, as on Server settings → Updates.
+  const checked = await fetch(`${base}/api/v1/server/updates/check`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ includePrereleases: false }),
+  });
+  const found = await checked.json().catch(() => ({}));
+  check(found.ok === true && found.latest?.version === '99.0.0', 'update check found no 99.0.0');
+  const download = await fetch(`${base}/api/v1/server/updates/download`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ version: '99.0.0' }),
+  });
+  check(download.status === 202, `update download answered ${download.status}`);
+  /** @type {{ state?: string, problem?: string | null, file?: string | null }} */
+  let state = {};
+  for (let i = 0; i < 100 && (state.state === undefined || state.state === 'downloading'); i++) {
+    await sleep(100);
+    const res = await fetch(`${base}/api/v1/server/updates/download`, { headers: { cookie } });
+    state = (await res.json().catch(() => ({}))).download ?? {};
+  }
+  report('update download', `${state.state}${state.problem ? `: ${state.problem}` : ''}`);
+  check(state.state === 'ready', `update download is ${state.state}`);
+  check(
+    !!state.file && existsSync(state.file) && statSync(state.file).size === UPDATE.length,
+    'the downloaded update is missing or the wrong size',
+  );
 } catch (err) {
   failures.push(err instanceof Error ? err.message : String(err));
 } finally {
+  github.close();
   // Still running after the checks and the idle wait: a crash here must not pass as a stop.
   const alive = server.exitCode === null && server.signalCode === null;
   check(
