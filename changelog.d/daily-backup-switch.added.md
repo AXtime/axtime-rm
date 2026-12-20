@@ -1,0 +1,1 @@
+- **Daily backup switch:** the Backups page has a **Daily backup** switch, on by default, for the install owner to turn the automatic daily backup off and on. A demo or test server can set it with `AXTIME_DAILY_BACKUPS`, which then shows the switch as set by the computer's settings.

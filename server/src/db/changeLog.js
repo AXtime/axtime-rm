@@ -27,6 +27,22 @@ export function logLimitsFor({ copies }) {
   return copies ? {} : { minAgeMs: HOUR_MS };
 }
 
+/**
+ * The change log's byte cap for this computer: 256 MB at most, less on a small one. A tenth of
+ * the free disk, so the log never crowds out backups and photos, and an eighth of the memory, so
+ * a restore (which reads a backup into memory) still fits on a 1 GB Pi or server. Never under
+ * 16 MB: a long event day is tens of MB, and a copy further behind takes a fresh snapshot.
+ * @param {{ totalMemBytes: number, freeDiskBytes: number | null }} computer `freeDiskBytes` is
+ *   null when it can't be read.
+ * @returns {number}
+ */
+export function logCapFor({ totalMemBytes, freeDiskBytes }) {
+  const MB = 1024 * 1024;
+  let cap = Math.min(LOG_LIMITS.maxBytes, Math.floor(totalMemBytes / 8));
+  if (freeDiskBytes !== null) cap = Math.min(cap, Math.floor(freeDiskBytes / 10));
+  return Math.max(16 * MB, cap);
+}
+
 const EMPTY_HASH = new Uint8Array(32);
 
 /**

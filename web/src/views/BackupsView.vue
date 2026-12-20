@@ -30,6 +30,9 @@ onMounted(() => clubs.load().catch(() => {}));
 /** @type {import('vue').Ref<import('../api/backups.js').Backup[]>} */
 const items = ref([]);
 const dir = ref('');
+/** @type {import('vue').Ref<import('../api/backups.js').DailySetting | null>} */
+const daily = ref(null);
+const savingDaily = ref(false);
 const loading = ref(true);
 const error = ref('');
 const busy = ref(false);
@@ -60,6 +63,7 @@ async function load() {
     const res = await backupsApi.listBackups();
     items.value = res.items;
     dir.value = res.dir;
+    daily.value = res.daily;
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -75,6 +79,22 @@ onMounted(async () => {
     document.getElementById('usb-backup')?.scrollIntoView({ block: 'start' });
   }
 });
+
+/** @param {Event} e */
+async function changeDaily(e) {
+  const enabled = /** @type {HTMLInputElement} */ (e.target).checked;
+  savingDaily.value = true;
+  try {
+    daily.value = (await backupsApi.setDaily(enabled)).daily;
+    toasts.success(enabled ? 'Daily backups are on.' : 'Daily backups are off.');
+  } catch (err) {
+    toasts.error(err instanceof Error ? err.message : String(err));
+    // Show the switch as it really is.
+    await load().catch(() => {});
+  } finally {
+    savingDaily.value = false;
+  }
+}
 
 async function makeOne() {
   busy.value = true;
@@ -181,10 +201,24 @@ async function restore() {
     <section class="stack">
       <PageHeader title="Backups" />
       <p class="muted">
-        A backup holds every club's events, results, members and course maps. AXti.me makes one each
-        day and before every upgrade or restore, and keeps the last 14 of those; the ones you make
-        are kept until you delete them from the folder.
+        A backup holds every club's events, results, members and course maps. AXti.me makes one
+        before every upgrade or restore, and each day while <strong>Daily backup</strong> is on, and
+        keeps the last 14 of those; the ones you make are kept until you delete them from the
+        folder.
       </p>
+      <label v-if="daily" class="check" data-testid="daily-backup">
+        <input
+          type="checkbox"
+          :checked="daily.enabled"
+          :disabled="daily.locked || savingDaily"
+          @change="changeDaily"
+        />
+        <span>
+          Daily backup
+          <span v-if="daily.locked" class="muted">(set by this computer’s settings)</span>
+          <span v-else class="muted">(once a day while AXti.me is running)</span>
+        </span>
+      </label>
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
 
       <div class="row">

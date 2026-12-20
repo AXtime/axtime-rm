@@ -38,6 +38,7 @@ import { listMigrations, migrate, resumeChangeLog, schemaVersion } from '../db/m
 import { promoteCopy, readCopyMeta, recoverHotJournal } from '../db/replicaCopy.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { clubsRepo } from '../db/repos/clubs.js';
+import { settingsRepo } from '../db/repos/settings.js';
 import { openDatabase } from '../db/sqlite.js';
 import { findUsbBackup, readUsbManifest } from '../usb/drives.js';
 import { noteTimerGap } from './timerGap.js';
@@ -70,6 +71,8 @@ const ZIP_CHUNK = 2 ** 20;
 // Working folders older than this are left over from a backup or restore that never finished
 // (the server was killed or the power went), and are removed.
 const LEFTOVER_MS = 60 * 60 * 1000;
+// The Backups page's Daily backup switch, as `{ enabled: boolean }`; on when never set.
+const DAILY_SETTING = 'dailyBackups';
 const NOT_A_BACKUP = 'This is not an AXti.me backup (.axtbak) file.';
 
 const ManifestSchema = v.object({
@@ -349,6 +352,8 @@ function clubsIn(file) {
  *   hardware) before the database changes.
  * @param {(swapped: boolean) => Promise<void> | void} [deps.afterSwap] Resumes it; when
  *   `swapped`, first drops what other parts of the server keep in memory.
+ * @param {boolean} [deps.dailyOverride] Set by the config (`AXTIME_DAILY_BACKUPS`, for a demo or
+ *   test server): wins over the Daily backup switch, which then can't be changed.
  */
 export function createBackupService({
   db,
@@ -359,6 +364,7 @@ export function createBackupService({
   migrationsDir,
   beforeSwap = () => {},
   afterSwap = () => {},
+  dailyOverride,
 }) {
   const dir = path.join(dataDir, 'backups');
   const uploadsDir = path.join(dataDir, 'uploads');
@@ -763,8 +769,27 @@ export function createBackupService({
     }
   }
 
-  /** Makes the daily backup when the newest one is a day old (or there is none). */
+  /**
+   * The Daily backup switch.
+   * @returns {{ enabled: boolean, locked: boolean }} `locked` when the config overrides it.
+   */
+  function daily() {
+    if (dailyOverride !== undefined) return { enabled: dailyOverride, locked: true };
+    const saved = /** @type {{ enabled?: unknown } | undefined} */ (
+      settingsRepo(db).get(DAILY_SETTING)
+    );
+    return { enabled: saved?.enabled !== false, locked: false };
+  }
+
+  /** @param {boolean} enabled */
+  function setDaily(enabled) {
+    settingsRepo(db).set(DAILY_SETTING, { enabled });
+    return daily();
+  }
+
+  /** Makes the daily backup when it is on and the newest one is a day old (or there is none). */
   function dailyIfDue() {
+    if (!daily().enabled) return null;
     const newest = list()[0];
     if (newest && clock() - newest.createdAt < DAY_MS) return null;
     try {
@@ -783,6 +808,8 @@ export function createBackupService({
     restore,
     restoreUsb,
     dailyIfDue,
+    daily,
+    setDaily,
     clearLeftovers,
     holdRequest,
     /** True while a restore swaps the data: other requests wait. */

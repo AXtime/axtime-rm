@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from 'node:fs';
 import express, { Router } from 'express';
+import * as v from 'valibot';
 import { authOf, requirePermission } from '../auth/middleware.js';
 import { auditRepo } from '../db/repos/audit.js';
 import { HttpError } from './errors.js';
 import { NoBodySchema } from './schemas/timing.js';
 import { parseBody } from './validate.js';
+
+const DailySchema = v.strictObject({ enabled: v.boolean('must be true or false') });
 
 /** Biggest backup accepted for a restore: far above a busy club's decade of data. */
 export const MAX_BACKUP_BYTES = 1024 * 1024 * 1024;
@@ -28,7 +31,21 @@ export function backupsRouter({ db, backups }) {
   const actorOf = (req) => authOf(req)?.user?.username ?? null;
 
   router.get('/backups', manage, (_req, res) => {
-    res.json({ items: backups.list(), dir: backups.dir });
+    res.json({ items: backups.list(), dir: backups.dir, daily: backups.daily() });
+  });
+
+  // The Daily backup switch.
+  router.put('/backups/daily', manage, (req, res) => {
+    const { enabled } = parseBody(DailySchema, req.body);
+    if (backups.daily().locked) {
+      throw new HttpError(
+        'conflict',
+        'Daily backups are set by this computer’s settings (AXTIME_DAILY_BACKUPS), not here.',
+      );
+    }
+    const daily = backups.setDaily(enabled);
+    audit.record({ actor: actorOf(req), action: 'backup.daily', detail: { enabled } });
+    res.json({ daily });
   });
 
   router.post('/backups', manage, (req, res) => {

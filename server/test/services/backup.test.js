@@ -454,6 +454,21 @@ test('the daily backup runs when the newest backup is a day old', (t) => {
   assert.equal(service.create('manual').name, 'axtime-20260602-080000-2-manual.axtbak');
 });
 
+test('the daily backup switch: off skips it, the config override wins and locks it', (t) => {
+  const { service } = setup(t);
+  assert.deepEqual(service.daily(), { enabled: true, locked: false });
+  assert.deepEqual(service.setDaily(false), { enabled: false, locked: false });
+  assert.equal(service.dailyIfDue(), null);
+  assert.deepEqual(service.list(), []);
+  service.setDaily(true);
+  assert.equal(service.dailyIfDue()?.kind, 'daily');
+
+  const forcedOff = setup(t, { dailyOverride: false }).service;
+  forcedOff.setDaily(true);
+  assert.deepEqual(forcedOff.daily(), { enabled: false, locked: true });
+  assert.equal(forcedOff.dailyIfDue(), null);
+});
+
 /**
  * A USB live backup as the writer leaves it on a stick (P12.5): the copy, its manifest and the
  * uploads, made from another computer's database.

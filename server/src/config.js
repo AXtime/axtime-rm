@@ -40,6 +40,9 @@ export const LOG_LEVELS = /** @type {const} */ (['debug', 'info', 'warn', 'error
  *   app reviewers and clubs trying RM): only the demo club, kept running and fresh by itself; no
  *   password sign-in, setup wizard or photo uploads; live.axti.me, MotorsportReg, updates and
  *   axtime.local off (`AXTIME_PUBLIC_DEMO=1` or `"publicDemo": true`). See docs/public-demo.md.
+ * @property {boolean} [dailyBackups] Overrides the **Daily backup** switch on the
+ *   Backups page, for a demo or a test server (`AXTIME_DAILY_BACKUPS=0`/`1` or
+ *   `"dailyBackups"`); unset, the switch decides.
  * @property {boolean} trustProxy RM is reached through a reverse proxy on this computer (Caddy for
  *   HTTPS): a request from this computer is counted by the address in its X-Forwarded-For header,
  *   so rate limits see each visitor (`AXTIME_TRUST_PROXY=1` or `"trustProxy": true`).
@@ -155,6 +158,7 @@ const FileSchema = v.object({
   ),
   publicDemo: v.optional(v.boolean('must be true or false')),
   trustProxy: v.optional(v.boolean('must be true or false')),
+  dailyBackups: v.optional(v.boolean('must be true or false')),
 });
 
 /** Thrown for any config problem; the message is written for the person running the server. */
@@ -220,6 +224,7 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
   if (env.AXTIME_UPDATES_ENABLED) fromEnv.updatesEnabled = flagOf(env.AXTIME_UPDATES_ENABLED);
   if (env.AXTIME_PUBLIC_DEMO) fromEnv.publicDemo = flagOf(env.AXTIME_PUBLIC_DEMO);
   if (env.AXTIME_TRUST_PROXY) fromEnv.trustProxy = flagOf(env.AXTIME_TRUST_PROXY);
+  if (env.AXTIME_DAILY_BACKUPS) fromEnv.dailyBackups = flagOf(env.AXTIME_DAILY_BACKUPS);
   for (const [key, name] of /** @type {const} */ ([
     ['rateLimit', 'AXTIME_RATE_LIMIT'],
     ['sessionRateLimit', 'AXTIME_SESSION_RATE_LIMIT'],
@@ -246,6 +251,7 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), write = tru
       socketsPerAddress: 'AXTIME_SOCKETS_PER_ADDRESS',
       publicDemo: 'AXTIME_PUBLIC_DEMO',
       trustProxy: 'AXTIME_TRUST_PROXY',
+      dailyBackups: 'AXTIME_DAILY_BACKUPS',
     });
     throw new ConfigError(`Invalid environment variables:\n${issues}`);
   }

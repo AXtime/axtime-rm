@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { once } from 'node:events';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -12,7 +12,7 @@ import { ConfigError, loadConfig } from './config.js';
 import { defaultDataDir } from './dataDir.js';
 import { ACTIVITY_DB_FILE_NAME, openActivityDatabase } from './db/activity.js';
 import { replaceDatabase } from './db/backup.js';
-import { changeLogOf, logLimitsFor } from './db/changeLog.js';
+import { changeLogOf, logCapFor, logLimitsFor } from './db/changeLog.js';
 import { schemaVersion as currentSchema, listMigrations, MigrationError } from './db/migrate.js';
 import { followAsCopy, migrateCopyAware, promoteInPlace, stopFollowing } from './db/replicaCopy.js';
 import { clubsRepo } from './db/repos/clubs.js';
@@ -256,6 +256,15 @@ export async function startServer({
     stopFollowing(openDb);
     log.info('Finished unpairing this computer: it is an empty install again');
   }
+  /** Free bytes on the data folder's disk, or null when it can't be read. */
+  const freeDisk = () => {
+    try {
+      const fs = statfsSync(config.dataDir);
+      return fs.bavail * fs.bsize;
+    } catch {
+      return null;
+    }
+  };
   const purge = setInterval(
     () => {
       // A backup computer changes nothing of its own (P12.7); the main computer purges.
@@ -268,9 +277,12 @@ export async function startServer({
       const pruned =
         changeLogOf(openDb)?.prune({
           keepFromSeq: Math.min(usbKeep, replicaSource?.keepFromSeq() ?? Number.POSITIVE_INFINITY),
-          limits: logLimitsFor({
-            copies: Number.isFinite(usbKeep) || standby.node().role !== 'single',
-          }),
+          limits: {
+            ...logLimitsFor({
+              copies: Number.isFinite(usbKeep) || standby.node().role !== 'single',
+            }),
+            maxBytes: logCapFor({ totalMemBytes: os.totalmem(), freeDiskBytes: freeDisk() }),
+          },
         }) ?? 0;
       if (pruned > 0) log.debug(`Removed ${pruned} old change log entries`);
       // Rejected photos go after a week, uploads that never finished after a day (phase 13).
@@ -398,6 +410,7 @@ export async function startServer({
     dataDir: config.dataDir,
     version: VERSION,
     log,
+    dailyOverride: config.dailyBackups,
     // The timer must not feed the database while it is swapped.
     beforeSwap: async () => {
       demoTimer.stop();

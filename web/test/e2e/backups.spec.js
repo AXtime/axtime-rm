@@ -16,6 +16,16 @@ test('backups page: make one, download it, and a restore asks for RESTORE and ch
 
   await page.goto('/backups');
   await expect(page.getByRole('heading', { name: 'Backups', level: 1 })).toBeVisible();
+  // The Daily backup switch saves straight away (off, then back on for the other specs).
+  const daily = page.getByRole('checkbox', { name: /Daily backup/ });
+  await expect(daily).toBeEnabled();
+  for (const on of [false, true]) {
+    await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/api/v1/backups/daily') && r.ok()),
+      daily.setChecked(on),
+    ]);
+    await expect(daily).toBeChecked({ checked: on });
+  }
   // The phone and desktop runs share one server, so find this run's backup by the name the server
   // gave it rather than taking the first row.
   const [made] = await Promise.all([
