@@ -6,20 +6,22 @@
   from the results and runs streams; a dropped connection shows a banner and catches up by itself.
 -->
 <script setup>
-import { Download } from '@lucide/vue';
+import { Activity, Download, LayoutGrid, Rows3 } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import * as eventsApi from '../../api/events.js';
-import ClassPicker from '../../components/ClassPicker.vue';
 import CombinedTable from '../../components/CombinedTable.vue';
 import EmptyState from '../../components/EmptyState.vue';
+import ResultsClassBoard from '../../components/ResultsClassBoard.vue';
+import ResultsLiveBoard from '../../components/ResultsLiveBoard.vue';
 import ResultsTable from '../../components/ResultsTable.vue';
-import SearchField from '../../components/SearchField.vue';
+import ResultsTools from '../../components/ResultsTools.vue';
 import TtodCard from '../../components/TtodCard.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
 import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventResults } from '../../composables/useEventResults.js';
 import { useInstallPrompt } from '../../composables/useInstallPrompt.js';
+import { useRecentMoves } from '../../composables/useRecentMoves.js';
 import { useSeasonRanks } from '../../composables/useSeasonRanks.js';
 import {
   boardEventOf,
@@ -46,6 +48,7 @@ import {
   toggleStarred,
   updatedText,
 } from '../../results.js';
+import { followCards, latestFinishes, RESULT_VIEWS, viewOf } from '../../resultsViews.js';
 import { useClubsStore } from '../../stores/clubs.js';
 
 const route = useRoute();
@@ -70,6 +73,9 @@ const { canInstall, install } = useInstallPrompt();
 const { runs } = useAllRuns(eventId, { onError: showError });
 const { ranks: seasonRanks, refresh: refreshSeasonRanks } = useSeasonRanks(eventId);
 const { status } = useConnectionStatus();
+const runCount = computed(() => runs.value.length);
+const { moves, reset: resetMoves } = useRecentMoves(items, runCount);
+watch(eventId, resetMoves);
 
 // Multi-day events (phase-14 P14.5): day 2 and later also have the combined boards, and open on
 // them once any day has a time; every day links to the last day's combined board.
@@ -100,6 +106,12 @@ const combinedTab = computed(() => COMBINED_KEYS.has(tab.value));
 const dayTab = computed(() =>
   /** @type {'class' | 'pax' | 'overall' | 'group'} */ (combinedTab.value ? 'overall' : tab.value),
 );
+// The view (Table, Classes, Live) is in the address like the tab, so a shared link opens it.
+const view = computed(() => viewOf(route.query.view));
+const VIEW_ICONS = { table: Rows3, classes: LayoutGrid, live: Activity };
+/** @param {string} key */
+const viewTo = (key) => ({ query: { ...route.query, view: key === 'table' ? undefined : key } });
+
 const text = ref('');
 const pickedClass = ref('');
 const storage = typeof localStorage === 'undefined' ? null : localStorage;
@@ -109,6 +121,10 @@ const open = ref(new Set());
 
 const runGroups = computed(() => new Map((event.value?.runGroups ?? []).map((g) => [g.id, g])));
 const driverRuns = computed(() => runsByDriver(/** @type {any} */ (runs.value)));
+const follows = computed(() => followCards(items.value, starred.value, driverRuns.value));
+const finishes = computed(() =>
+  latestFinishes(/** @type {any} */ (runs.value), items.value, driverRuns.value, moves.value, 10),
+);
 const found = computed(() => searchResults(items.value, text.value));
 const cards = computed(() => statCards(stats.value, items.value));
 const allClasses = computed(() => classGroups(items.value).map((g) => g.key));
@@ -123,6 +139,25 @@ const groups = computed(() => {
   }
 });
 const flat = computed(() => (tab.value === 'pax' ? paxOrder(found.value) : overallOrder(found.value)));
+/** @param {{ drivers: import('../../results.js').ResultItem[] }} g */
+const hasTimes = (g) => g.drivers.some((p) => p.bestMs > 0);
+// The Classes view shows every class (a phone pages through them), so it ignores the class chips.
+// Classes with times first, so a card of names-only waiting classes doesn't lead the board.
+const boardGroups = computed(() => {
+  const groups =
+    tab.value === 'group'
+      ? runGroupGroups(found.value, event.value?.runGroups ?? [])
+      : classGroups(found.value);
+  return [...groups.filter(hasTimes), ...groups.filter((g) => !hasTimes(g))];
+});
+const flatBoard = computed(() => ({
+  label: tab.value === 'pax' ? 'PAX results' : 'Overall results',
+  rank: /** @type {'pax' | 'overall'} */ (tab.value === 'pax' ? 'pax' : 'overall'),
+  drivers: flat.value,
+}));
+const classCounts = computed(() =>
+  classGroups(found.value).map((g) => ({ key: g.key, count: g.drivers.length })),
+);
 const starredLists = computed(() =>
   combinedTab.value ? [] : starredTables(items.value, starred.value, dayTab.value),
 );
@@ -168,6 +203,18 @@ const photosHref = computed(() =>
         `/c/${club.value?.shortName}/events/${event.value?.id}/photos?car=${d.id}`
     : null,
 );
+
+/** What every result list passes on to its rows. */
+const rowProps = computed(() => ({
+  runs: driverRuns.value,
+  runGroups: runGroups.value,
+  starred: starred.value,
+  open: open.value,
+  runHref,
+  photosHref: photosHref.value,
+  seasonRanks: seasonRanks.value,
+  combinedTexts: rowCombined.value,
+}));
 
 /** @param {number} id */
 function toggle(id) {
@@ -255,25 +302,35 @@ watch(() => route.params.id, load);
 </script>
 
 <template>
-  <section class="results-page">
+  <section class="results-page" :class="`view-${view}`">
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <p v-if="loading" class="muted">Loading…</p>
     <EmptyState v-else-if="!event" title="No event here" text="This event doesn’t exist or was deleted." />
-
     <template v-else>
+      <!-- One line on a laptop (the way back, the title, the views, how fresh it is); two on a
+           phone (back and title, then the views and how fresh it is). -->
       <header class="res-head">
-        <div>
-          <div class="res-title">
-            <RouterLink v-if="club" class="res-back" :to="`/c/${club.shortName}/events/${event.id}`">← {{ event.name }}</RouterLink>
-            <span v-if="club" class="res-sep" aria-hidden="true">/</span>
-            <h1>Results</h1>
-          </div>
-          <p class="muted">
-            {{ event.date }} ·
-            <span data-testid="updated" aria-live="off">{{ runs.length }} {{ runs.length === 1 ? 'run' : 'runs' }} · {{ updated }}</span>
-          </p>
+        <div class="res-title">
+          <RouterLink v-if="club" class="res-back" :to="`/c/${club.shortName}/events/${event.id}`">← {{ event.name }}</RouterLink>
+          <span v-if="club" class="res-sep" aria-hidden="true">/</span>
+          <h1>Results</h1>
         </div>
-        <button v-if="canInstall" class="btn" type="button" @click="install"><Download :size="18" aria-hidden="true" /> Install app</button>
+        <div class="res-bar">
+          <nav class="views" aria-label="Results view">
+            <RouterLink
+              v-for="v in RESULT_VIEWS"
+              :key="v.key"
+              class="view-link"
+              :to="viewTo(v.key)"
+              :aria-current="view === v.key ? 'page' : undefined"
+              replace
+            ><component :is="VIEW_ICONS[v.key]" :size="16" aria-hidden="true" />{{ v.label }}</RouterLink>
+          </nav>
+          <span class="res-status muted small" data-testid="updated" aria-live="off">
+            <span>{{ runs.length }} {{ runs.length === 1 ? 'run' : 'runs' }}</span><span class="status-sep" aria-hidden="true"> · </span><span class="fresh">{{ updated }}</span>
+          </span>
+          <button v-if="canInstall" class="btn" type="button" @click="install"><Download :size="18" aria-hidden="true" /> Install app</button>
+        </div>
       </header>
       <p v-if="multiDay && club" class="muted" data-testid="multi-day-banner">
         Day {{ myDay }} of {{ multiDay.name }}<template v-if="lastDay && lastDay.eventId !== event.id"> ·
@@ -283,122 +340,147 @@ watch(() => route.params.id, load);
         Reconnecting… the results below may be behind and will catch up by themselves.
       </p>
 
-      <div class="res-grid">
-        <aside v-if="sideCards.length > 0" class="res-side" aria-label="Top times">
-          <div class="ttod" :data-testid="combinedTab ? 'combined-ttod' : 'ttod'">
-            <TtodCard v-for="card in sideCards" :key="card.key" :card="card" />
-          </div>
-        </aside>
+      <!-- The Table view's top times: one strip across the page. -->
+      <aside v-if="(view === 'table' || combinedTab) && sideCards.length > 0" class="ttod" :data-testid="combinedTab ? 'combined-ttod' : 'ttod'" aria-label="Top times">
+        <TtodCard v-for="card in sideCards" :key="card.key" :card="card" />
+      </aside>
 
-        <div class="res-main">
-          <section v-if="starredLists.length > 0" class="card" aria-labelledby="starred-title" data-testid="starred">
-            <h2 id="starred-title" class="small-heading">Starred <span class="muted small">· {{ tabs.find((t) => t.key === tab)?.label }} places</span></h2>
-            <ResultsTable
-              v-for="list in starredLists"
-              :key="list.key"
-              :drivers="list.drivers"
-              :rank="list.rank"
-              :runs="driverRuns"
-              :run-groups="runGroups"
-              :starred="starred"
-              :open="open"
-              label="Starred drivers"
-              :run-href="runHref"
-              :photos-href="photosHref"
-              :season-ranks="seasonRanks"
-              :combined-texts="rowCombined"
-              inline-runs
-              @toggle="toggle"
-              @star="star"
-            />
-          </section>
+      <section v-if="view === 'table' && starredLists.length > 0" class="card" aria-labelledby="starred-title" data-testid="starred">
+        <h2 id="starred-title" class="small-heading">Starred <span class="muted small">· {{ tabs.find((t) => t.key === tab)?.label }} places</span></h2>
+        <ResultsTable
+          v-for="list in starredLists"
+          :key="list.key"
+          :drivers="list.drivers"
+          :rank="list.rank"
+          label="Starred drivers"
+          v-bind="rowProps"
+          inline-runs
+          @toggle="toggle"
+          @star="star"
+        />
+      </section>
 
-          <!-- Tabs, search and classes stay at the top while the list scrolls. -->
-          <div class="res-tools">
-            <div class="tabs" role="tablist" aria-label="Results by">
-              <button
-                v-for="t in tabs"
-                :id="`tab-${t.key}`"
-                :key="t.key"
-                type="button"
-                role="tab"
-                class="tab"
-                :aria-selected="tab === t.key"
-                aria-controls="results-panel"
-                @click="tab = t.key"
-              >{{ t.label }}</button>
-            </div>
-            <SearchField v-model="text" label="Find a driver: car number, name or class" placeholder="Car number, name or class" data-testid="results-search" />
-            <ClassPicker v-if="tab === 'class' && loaded && found.length > 0" v-model="pickedClass" :classes="allClasses" />
-          </div>
+      <!-- Tabs, search and classes; in the Table view they stay at the top while the list scrolls. -->
+      <ResultsTools
+        v-model:tab="tab"
+        v-model:text="text"
+        v-model:picked-class="pickedClass"
+        class="tools"
+        :tabs="tabs"
+        :classes="tab === 'class' && view !== 'classes' && loaded && found.length > 0 ? allClasses : []"
+      />
 
-          <div id="results-panel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
-            <template v-if="combinedTab">
-              <p v-if="!shownBoard" class="muted">Loading combined results…</p>
-              <p v-else-if="combinedFound.length === 0" class="muted">No driver matches “{{ text }}”.</p>
-              <template v-else-if="tab === 'combined-class'">
-                <section v-for="g in combinedGroups" :key="g.key" class="group" :aria-labelledby="`group-combined-${g.key}`">
-                  <h2 :id="`group-combined-${g.key}`" class="group-title">
-                    {{ g.key }} <span class="muted small">({{ g.lines.length }})<template v-if="g.usesPax"> · PAX times</template></span>
-                  </h2>
-                  <CombinedTable :lines="g.lines" :days="shownBoard.days" :kind="g.usesPax ? 'classPax' : 'class'" :label="`${g.key} combined results`" />
-                </section>
-              </template>
-              <CombinedTable
-                v-else
-                :lines="combinedFlat"
-                :days="shownBoard.days"
-                :kind="tab === 'combined-pax' ? 'pax' : 'overall'"
-                :label="tab === 'combined-pax' ? 'Combined PAX results' : 'Combined results'"
+      <div id="results-panel" role="tabpanel" :aria-labelledby="`tab-${tab}`">
+        <template v-if="combinedTab">
+          <p v-if="!shownBoard" class="muted">Loading combined results…</p>
+          <p v-else-if="combinedFound.length === 0" class="muted">No driver matches “{{ text }}”.</p>
+          <template v-else-if="tab === 'combined-class'">
+            <section v-for="g in combinedGroups" :key="g.key" class="group" :aria-labelledby="`group-combined-${g.key}`">
+              <h2 :id="`group-combined-${g.key}`" class="group-title">
+                {{ g.key }} <span class="muted small">({{ g.lines.length }})<template v-if="g.usesPax"> · PAX times</template></span>
+              </h2>
+              <CombinedTable :lines="g.lines" :days="shownBoard.days" :kind="g.usesPax ? 'classPax' : 'class'" :label="`${g.key} combined results`" />
+            </section>
+          </template>
+          <CombinedTable
+            v-else
+            :lines="combinedFlat"
+            :days="shownBoard.days"
+            :kind="tab === 'combined-pax' ? 'pax' : 'overall'"
+            :label="tab === 'combined-pax' ? 'Combined PAX results' : 'Combined results'"
+          />
+        </template>
+        <p v-else-if="!loaded" class="muted">Loading results…</p>
+        <EmptyState v-else-if="items.length === 0" title="No drivers yet" text="Results appear here as soon as drivers are registered." />
+        <p v-else-if="found.length === 0" class="muted">No driver matches “{{ text }}”.</p>
+
+        <ResultsClassBoard
+          v-else-if="view === 'classes'"
+          :groups="tab === 'class' || tab === 'group' ? boardGroups : []"
+          :flat="tab === 'pax' || tab === 'overall' ? flatBoard : null"
+          :group-rank="tab === 'group' ? 'group' : 'class'"
+          :cards="cards"
+          :row-props="rowProps"
+          @toggle="toggle"
+          @star="star"
+        />
+
+        <ResultsLiveBoard
+          v-else-if="view === 'live'"
+          v-model:picked-class="pickedClass"
+          :follows="follows"
+          :finishes="finishes"
+          :cards="cards"
+          :classes="classCounts"
+          :show-classes="tab === 'class'"
+          @star="star"
+        >
+          <template v-if="tab === 'class' || tab === 'group'">
+            <section v-for="g in groups" :key="g.key" class="group" :class="{ waiting: !hasTimes(g) }" :aria-labelledby="`group-${tab}-${g.key}`">
+              <h2 :id="`group-${tab}-${g.key}`" class="group-title">
+                {{ g.label }} <span class="muted small">({{ g.drivers.length }})<template v-if="g.usesPax"> · PAX times</template><template v-if="!hasTimes(g)"> · no runs yet</template></span>
+              </h2>
+              <ResultsTable
+                v-if="hasTimes(g)"
+                :drivers="g.drivers"
+                :rank="tab === 'group' ? 'overall' : g.usesPax ? 'classPax' : 'class'"
+                :label="`${g.label} results`"
+                v-bind="rowProps"
+                :moves="moves"
+                @toggle="toggle"
+                @star="star"
               />
-            </template>
-            <p v-else-if="!loaded" class="muted">Loading results…</p>
-            <EmptyState v-else-if="items.length === 0" title="No drivers yet" text="Results appear here as soon as drivers are registered." />
-            <p v-else-if="found.length === 0" class="muted">No driver matches “{{ text }}”.</p>
+              <ol v-else class="waiting-names" :aria-label="`${g.label} results`">
+                <li v-for="p in g.drivers" :key="p.id" :data-car="p.carNumber"><strong>#{{ p.carNumber }}</strong> {{ p.firstName }} {{ p.lastName }}</li>
+              </ol>
+            </section>
+          </template>
+          <ResultsTable
+            v-else
+            :drivers="flat"
+            :rank="tab === 'pax' ? 'pax' : 'overall'"
+            :label="tab === 'pax' ? 'PAX results' : 'Overall results'"
+            v-bind="rowProps"
+            :moves="moves"
+            @toggle="toggle"
+            @star="star"
+          />
+        </ResultsLiveBoard>
 
-            <template v-else-if="tab === 'class' || tab === 'group'">
-              <section v-for="g in groups" :key="g.key" class="group" :aria-labelledby="`group-${tab}-${g.key}`">
-                <h2 :id="`group-${tab}-${g.key}`" class="group-title">
-                  {{ g.label }} <span class="muted small">({{ g.drivers.length }})<template v-if="g.usesPax"> · PAX times</template></span>
-                </h2>
-                <ResultsTable
-                  :drivers="g.drivers"
-                  :rank="tab === 'group' ? 'overall' : g.usesPax ? 'classPax' : 'class'"
-                  :runs="driverRuns"
-                  :run-groups="runGroups"
-                  :starred="starred"
-                  :open="open"
-                  :label="`${g.label} results`"
-                  :run-href="runHref"
-                  :photos-href="photosHref"
-                  :season-ranks="seasonRanks"
-                  :combined-texts="rowCombined"
-                  inline-runs
-                  @toggle="toggle"
-                  @star="star"
-                />
-              </section>
-            </template>
-
+        <template v-else-if="tab === 'class' || tab === 'group'">
+          <section v-for="g in groups" :key="g.key" class="group" :class="{ waiting: !hasTimes(g) }" :aria-labelledby="`group-${tab}-${g.key}`">
+            <h2 :id="`group-${tab}-${g.key}`" class="group-title">
+              {{ g.label }} <span class="muted small">({{ g.drivers.length }})<template v-if="g.usesPax"> · PAX times</template><template v-if="!hasTimes(g)"> · no runs yet</template></span>
+            </h2>
             <ResultsTable
-              v-else
-              :drivers="flat"
-              :rank="tab === 'pax' ? 'pax' : 'overall'"
-              :runs="driverRuns"
-              :run-groups="runGroups"
-              :starred="starred"
-              :open="open"
-              :label="tab === 'pax' ? 'PAX results' : 'Overall results'"
-              :run-href="runHref"
-              :photos-href="photosHref"
-              :season-ranks="seasonRanks"
-              :combined-texts="rowCombined"
+              v-if="hasTimes(g)"
+              :drivers="g.drivers"
+              :rank="tab === 'group' ? 'overall' : g.usesPax ? 'classPax' : 'class'"
+              :label="`${g.label} results`"
+              v-bind="rowProps"
               inline-runs
+              align-runs
               @toggle="toggle"
               @star="star"
             />
-          </div>
-        </div>
+            <!-- Nobody in the group has a time yet: their names on a line, not rows of dashes. -->
+            <ol v-else class="waiting-names" :aria-label="`${g.label} results`">
+              <li v-for="p in g.drivers" :key="p.id" :data-car="p.carNumber"><strong>#{{ p.carNumber }}</strong> {{ p.firstName }} {{ p.lastName }}</li>
+            </ol>
+          </section>
+        </template>
+
+        <ResultsTable
+          v-else
+          :drivers="flat"
+          :rank="tab === 'pax' ? 'pax' : 'overall'"
+          :label="tab === 'pax' ? 'PAX results' : 'Overall results'"
+          v-bind="rowProps"
+          inline-runs
+          align-runs
+          @toggle="toggle"
+          @star="star"
+        />
       </div>
     </template>
   </section>
@@ -424,23 +506,66 @@ watch(() => route.params.id, load);
   align-items: baseline;
 }
 .res-head h1 {
+  margin: 0;
   font-size: var(--font-size-4);
 }
 .res-sep {
   color: var(--color-text-muted);
 }
-.res-grid {
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
+.res-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
 }
-.res-main {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
+.views {
+  display: flex;
+  gap: var(--space-1);
 }
-/* Phones: the top times are one swipeable strip, so the results start on the first screen. */
+.view-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--tap-target);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  font-size: var(--font-size-1);
+  text-decoration: none;
+}
+.view-link[aria-current='page'] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: bold;
+}
+.res-status {
+  white-space: nowrap;
+}
+/* A phone: the views on the left, the run count over how fresh it is on the right. */
+@media (max-width: 39.99rem) {
+  .res-head {
+    gap: var(--space-2);
+  }
+  .res-bar {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+  }
+  .view-link {
+    padding: 0 var(--space-2);
+  }
+  .res-status {
+    display: grid;
+    margin-left: auto;
+    text-align: right;
+  }
+  .status-sep {
+    display: none;
+  }
+}
+/* The Table view's top times: one swipeable strip on a phone, one row across a wider screen. */
 .ttod {
   display: grid;
   grid-auto-columns: minmax(9.5rem, 42%);
@@ -456,68 +581,62 @@ watch(() => route.params.id, load);
 .ttod :deep(.ttod-card) {
   padding: var(--space-2) var(--space-3);
 }
+.ttod :deep(.ttod-card[data-stat='ttod']) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
 .ttod :deep(.value) {
   font-size: var(--font-size-3);
+  font-weight: bold;
+}
+.ttod :deep(.who),
+.ttod :deep(.label) {
+  overflow: hidden;
+  font-size: var(--font-size-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (min-width: 40rem) {
+  .ttod {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    overflow-x: visible;
+  }
 }
 .small-heading {
   margin: 0 0 var(--space-2);
   font-size: var(--font-size-2);
 }
-.res-tools {
+.view-table .tools {
   position: sticky;
   top: 0;
   z-index: 2;
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-1) 0 var(--space-2);
-  background: var(--color-bg);
 }
-.tabs {
-  display: flex;
-  gap: var(--space-1);
-  overflow-x: auto;
-  border-bottom: var(--border-width) solid var(--color-border);
-}
-.tab {
-  flex: none;
-  min-height: var(--tap-target);
-  padding: 0 var(--space-3);
-  border: 0;
-  border-bottom: var(--space-1) solid transparent;
-  background: none;
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-}
-.tab[aria-selected='true'] {
-  border-bottom-color: var(--color-accent);
-  font-weight: bold;
+/* A laptop: the Live view's class list on the left takes the place of the class chips. */
+@media (min-width: 80rem) {
+  .view-live .tools :deep(.classes) {
+    display: none;
+  }
 }
 .group-title {
   margin: var(--space-4) 0 var(--space-1);
   font-size: var(--font-size-3);
 }
-/* A tablet: the top times wrap into rows above the results. */
-@media (min-width: 40rem) {
-  .ttod {
-    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
-    grid-auto-flow: row;
-    overflow-x: visible;
-  }
+.group.waiting {
+  padding: 0 var(--space-3) var(--space-3);
+  border: var(--border-width) dashed var(--color-border);
+  border-radius: var(--radius-2);
+  margin-top: var(--space-3);
 }
-/* A laptop or TV: the results take the width and the top times sit in a column beside them. */
-@media (min-width: 75rem) {
-  /* Only with top times to show: before the first timed run the results keep the whole width. */
-  .res-grid:has(.res-side) {
-    grid-template-columns: minmax(0, 1fr) minmax(16rem, 20rem);
-  }
-  .res-side {
-    position: sticky;
-    top: var(--space-3);
-    order: 2;
-  }
-  .ttod {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.group.waiting .group-title {
+  margin-top: var(--space-3);
+}
+.waiting-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 </style>

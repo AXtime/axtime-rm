@@ -40,17 +40,32 @@ const props = defineProps({
   combinedText: { type: String, default: '' },
   /** Where this car's photos are, when the club shows photos (phase-13); none when empty. */
   photosHref: { type: String, default: '' },
+  /** Run columns in this list, so every row's runs line up under the same run number. */
+  runSlots: { type: Number, default: 0 },
+  /** Class places gained (+) or lost (−) lately (the Live view), 0 for none. */
+  move: { type: Number, default: 0 },
 });
 const emit = defineEmits(['toggle', 'star']);
 
 const best = computed(() => bestRunId(props.runs, props.driver.bestMs));
+/** Empty columns after the driver's runs, so a driver with fewer runs still lines up. */
+const emptySlots = computed(() => Math.max(0, props.runSlots - props.runs.length));
+const placeLabel = computed(() => {
+  const at = props.place ? `Place ${props.place}` : 'No place yet';
+  if (props.move > 0) return `${at}, up ${props.move}`;
+  return props.move < 0 ? `${at}, down ${-props.move}` : at;
+});
 const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName} ${props.driver.lastName}`);
 </script>
 
 <template>
-  <li class="driver-row" :class="{ starred, open, 'with-runs': inlineRuns }" :data-car="driver.carNumber">
+  <li class="driver-row" :class="{ starred, open, 'with-runs': inlineRuns, aligned: runSlots > 0, unplaced: !place }" :data-car="driver.carNumber">
     <div class="line">
-      <span class="place" :aria-label="place ? `Place ${place}` : 'No place yet'">{{ place || '–' }}</span>
+      <span class="place" :aria-label="placeLabel">
+        {{ place || '–' }}
+        <span v-if="move > 0" class="move up" aria-hidden="true">▲{{ move }}</span>
+        <span v-else-if="move < 0" class="move down" aria-hidden="true">▼{{ -move }}</span>
+      </span>
       <span v-if="!canStar" aria-hidden="true" />
       <button
         v-else
@@ -75,8 +90,9 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
       </button>
       <!-- A glance at every run for sighted readers on a wide list; the opened list below is the
            accessible one, with links. -->
-      <span v-if="inlineRuns" class="runs-inline" aria-hidden="true">
+      <span v-if="inlineRuns" class="runs-inline" aria-hidden="true" :style="runSlots ? { '--run-slots': runSlots } : undefined">
         <TimeCell v-for="r in runs" :key="r.id" :run="r" :best="r.id === best" />
+        <span v-for="n in emptySlots" :key="`empty-${n}`" class="empty-slot">·</span>
       </span>
       <span class="best">
         <span class="time">{{ bestText(bestMs) }}</span>
@@ -128,9 +144,44 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
     font-size: var(--font-size-1);
     color: var(--color-text-muted);
   }
-  .runs-inline .best {
+  .runs-inline :deep(.best) {
     color: var(--color-text);
   }
+  /* Aligned run columns (the Table view): the name takes the spare width, then each run under
+     its run number, then the best, so the times sit together instead of across a gap. */
+  .with-runs.aligned .line {
+    grid-template-columns: var(--space-6) var(--tap-target) minmax(10rem, 1fr) auto auto;
+  }
+  .runs-inline[style] {
+    --run-col: 6.5rem;
+    display: grid;
+    grid-template-columns: repeat(var(--run-slots), var(--run-col));
+    justify-content: start;
+    gap: 0 var(--space-2);
+    text-align: right;
+  }
+  .runs-inline :deep(.time-cell.best) {
+    justify-self: end;
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-1);
+    background: var(--color-accent-soft);
+    text-decoration: none;
+  }
+}
+.empty-slot {
+  color: var(--color-border);
+}
+.move {
+  display: block;
+  font-size: var(--font-size-0);
+  font-weight: normal;
+  line-height: 1;
+}
+.move.up {
+  color: var(--color-ok);
+}
+.move.down {
+  color: var(--color-danger);
 }
 .place {
   font-weight: bold;
@@ -163,9 +214,11 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
   grid-row: 1 / span 2;
   grid-column: 2;
 }
-.best {
+/* The best time and gap (`.line >`: the best run's TimeCell also has a `best` class). */
+.line > .best {
   display: grid;
   justify-items: end;
+  min-width: 5rem;
 }
 .time {
   font-family: var(--font-mono);
@@ -188,5 +241,8 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
 }
 .runs .season {
   flex-basis: 100%;
+}
+.unplaced .who {
+  color: var(--color-text-muted);
 }
 </style>
