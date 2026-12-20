@@ -11,7 +11,6 @@
 
 import { createHash } from 'node:crypto';
 import {
-  createWriteStream,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -34,6 +33,7 @@ import {
   releaseTarget,
 } from '../domain/updates/releases.js';
 import { sourceUpgradeSteps, upgradeSteps } from '../domain/updates/steps.js';
+import { fileSink } from '../fileSink.js';
 
 /** @typedef {import('../domain/updates/releases.js').Release} Release */
 /** @typedef {import('../domain/updates/steps.js').InstallInfo} InstallInfo */
@@ -436,7 +436,7 @@ export function createUpdates({
             yield chunk;
           }
         },
-        createWriteStream(part),
+        fileSink(part),
       );
     } finally {
       clearTimeout(stall);

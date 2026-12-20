@@ -21,7 +21,6 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
-  createWriteStream,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -40,6 +39,7 @@ import {
   releasesFromGitHub,
   upgradeChoices,
 } from '../domain/updates/releases.js';
+import { fileSink } from '../fileSink.js';
 import { LINUX_UNIT, LINUX_USER, MAC_LABEL, programLocation, refusal } from './service.js';
 
 /** @typedef {import('./service.js').Machine} Machine */
@@ -671,7 +671,7 @@ async function downloadChecked(deps, asset, expected, file, progress) {
           yield chunk;
         }
       },
-      createWriteStream(file),
+      fileSink(file),
     );
   } finally {
     clearTimeout(stall);

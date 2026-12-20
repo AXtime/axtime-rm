@@ -1,0 +1,1 @@
+- **Downloading a new version:** `axtime upgrade` and **Download** on Server settings → Updates crashed in the downloaded executable with "h.writev is not a function" as the download started (a Node 26 bug in the executable's file system). They now write the file another way.
