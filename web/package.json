@@ -19,9 +19,9 @@
     "vue-router": "5.7.2"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@vitejs/plugin-vue": "6.1.1",
-    "monocart-coverage-reports": "3.3.1",
-    "vite": "8.4.2"
+    "monocart-coverage-reports": "3.3.2",
+    "vite": "8.4.4"
   }
 }
