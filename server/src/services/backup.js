@@ -267,7 +267,10 @@ function writeZip(file, entries, manifestOf) {
     // fflate calls back synchronously here: stored entries and a sync deflate do no async work.
     const zip = new Zip((err, chunk) => {
       if (err) failed = err;
-      else if (!failed) writeSync(out, chunk);
+      else if (!failed) {
+        // A write may come back short (a nearly full disk): keep going until all of it is out.
+        for (let at = 0; at < chunk.length; ) at += writeSync(out, chunk, at);
+      }
     });
     const check = () => {
       if (failed) throw failed;

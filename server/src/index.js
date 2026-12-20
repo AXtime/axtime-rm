@@ -441,6 +441,12 @@ export async function startServer({
   }
   // The daily backup: checked a minute after start and then every hour (P8.5).
   const daily = () => {
+    // Also hourly: folders under an hour old at start are kept, and a public demo makes none.
+    try {
+      backups.clearLeftovers();
+    } catch (err) {
+      log.warn('Could not clear leftover backup folders', { err });
+    }
     // A backup computer's copy is the main computer's data; the main computer keeps those.
     if (openDb.readOnly) return;
     // The public demo's data is made up and rebuilds itself: nothing worth keeping, and its
