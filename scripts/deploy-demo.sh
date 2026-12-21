@@ -76,22 +76,23 @@ healthy() {
   done
   return 1
 }
+# The service's data files; everything else in the data folder (config, backups) stays.
+data_files=( \( -name 'axtime.db*' -o -name 'activity.db*' -o -name photos \) )
+# Done as the service's user, not root, in a folder that user can write to: root following a link
+# made there could hand that user any folder.
+as_axtime() { sudo -u axtime "$@"; }
 # The demo's data is made up, and RM builds it again. A version that can't open the data that is
-# there (older than the last one, say) gets a fresh demo; the data is kept in replaced-data until
-# the next time.
-start() {
-  systemctl restart axtime || true
-  if healthy; then return 0; fi
-  echo "It didn't start with the demo data that is there; trying a fresh demo."
-  systemctl stop axtime
-  rm -rf "$data/replaced-data"
-  install -d -o axtime -g axtime -m 700 "$data/replaced-data"
-  find "$data" -mindepth 1 -maxdepth 1 \( -name 'axtime.db*' -o -name 'activity.db*' -o -name photos \) \
-    -exec mv -t "$data/replaced-data" {} +
-  systemctl start axtime || true
-  healthy
+# there (older than the last one, say) gets a fresh demo; the old data waits in replaced-data, and
+# goes back if the fresh demo doesn't start either (the version is broken, not the data).
+set_aside() {
+  as_axtime rm -rf "$data/replaced-data"
+  as_axtime mkdir -m 700 "$data/replaced-data"
+  as_axtime find "$data" -mindepth 1 -maxdepth 1 "${data_files[@]}" -exec mv -t "$data/replaced-data" {} +
 }
-
+put_back() {
+  as_axtime find "$data" -mindepth 1 -maxdepth 1 "${data_files[@]}" -exec rm -rf {} +
+  as_axtime find "$data/replaced-data" -mindepth 1 -maxdepth 1 -exec mv -t "$data" {} +
+}
 # A fresh demo club takes up to a minute to add; until then visitors see an empty site.
 demo_ready() {
   local end=$((SECONDS + 90))
@@ -102,11 +103,33 @@ demo_ready() {
   done
   echo "RM is running, but the demo timer isn't yet: check the site." >&2
 }
+# Up, and still up once the demo is ready: a version that answers once and then crashes while it
+# adds the demo club is not deployed.
+up() {
+  local count
+  healthy || return 1
+  count=$(restarts)
+  demo_ready
+  [ "$(restarts)" = "$count" ] && systemctl is-active -q axtime
+}
+start() {
+  systemctl restart axtime || true
+  if up; then return 0; fi
+  echo "It didn't start with the demo data that is there; trying a fresh demo."
+  systemctl stop axtime
+  set_aside
+  systemctl start axtime || true
+  if up; then return 0; fi
+  echo "A fresh demo didn't start either; putting the demo data back."
+  systemctl stop axtime
+  put_back
+  return 1
+}
 
 echo "Deploying $ref ($(git log -1 --format='%h %s' "$target"))"
 if build "$target"; then
   check_node
-  if start; then demo_ready; echo "Deployed."; deployed; exit 0; fi
+  if start; then echo "Deployed."; deployed; exit 0; fi
   journalctl -u axtime -n 15 --no-pager >&2
   echo "The new version didn't come up. Putting back ${previous:0:7}." >&2
   if ! { build "$previous" && start; }; then echo "The old version didn't come up either: see journalctl -u axtime" >&2; exit 1; fi
