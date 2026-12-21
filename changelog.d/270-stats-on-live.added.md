@@ -1,1 +1,0 @@
-- **Share event stats on live.axti.me** (Club settings, off by default): published events send their counts (entries, drivers, first-timers, runs, cones, DNFs, reruns, runs per hour, classes by size) for a "By the numbers" card on live.axti.me. Never names, paid, check-in or contact details. (#270)
