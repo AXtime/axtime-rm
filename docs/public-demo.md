@@ -40,6 +40,35 @@ A small Linux machine is enough: RM runs on a Raspberry Pi. Any cloud server wit
 
 1. **Point the name at the machine.** Add an `A` record (and `AAAA` for IPv6) for the demo's name, such as `demo.axti.me`, to the machine's address. Allow ports 80 and 443 in the machine's firewall, and nothing else besides SSH. (Using a Cloudflare Tunnel instead, step 4? Skip this step: the tunnel makes the DNS record, and the firewall allows only SSH.)
 2. **Install RM as a service.** On a cloud server's minimal Ubuntu, first run `sudo apt-get install -y libatomic1`: the executable needs it, and it isn't there by default. Download the Linux executable from the [releases page](https://github.com/AXtime/axtime-rm/releases), unpack it and run `sudo ./axtime install-service`, as in the [quick start](quick-start.md). The data lives in `/var/lib/axtime`.
+
+   **Or run it from a git checkout, to put any branch, tag, commit or pull request on it with one command** (demo.axti.me runs this way). As root:
+
+   ```sh
+   apt-get install -y git curl
+   # Node.js, the version in the repository's .node-version (26.14.0 here), checked against its SHA256SUMS
+   V=node-v26.14.0-linux-x64
+   curl -fsSLO https://nodejs.org/dist/v26.14.0/$V.tar.xz
+   curl -fsSLO https://nodejs.org/dist/v26.14.0/SHASUMS256.txt
+   grep " $V.tar.xz\$" SHASUMS256.txt | sha256sum -c -
+   mkdir -p /opt/node-v26.14.0
+   tar -xJf $V.tar.xz -C /opt/node-v26.14.0 --strip-components=1 --no-same-owner
+   for b in node npm npx; do ln -sfn /opt/node-v26.14.0/bin/$b /usr/local/bin/$b; done
+   # A build user without sudo owns the checkout and runs git and npm, so a package's install
+   # script never gets root.
+   useradd --system --create-home --shell /usr/sbin/nologin axtime-build
+   install -d -o axtime-build -g axtime-build -m 755 /opt/axtime-rm
+   sudo -u axtime-build -H git clone https://github.com/AXtime/axtime-rm.git /opt/axtime-rm
+   cd /opt/axtime-rm
+   sudo -u axtime-build -H git checkout v3.0.0-beta.1
+   sudo -u axtime-build -H npm ci --no-audit --no-fund
+   sudo -u axtime-build -H env NODE_OPTIONS=--max-old-space-size=1024 npm run build
+   node server/src/cli.js install-service
+   install -o root -g root -m 755 scripts/deploy-demo.sh /usr/local/bin/deploy-demo
+   ```
+
+   On a 1 GB server, add 2 GB of swap first (`fallocate -l 2G /swapfile`, `chmod 600 /swapfile`, `mkswap /swapfile`, `swapon /swapfile`, and the line `/swapfile none swap sw 0 0` in `/etc/fstab`), or the build may run out of memory.
+
+   From then on, `sudo deploy-demo main` (or a tag, a commit, or `pr/290` for a pull request) fetches it, installs and builds it, restarts RM and waits for it to answer. `sudo deploy-demo` alone shows what's deployed. If the new version doesn't build or start, it puts the previous one back and says so. If it can't open the demo data that is there (an older version, say), it starts a fresh demo, keeping the old data in `/var/lib/axtime/replaced-data` until the next time (and puts it back if the fresh demo doesn't start either). A version that answers and then crashes, or doesn't start the demo timer within 90 seconds, counts as not started. It refuses to run if the checkout's owner can use sudo. So use it only on a demo, never on a server with a club's real data. A pull request's code runs on the server, so deploy only one someone has read. When `.node-version` changes, install that Node the same way, move the links in `/usr/local/bin` and run `node server/src/cli.js install-service` again, as root, while a version you trust is deployed (it runs the checkout's code as root): the service runs the Node path written in its unit, and `deploy-demo` warns when the two differ.
 3. **Turn on the public demo.** Edit `/var/lib/axtime/axtime.config.json` and add:
 
    ```json
@@ -67,6 +96,6 @@ A small Linux machine is enough: RM runs on a Raspberry Pi. Any cloud server wit
 ## Looking after it
 
 - `sudo axtime doctor` prints a health report. `journalctl -u axtime` shows the log, including each time the demo is put back as new.
-- To update RM, follow [upgrading](upgrading.md). The demo is put back as new on the next start if the date changed.
+- To update RM, follow [upgrading](upgrading.md), or run `sudo deploy-demo <ref>` on a server set up from a git checkout (the `axtime` command there is whatever executable was installed before, if any, so `axtime --version` may not show what runs). The demo is put back as new on the next start if the date changed.
 - Nothing on the server needs backing up: everything in it is made up and rebuilt by itself.
 - The app's App Store review notes give reviewers this server's address and the PINs above.

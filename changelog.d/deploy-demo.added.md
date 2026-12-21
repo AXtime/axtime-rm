@@ -1,0 +1,1 @@
+- **Demo server deploys:** `scripts/deploy-demo.sh` puts any branch, tag, commit or pull request on a public demo server run from a git checkout, with one command, and puts the previous version back if the new one doesn't build or start ([public demo guide](docs/public-demo.md)).
