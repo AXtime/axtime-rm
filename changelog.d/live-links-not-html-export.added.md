@@ -1,1 +1,0 @@
-- **Share results online:** Print and export has **Publish and get the link**, which publishes the event to live.axti.me and shows its link and the code to embed its results on the club's website; the Live results online card shows the same link and code.

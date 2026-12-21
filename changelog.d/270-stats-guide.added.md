@@ -1,1 +1,0 @@
-- **Event and club stats guide** (docs/stats.md, on docs.axti.me): what each number on the Stats pages means, how no-shows and first-timers are counted, the printable report and sharing counts on live.axti.me. (#270)
