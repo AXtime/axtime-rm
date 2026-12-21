@@ -18,10 +18,14 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo deploy-demo <ref>" >&2; exit 2; }
 cd "$app"
 # git and npm run as the checkout's owner, never as root, so a package's install script doesn't
-# get root directly. Give the checkout to a user without sudo (docs/public-demo.md): a user who
-# has sudo can still be used by a hostile package to get root.
+# get root directly. The checkout must belong to a user without sudo (docs/public-demo.md): a
+# hostile package could use a user's sudo to get root, so this refuses one that has it.
 builder=$(stat -c %U "$app")
 [ "$builder" != root ] || { echo "$app belongs to root; give it to a build user." >&2; exit 2; }
+if grep -q 'may run the following' <<<"$(LC_ALL=C sudo -n -l -U "$builder" 2>/dev/null || true)"; then
+  echo "$builder, who owns $app, can use sudo; give the checkout to a build user without it." >&2
+  exit 2
+fi
 as_builder() { sudo -u "$builder" -H env PATH="$PATH" "$@"; }
 git() { as_builder git -c advice.detachedHead=false "$@"; }
 deployed() {
@@ -101,15 +105,16 @@ demo_ready() {
     if grep -q '"timer":{"running":true' <<<"$(curl -fsS --max-time 5 "${health%health}demo" 2>/dev/null || true)"; then return 0; fi
     sleep 2
   done
-  echo "RM is running, but the demo timer isn't yet: check the site." >&2
+  echo "RM is running, but the demo timer didn't start." >&2
+  return 1
 }
-# Up, and still up once the demo is ready: a version that answers once and then crashes while it
-# adds the demo club is not deployed.
+# Up, with the demo timer running, and still up then: a version that answers once and then
+# crashes while it adds the demo club, or never starts the timer, is not deployed.
 up() {
   local count
   healthy || return 1
   count=$(restarts)
-  demo_ready
+  demo_ready || return 1
   [ "$(restarts)" = "$count" ] && systemctl is-active -q axtime
 }
 start() {
