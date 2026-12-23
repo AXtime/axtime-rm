@@ -126,11 +126,13 @@ const queueChanges = useChanges(() => queueRows(queue.value, onCourse.value.leng
   ready: () => live.value.queue && live.value.course,
   scope: () => event.value?.id ?? null,
 });
+/** How often "Show all runs" has brought in the older runs. */
+const historyLoads = ref(0);
 const runChanges = useChanges(runs, {
   ...RUN_RULES,
   ready: () => live.value.runs,
   // "Show all runs" brings in older runs, which are no news: start over from the longer list.
-  scope: () => `${event.value?.id}:${showAll.value}`,
+  scope: () => `${event.value?.id}:${historyLoads.value}`,
 });
 const busy = ref(false);
 const offline = computed(() => status.value !== 'connected');
@@ -361,6 +363,7 @@ async function loadAllRuns() {
       all.filter((r) => !load.touched.has(r.id)),
     );
     showAll.value = true;
+    historyLoads.value++;
   } catch (err) {
     toasts.error(err);
   } finally {

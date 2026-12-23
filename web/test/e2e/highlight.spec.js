@@ -128,7 +128,9 @@ test('what just changed is highlighted on every live screen, and nothing else is
   }
   // On the results the driver's whole row, and only the place of those behind.
   const seen = await highlights(screens.results);
-  expect(seen.filter((s) => s.startsWith('row') && /Glow/.test(s) && s.includes('Blake'))).not.toEqual([]);
+  expect(
+    seen.filter((s) => s.startsWith('row') && /Glow/.test(s) && s.includes('Blake')),
+  ).not.toEqual([]);
   expect(seen.some((s) => s.startsWith('place') && s.includes('Avery'))).toBe(true);
   expect(seen.some((s) => s.startsWith('row') && s.includes('Casey'))).toBe(false);
   // The tint goes away by itself.
@@ -139,6 +141,24 @@ test('what just changed is highlighted on every live screen, and nothing else is
       ),
     )
     .toBe(0);
+
+  // A finish taken back within the two seconds: the earlier run it shows again isn't tinted.
+  const last = screens.timerDisplay.getByTestId('timer-last');
+  const tints = () =>
+    last.evaluate((el) => el.getAnimations().filter((a) => a.id === 'highlight').length);
+  await queue('22');
+  await finish(48000);
+  await expect.poll(tints, { intervals: [50] }).toBe(1);
+  await api.post(`/api/v1/events/${event.id}/reset-finish`, { data: {} });
+  await expect(last).toContainText('49.000');
+  expect(await tints()).toBe(0);
+  const { items: waiting } = await (
+    await api.get(`/api/v1/events/${event.id}/runs?status=Q`)
+  ).json();
+  for (const q of waiting) await api.delete(`/api/v1/runs/${q.id}/queue`, { data: {} });
+  await expect(desks.queuer.getByTestId('queue-line').locator('.row')).toHaveCount(0);
+  await desks.queuer.waitForTimeout(300);
+  await forget(desks.queuer);
 
   // A car joins the line; the car ahead of it isn't news.
   await queue('11');

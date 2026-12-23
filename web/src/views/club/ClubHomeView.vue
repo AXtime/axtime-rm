@@ -163,18 +163,20 @@ const eventBase = computed(() =>
 
 // --- Season standings ----------------------------------------------------------------------
 
-/** The PAX board of the lead event's season (or the newest season), top five. */
+/** The PAX board of the lead event's season (or the newest season). */
 /** @type {import('vue').Ref<import('../../api/seasons.js').StandingsEntry[]>} */
-const standings = ref([]);
+const allStandings = ref([]);
+const standings = computed(() => allStandings.value.slice(0, 5));
 const standingsSeason = computed(() => {
   const id = featured.value?.event.seasonId;
   return seasons.value.find((s) => s.id === id) ?? seasons.value[0] ?? null;
 });
 const standingsLoadedFor = ref(/** @type {number | null} */ (null));
-const standingsChanges = useChanges(standings, {
+const standingsChanges = useChanges(allStandings, {
   key: (e) => e.memberId,
-  row: (e) => [e.name, e.totalWithDropsE3],
-  parts: { place: (e) => e.rank },
+  row: (e) => e.name,
+  // Points can move with other drivers' results too.
+  parts: { place: (e) => e.rank, points: (e) => e.totalWithDropsE3 },
   ready: () => standingsLoadedFor.value !== null,
   scope: () => standingsLoadedFor.value,
 });
@@ -235,7 +237,7 @@ async function loadStandings(id) {
   try {
     const board = await seasonsApi.getStandings(id, { board: 'pax' });
     if (standingsSeason.value?.id !== id) return;
-    standings.value = board.entries.slice(0, 5);
+    allStandings.value = board.entries;
     standingsLoadedFor.value = id;
   } catch {
     // No standings yet (no points tables): the card keeps its links.
@@ -251,7 +253,7 @@ watch(
 watch(
   () => standingsSeason.value?.id,
   (id) => {
-    standings.value = [];
+    allStandings.value = [];
     standingsLoadedFor.value = null;
     if (id) loadStandings(id);
   },
@@ -388,7 +390,7 @@ watch(() => route.params.clubShort, load);
               <li v-for="e in standings" :key="e.memberId" v-highlight="standingsChanges.at(e.memberId)">
                 <span v-highlight="standingsChanges.at(e.memberId, 'place')" class="num muted pos">{{ e.rank }}</span>
                 <span class="grow">{{ e.name }}</span>
-                <strong class="num">{{ pointsText(e.totalWithDropsE3) }}</strong>
+                <strong v-highlight="standingsChanges.at(e.memberId, 'points')" class="num">{{ pointsText(e.totalWithDropsE3) }}</strong>
               </li>
             </ol>
           </section>

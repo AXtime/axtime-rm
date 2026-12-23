@@ -140,8 +140,9 @@ const { starred, toggle: toggleStar } = useStarredClasses(() => String(route.par
 const entryKey = (e) => `${e.memberId}-${e.classKey}`;
 const changes = useChanges(() => standings.value?.entries ?? [], {
   key: entryKey,
-  row: (e) => [e.name, e.totalWithDropsE3, e.eventCount, e.qualified],
-  parts: { place: (e) => e.rank },
+  row: (e) => [e.name, e.eventCount, e.qualified],
+  // Points can move with other drivers' results too (a share of the winner's time).
+  parts: { place: (e) => e.rank, points: (e) => e.totalWithDropsE3 },
   ready: () => standings.value !== null,
   scope: () => `${season.value?.id}:${board.value}:${asOf.value}`,
 });
@@ -262,7 +263,7 @@ const print = () => window.print();
                     {{ e.name }}
                     <span v-if="!e.qualified" class="muted small note"><span class="visually-hidden">, </span>not yet qualified</span>
                   </th>
-                  <td class="num total">{{ pointsText(e.totalWithDropsE3) }}</td>
+                  <td v-highlight="changes.at(entryKey(e), 'points')" class="num total">{{ pointsText(e.totalWithDropsE3) }}</td>
                   <td class="num">{{ e.eventCount }}</td>
                   <td v-for="h in headings" :key="h.id" class="num">
                     <template v-if="eventCell(e, h.id)">

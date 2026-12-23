@@ -14,9 +14,11 @@ const reducedMotion = () =>
  * @param {number} at When it changed (`Date.now()`), 0 for never.
  */
 function play(el, at) {
+  // An element that now shows another row (a Chrono box, the last finish) drops the old one's tint.
+  for (const animation of running.get(el) ?? []) animation.cancel();
+  running.delete(el);
   const elapsed = Date.now() - at;
   if (elapsed >= HIGHLIGHT_MS || typeof el.animate !== 'function') return;
-  for (const animation of running.get(el) ?? []) animation.cancel();
   // A table row paints under its cells, whose own fills would cover it: tint the cells.
   const targets = el instanceof HTMLTableRowElement ? [...el.cells] : [el];
   running.set(
