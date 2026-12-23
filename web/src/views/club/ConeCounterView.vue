@@ -17,6 +17,7 @@ import { QUEUE_MESSAGES } from '../../carQueuer.js';
 import AppDialog from '../../components/AppDialog.vue';
 import ConeBoxBody from '../../components/ConeBoxBody.vue';
 import EmptyState from '../../components/EmptyState.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import {
   boxStates,
   coneBoxes,
@@ -108,6 +109,21 @@ const boxes = computed(() =>
     /** @type {ConeRun[]} */ (queue.value),
   ),
 );
+/** Which streams have sent their first copy (highlights compare only live lists). */
+const live = ref({ queue: false, runs: false, course: false });
+// Every run held, not only the tiles shown: an older run coming back into view is no news.
+const changes = useChanges(
+  () => [
+    ...queue.value.map((r, i) => ({ r, state: i < onCourse.value.length ? 'course' : 'queued' })),
+    ...finished.value.map((r) => ({ r, state: 'done' })),
+  ],
+  {
+    key: ({ r }) => r.id,
+    row: ({ r, state }) => [state, r.participantId, r.rawMs, r.cones, r.coneHits, r.penalty],
+    ready: () => live.value.queue && live.value.runs && live.value.course,
+    scope: () => event.value?.id ?? null,
+  },
+);
 /** @param {ConeRun} r */
 const driverOf = (r) => drivers.value.get(r.participantId);
 
@@ -138,6 +154,7 @@ async function load() {
   queue.value = [];
   finished.value = [];
   onCourse.value = [];
+  live.value = { queue: false, runs: false, course: false };
   readModeChoice();
   try {
     await clubs.load();
@@ -152,13 +169,17 @@ async function load() {
     };
     leaves = [
       joinStream(got.id, 'queue', EVENTS.QUEUE_INIT, QUEUE_MESSAGES, {
-        onInit: (s) => setQueue(s.items),
+        onInit: (s) => {
+          setQueue(s.items);
+          live.value = { ...live.value, queue: true };
+        },
         onMessage: (_n, m) => setQueue(m.items),
         onError,
       }),
       joinStream(got.id, 'runs', EVENTS.RUNS_INIT, RUNS_MESSAGES, {
         onInit: (s) => {
           finished.value = sortRuns(s.items);
+          live.value = { ...live.value, runs: true };
           checkDrivers();
           refreshEvent();
         },
@@ -174,6 +195,7 @@ async function load() {
       joinStream(got.id, 'chrono', EVENTS.CHRONO_STATE, CHRONO_MESSAGES, {
         onInit: (s) => {
           onCourse.value = s.onCourse;
+          live.value = { ...live.value, course: true };
           if (typeof s.serverTime === 'number') clockOffset.value = s.serverTime - Date.now();
         },
         onMessage: (_n, m) => {
@@ -345,6 +367,7 @@ const CONE_CHOICES = Array.from({ length: MAX_STATION_CONES + 1 }, (_, i) => i);
         <li
           v-for="r in boxes"
           :key="r.id"
+          v-highlight="changes.at(r.id)"
           class="box"
           :class="`is-${states.get(r.id)}`"
           :data-car="driverOf(r)?.carNumber"

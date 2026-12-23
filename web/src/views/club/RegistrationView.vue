@@ -20,6 +20,8 @@ import EntryQr from '../../components/EntryQr.vue';
 import FilterChips from '../../components/FilterChips.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
+import { useChanges } from '../../composables/useChanges.js';
+import { entryContent } from '../../highlight.js';
 import { labelTab } from '../../labelTab.js';
 import { linkOptions, previousDayLine } from '../../multiDay.js';
 import { labelUrl } from '../../printables.js';
@@ -72,6 +74,8 @@ const previousById = computed(() => new Map(previousItems.value.map((p) => [p.id
 // whose id a new entry may reuse), so it is skipped.
 /** @type {number | null} */
 let liveSeq = null;
+/** Whether `items` is the live stream's list (highlights compare only that). */
+const live = ref(false);
 /** @type {(() => void) | null} */
 let leave = null;
 // Bumped on every load and on unmount, so a slow earlier load can't fill in a different event.
@@ -91,6 +95,7 @@ async function load() {
   leave?.();
   leave = null;
   liveSeq = null;
+  live.value = false;
   loading.value = true;
   error.value = '';
   event.value = null;
@@ -106,6 +111,7 @@ async function load() {
       onInit(snapshot) {
         liveSeq = snapshot.seq;
         items.value = snapshot.items;
+        live.value = true;
       },
       onMessage(name, message) {
         liveSeq = message.seq;
@@ -147,6 +153,21 @@ onBeforeUnmount(() => {
   loadCount++;
   leave?.();
   leave = null;
+});
+
+const changes = useChanges(items, {
+  key: (p) => p.id,
+  row: (p) => [
+    entryContent(p),
+    p.isRookie,
+    p.workerRole,
+    p.runGroupId,
+    p.paid,
+    p.checkedIn,
+    p.teched,
+  ],
+  ready: () => live.value,
+  scope: () => event.value?.id ?? null,
 });
 
 const runGroups = computed(() => event.value?.runGroups ?? []);
@@ -577,7 +598,7 @@ async function removeOnce(entry, force) {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="entry in shown" :key="entry.id" :data-car="entry.carNumber" :class="{ unpaid: !entry.paid }">
+                <tr v-for="entry in shown" :key="entry.id" v-highlight="changes.at(entry.id)" :data-car="entry.carNumber" :class="{ unpaid: !entry.paid }">
                   <td class="number">{{ entry.carNumber }}</td>
                   <th scope="row" class="driver">
                     <span class="name">

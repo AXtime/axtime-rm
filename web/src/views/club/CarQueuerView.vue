@@ -50,7 +50,9 @@ import OutOfGroupTag from '../../components/OutOfGroupTag.vue';
 import PhotoThumb from '../../components/PhotoThumb.vue';
 import QueueBlockTag from '../../components/QueueBlockTag.vue';
 import RunningClock from '../../components/RunningClock.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { resolveEntryCode, SCAN_REFUSALS, scannedCode } from '../../entryCodes.js';
+import { QUEUE_RULES, queueRows } from '../../highlight.js';
 import { isQueueRefusal, queueBlock } from '../../queueCheck.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
@@ -84,6 +86,8 @@ const entries = ref([]);
 const queue = ref([]);
 /** Whether the queue stream has sent its snapshot since the page opened. */
 const live = ref(false);
+/** The same for the cars on course. */
+const courseLive = ref(false);
 
 const text = ref('');
 const letters = ref(false);
@@ -175,6 +179,12 @@ watch(order, (value) => {
     // Kept for this visit only.
   }
 });
+/** What just changed in the queue, to highlight for a moment. */
+const changes = useChanges(() => queueRows(queue.value, onCourse.value.length), {
+  ...QUEUE_RULES,
+  ready: () => live.value && courseLive.value,
+  scope: () => event.value?.id ?? null,
+});
 /** The cars on course (the queue's front) and the line behind them, each in screen order. */
 const parts = computed(() => splitQueue(queue.value, onCourse.value.length));
 const shownLine = computed(() => shownAs(parts.value.line, order.value));
@@ -245,6 +255,7 @@ async function load() {
   leaveChrono?.();
   leaveChrono = null;
   onCourse.value = [];
+  courseLive.value = false;
   loading.value = true;
   error.value = '';
   event.value = null;
@@ -279,14 +290,17 @@ async function load() {
     leaveChrono = joinStream(got.id, 'chrono', EVENTS.CHRONO_STATE, CHRONO_MESSAGES, {
       onInit(s) {
         onCourse.value = s.onCourse;
+        courseLive.value = true;
         if (typeof s.serverTime === 'number') clockOffset.value = s.serverTime - Date.now();
       },
       onMessage(_name, m) {
         onCourse.value = m.onCourse;
         if (typeof m.serverTime === 'number') clockOffset.value = m.serverTime - Date.now();
       },
-      // The queue still works without the clocks.
-      onError() {},
+      // The queue still works without the clocks (and highlights its changes).
+      onError() {
+        courseLive.value = true;
+      },
     });
   } catch (err) {
     if (mine === loadCount) error.value = err instanceof Error ? err.message : String(err);
@@ -874,6 +888,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
               <template v-for="(item, i) in shownLine" :key="item.id">
                 <li v-if="marker === i" class="marker" aria-hidden="true">New cars go here</li>
                 <li
+                  v-highlight="changes.at(item.id)"
                   class="row"
                   :class="{ next: item.id === parts.line[0]?.id, dragging: drag?.id === item.id, 'drop-here': drag && drag.over === queueIndex.get(item.id) && drag.id !== item.id }"
                   :data-car="item.driver.carNumber"
@@ -917,6 +932,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
               <li
                 v-for="{ item, start } in shownOnCourse"
                 :key="item.id"
+                v-highlight="changes.at(item.id)"
                 class="row on-course-row"
                 :data-car="item.driver.carNumber"
                 :data-run-id="item.id"

@@ -24,9 +24,18 @@ import RunGroupBadge from '../../components/RunGroupBadge.vue';
 import TimeCell from '../../components/TimeCell.vue';
 import TtodCard from '../../components/TtodCard.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useChanges } from '../../composables/useChanges.js';
 import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventResults } from '../../composables/useEventResults.js';
 import { useSeasonRanks } from '../../composables/useSeasonRanks.js';
+import {
+  CARD_RULES,
+  COMBINED_RULES,
+  QUEUE_RULES,
+  queueRows,
+  RESULT_RULES,
+  RUN_RULES,
+} from '../../highlight.js';
 import { combinedCards, combinedClassGroups, combinedPlaceText } from '../../multiDay.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
@@ -53,14 +62,17 @@ let loadCount = 0;
 const showError = (code) => {
   error.value = code === 'forbidden' ? 'You can’t see this event.' : code;
 };
-const { items: results, stats, updatedAt } = useEventResults(eventId, { onError: showError });
-const { runs } = useAllRuns(eventId, { onError: showError });
+const { items: results, stats, updatedAt, snapshotAt } = useEventResults(eventId, { onError: showError });
+const { runs, settled } = useAllRuns(eventId, { onError: showError });
 const { ranks: seasonRanks, refresh: refreshSeasonRanks } = useSeasonRanks(eventId);
 const { status } = useConnectionStatus();
 
 /** @type {import('vue').Ref<QueueItem[]>} */
 const queue = ref([]);
 const onCourseCount = ref(0);
+/** Which of the two streams have sent their first copy. */
+const queueLive = ref(false);
+const courseLive = ref(false);
 /** @type {(() => void)[]} */
 let leaves = [];
 watch(
@@ -70,11 +82,14 @@ watch(
     leaves = [];
     queue.value = [];
     onCourseCount.value = 0;
+    queueLive.value = false;
+    courseLive.value = false;
     if (id === null) return;
     leaves = [
       joinStream(id, 'queue', EVENTS.QUEUE_INIT, QUEUE_MESSAGES, {
         onInit: (s) => {
           queue.value = s.items;
+          queueLive.value = true;
         },
         onMessage: (_name, m) => {
           queue.value = m.items;
@@ -84,6 +99,7 @@ watch(
       joinStream(id, 'chrono', EVENTS.CHRONO_STATE, CHRONO_MESSAGES, {
         onInit: (s) => {
           onCourseCount.value = s.onCourse.length;
+          courseLive.value = true;
         },
         onMessage: (_name, m) => {
           onCourseCount.value = m.onCourse.length;
@@ -130,6 +146,29 @@ const cards = computed(() => [
   ...combinedCards(combinedDay.value ? board.value : null),
   ...statCards(stats.value, results.value),
 ]);
+
+// The brief highlight on what just changed.
+const scope = () => eventId.value;
+const resultsLive = () => snapshotAt.value !== null;
+const runChanges = useChanges(runs, { ...RUN_RULES, ready: () => settled.value, scope });
+const resultChanges = useChanges(results, { ...RESULT_RULES, ready: resultsLive, scope });
+const queueChanges = useChanges(() => queueRows(queue.value, onCourseCount.value), {
+  ...QUEUE_RULES,
+  ready: () => queueLive.value && courseLive.value,
+  scope,
+});
+// On day 2 the combined cards come a moment after the day's own: wait for both.
+const cardChanges = useChanges(cards, {
+  ...CARD_RULES,
+  ready: () => resultsLive() && (!combinedDay.value || board.value !== null),
+  scope,
+});
+const combinedChanges = useChanges(() => board.value?.lines ?? [], {
+  ...COMBINED_RULES,
+  ready: () => board.value !== null,
+  scope,
+});
+
 const resultsById = computed(() => new Map(results.value.map((p) => [p.id, p])));
 // The oldest car on course finishes next: what it has done so far, for the call before it lands.
 const nextToFinish = computed(() => {
@@ -241,12 +280,12 @@ watch(() => route.params.id, load);
       <PageHeader title="Announcer" :back="club ? `/c/${club.shortName}/events/${event.id}` : ''" :back-label="event.name" />
       <p v-if="status !== 'connected'" class="alert" role="status">Reconnecting… new finishes appear when the connection is back.</p>
       <div v-if="cards.length > 0" class="ttod" data-testid="announcer-ttod">
-        <TtodCard v-for="card in cards" :key="card.key" :card="card" />
+        <TtodCard v-for="card in cards" :key="card.key" v-highlight="cardChanges.at(card.key)" :card="card" />
       </div>
 
       <div class="columns">
         <section class="column feed-column" aria-label="Finishes">
-          <section v-if="last" class="card last" aria-labelledby="last-title" data-testid="announcer-last">
+          <section v-if="last" v-highlight="runChanges.at(last.run.id)" class="card last" aria-labelledby="last-title" data-testid="announcer-last">
             <h2 id="last-title" class="last-title">Last finish</h2>
             <div class="headline">
               <button class="btn btn-link who" type="button" @click="shownId = last.run.participantId">
@@ -260,7 +299,7 @@ watch(() => route.params.id, load);
           </section>
           <h2 id="feed-title" class="feed-title">Earlier finishes</h2>
           <ol class="feed" data-testid="announcer-feed">
-            <li v-for="item in earlier" :key="item.run.id" class="card finish" :data-run="item.run.runNumber">
+            <li v-for="item in earlier" :key="item.run.id" v-highlight="runChanges.at(item.run.id)" class="card finish" :data-run="item.run.runNumber">
               <div class="headline">
                 <button class="btn btn-link who" type="button" @click="shownId = item.run.participantId">
                   <strong>#{{ item.driver?.carNumber ?? '?' }}</strong> {{ item.driver?.firstName }} {{ item.driver?.lastName }}
@@ -294,7 +333,7 @@ watch(() => route.params.id, load);
           <section class="card side-card" aria-labelledby="course-title">
             <h2 id="course-title">On course now</h2>
             <ol class="list" data-testid="announcer-on-course">
-              <li v-for="q in course.onCourse" :key="q.id">
+              <li v-for="q in course.onCourse" :key="q.id" v-highlight="queueChanges.at(q.id)">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
                 <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template><template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
               </li>
@@ -304,7 +343,7 @@ watch(() => route.params.id, load);
           <section class="card side-card" aria-labelledby="up-next-title">
             <h2 id="up-next-title">Up next</h2>
             <ol class="list" data-testid="announcer-up-next">
-              <li v-for="q in course.upNext" :key="q.id">
+              <li v-for="q in course.upNext" :key="q.id" v-highlight="queueChanges.at(q.id)">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
                 <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template> · run {{ q.driverRunNumber || '–' }}</span>
               </li>
@@ -333,6 +372,7 @@ watch(() => route.params.id, load);
             :days="board.days"
             :kind="shownCombined.usesPax ? 'classPax' : 'class'"
             :label="`${shownCombined.key} combined standings`"
+            :changes="combinedChanges"
           />
         </template>
         <ResultsTable
@@ -345,6 +385,7 @@ watch(() => route.params.id, load);
           :can-star="false"
           :label="`${shownGroup.label} standings`"
           :season-ranks="seasonRanks"
+          :changes="resultChanges"
           @toggle="toggleRow"
         />
         <div class="form-actions">

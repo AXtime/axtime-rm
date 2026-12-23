@@ -25,6 +25,9 @@ const props = defineProps({
   groupRank: { type: String, default: 'class' },
   /** @type {import('vue').PropType<import('../results.js').StatCard[]>} */
   cards: { type: Array, default: () => [] },
+  /** Which top times just changed, by card key. */
+  /** @type {import('vue').PropType<import('../composables/useChanges.js').Changes | null>} */
+  cardChanges: { type: Object, default: null },
   /** What every list passes on to its rows (runs, stars, open rows, links). */
   rowProps: { type: Object, required: true },
 });
@@ -70,7 +73,7 @@ const rankOf = (g) =>
 <template>
   <div class="class-board">
     <div v-if="top" class="tops" data-testid="ttod">
-      <div class="hero card" data-stat="ttod">
+      <div v-highlight="cardChanges?.at(top.key) ?? 0" class="hero card" data-stat="ttod">
         <p class="hero-label">{{ top.label }}</p>
         <p class="hero-time">{{ top.text }}</p>
         <p v-if="top.driver" class="hero-who">
@@ -79,7 +82,7 @@ const rankOf = (g) =>
         </p>
       </div>
       <ul v-if="others.length > 0" class="others">
-        <li v-for="c in others" :key="c.key" class="card" :data-stat="c.key">
+        <li v-for="c in others" :key="c.key" v-highlight="cardChanges?.at(c.key) ?? 0" class="card" :data-stat="c.key">
           <span class="muted small">{{ c.label }}</span>
           <span class="other-line">
             <span class="other-time">{{ c.text }}</span>

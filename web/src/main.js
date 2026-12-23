@@ -4,6 +4,7 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import { setUnauthorizedHandler } from './api/client.js';
 import { captureInstallPrompt } from './composables/useInstallPrompt.js';
+import { vHighlight } from './highlightDirective.js';
 import { arriveFromPartner, startFollowing } from './realtime/follow.js';
 import { connectSocket } from './realtime/socket.js';
 import { router } from './router.js';
@@ -16,7 +17,7 @@ import './styles/utilities.css';
 initTheme();
 // The router is added once a page that moved here from the other computer of a pair has signed
 // in with its pass (P12.9), so the first navigation's sign-in check already sees it.
-const app = createApp(App).use(createPinia());
+const app = createApp(App).use(createPinia()).directive('highlight', vHighlight);
 
 // A 401 while logged in means the session ended (it expired, or the password was changed on
 // another device). Forget it, and send pages that need a login back to the login page. A failed

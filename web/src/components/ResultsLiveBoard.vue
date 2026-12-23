@@ -18,6 +18,14 @@ defineProps({
   finishes: { type: Array, default: () => [] },
   /** @type {import('vue').PropType<import('../results.js').StatCard[]>} */
   cards: { type: Array, default: () => [] },
+  /** Which top times just changed, by card key. */
+  /** @type {import('vue').PropType<import('../composables/useChanges.js').Changes | null>} */
+  cardChanges: { type: Object, default: null },
+  /** Which drivers and runs just changed, by id. */
+  /** @type {import('vue').PropType<import('../composables/useChanges.js').Changes | null>} */
+  changes: { type: Object, default: null },
+  /** @type {import('vue').PropType<import('../composables/useChanges.js').Changes | null>} */
+  runChanges: { type: Object, default: null },
   /** Class groups for the class list on a laptop, with how many drivers each has. */
   /** @type {import('vue').PropType<{ key: string, count: number }[]>} */
   classes: { type: Array, default: () => [] },
@@ -59,7 +67,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
         Tap <Star :size="14" aria-hidden="true" /><span class="visually-hidden">the star</span> beside any driver to follow them here.
       </p>
       <div v-else class="follow-cards">
-        <article v-for="f in follows" :key="f.driver.id" class="card follow-card" :data-car="f.driver.carNumber">
+        <article v-for="f in follows" :key="f.driver.id" v-highlight="changes?.at(f.driver.id) ?? 0" class="card follow-card" :data-car="f.driver.carNumber">
           <header class="follow-head">
             <button
               class="icon-btn star"
@@ -74,7 +82,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
           <dl class="follow-facts">
             <div>
               <dt>Class</dt>
-              <dd class="place">{{ f.place ? `P${f.place}` : '–' }}<span class="muted small"> of {{ f.size }}</span></dd>
+              <dd v-highlight="changes?.at(f.driver.id, 'class') ?? 0" class="place">{{ f.place ? `P${f.place}` : '–' }}<span class="muted small"> of {{ f.size }}</span></dd>
             </div>
             <div>
               <dt>{{ f.usesPax ? 'Best PAX' : 'Best' }}</dt>
@@ -94,7 +102,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
       <h2 id="finishes-title" class="section-title">Just finished</h2>
       <p v-if="finishes.length === 0" class="muted small">No runs yet.</p>
       <ol v-else class="finish-list" :class="{ more: moreFinishes }">
-        <li v-for="(f, i) in finishes" :key="f.run.id" :class="{ extra: i >= PHONE_FINISHES }">
+        <li v-for="(f, i) in finishes" :key="f.run.id" v-highlight="runChanges?.at(f.run.id) ?? 0" :class="{ extra: i >= PHONE_FINISHES }">
           <span class="run-no muted">#{{ f.run.runNumber }}</span>
           <span class="finish-who">
             <strong class="car-number">#{{ f.driver.carNumber }}</strong> {{ f.driver.firstName }} {{ f.driver.lastName }}
@@ -116,7 +124,7 @@ const moveWords = (move) => (move > 0 ? `up ${move}` : move < 0 ? `down ${-move}
     <section v-if="cards.length > 0" class="tops card" aria-labelledby="tops-title" data-testid="ttod">
       <h2 id="tops-title" class="section-title">Top times</h2>
       <ul class="tops-list">
-        <li v-for="c in cards" :key="c.key" :data-stat="c.key">
+        <li v-for="c in cards" :key="c.key" v-highlight="cardChanges?.at(c.key) ?? 0" :data-stat="c.key">
           <span class="muted small top-label">{{ c.label }}</span>
           <span v-if="c.driver" class="small top-who"><span class="car-number">#{{ c.driver.carNumber }}</span> {{ c.driver.firstName }} {{ c.driver.lastName }}</span>
           <span class="top-value">{{ c.text }}</span>

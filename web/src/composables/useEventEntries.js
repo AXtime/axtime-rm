@@ -42,6 +42,8 @@ export function useEventEntries({ withWorkers = false, entries = true } = {}) {
   const workers = ref([]);
   /** @type {import('vue').Ref<string[]>} */
   const stations = ref([]);
+  /** Whether the lists are the live stream's (highlights compare only those). */
+  const live = ref(false);
   /** @type {number | null} */
   let liveSeq = null;
   // The newest `seq` shown for each entry, from the stream or a write's answer. Two writes to the
@@ -62,6 +64,7 @@ export function useEventEntries({ withWorkers = false, entries = true } = {}) {
     leave?.();
     leave = null;
     liveSeq = null;
+    live.value = false;
     shownSeq = new Map();
     shownWorkerSeq = new Map();
     loading.value = true;
@@ -82,6 +85,7 @@ export function useEventEntries({ withWorkers = false, entries = true } = {}) {
           shownWorkerSeq = new Map();
           items.value = snapshot.items;
           workers.value = snapshot.workers ?? [];
+          live.value = true;
         },
         onMessage(name, message) {
           liveSeq = message.seq;
@@ -168,6 +172,7 @@ export function useEventEntries({ withWorkers = false, entries = true } = {}) {
     items,
     workers,
     stations,
+    live,
     loading,
     error,
     applyResult,

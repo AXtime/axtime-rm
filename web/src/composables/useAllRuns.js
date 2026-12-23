@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { onBeforeUnmount, ref, watch } from 'vue';
+import { ApiError } from '../api/client.js';
 import * as timingApi from '../api/timing.js';
 import { EVENTS } from '../realtime/socket.js';
 import { joinStream } from '../realtime/stream.js';
@@ -9,6 +10,8 @@ import { RUNS_MESSAGES, removeRuns, upsertRuns } from '../timeKeeper.js';
 
 /** Runs per request when reading the whole event. */
 const PAGE = 1000;
+/** How long after a failed read to try again. */
+const RETRY_MS = 5000;
 
 /**
  * Every finished run of an event, newest first, kept live by the public `runs` stream (P4B.8).
@@ -26,15 +29,20 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
   const loading = ref(false);
   /** Whether the whole list has been read once for this event (not just the recent runs). */
   const complete = ref(false);
+  /** Whether `runs` is the whole live list now: false while a (re)sync reads it again. */
+  const settled = ref(false);
   /** @type {(() => void) | null} */
   let leave = null;
   /** @type {{ touched: Set<number> } | null} */
   let reading = null;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let retry;
 
   /** @param {number} id */
   async function readAll(id) {
     const read = { touched: new Set() };
     reading = read;
+    clearTimeout(retry);
     loading.value = true;
     try {
       /** @type {Map<number, ListRun>} */
@@ -63,8 +71,13 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
         )
       );
       complete.value = true;
+      settled.value = true;
     } catch (err) {
-      if (reading === read) onError?.(err instanceof Error ? err.message : String(err));
+      if (reading !== read) return;
+      // Weak Wi-Fi: the recent runs show meanwhile. A refusal won't change by asking again.
+      const refused = err instanceof ApiError && [401, 403, 404].includes(err.status);
+      if (!refused) retry = setTimeout(() => readAll(id), RETRY_MS);
+      if (refused || !complete.value) onError?.(err instanceof Error ? err.message : String(err));
     } finally {
       if (reading === read) {
         reading = null;
@@ -79,11 +92,14 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
       leave?.();
       leave = null;
       reading = null;
+      clearTimeout(retry);
       runs.value = [];
       complete.value = false;
+      settled.value = false;
       if (id === null) return;
       leave = joinStream(id, 'runs', EVENTS.RUNS_INIT, RUNS_MESSAGES, {
         onInit: (s) => {
+          settled.value = false;
           // The snapshot is only the recent runs; show them while the rest loads.
           runs.value = /** @type {ListRun[]} */ (upsertRuns([], s.items));
           readAll(id);
@@ -108,7 +124,8 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
   onBeforeUnmount(() => {
     leave?.();
     reading = null;
+    clearTimeout(retry);
   });
 
-  return { runs, loading, complete };
+  return { runs, loading, complete, settled };
 }

@@ -19,8 +19,10 @@ import EmptyState from '../../components/EmptyState.vue';
 import FilterChips from '../../components/FilterChips.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useEventEntries } from '../../composables/useEventEntries.js';
 import { findByEntryCode, SCAN_REFUSALS } from '../../entryCodes.js';
+import { entryContent } from '../../highlight.js';
 import { labelTab } from '../../labelTab.js';
 import { labelUrl } from '../../printables.js';
 import { entryCarModel, entryCarText, fromCheckinForm, searchEntries, toEntryForm } from '../../registration.js';
@@ -31,7 +33,7 @@ import EntryForm from './event/EntryForm.vue';
 /** @typedef {import('../../api/participants.js').Participant} Participant */
 
 const toasts = useToastsStore();
-const { club, event, items, workers, stations, loading, error, applyResult, applyWorkerResult } =
+const { club, event, items, workers, stations, live, loading, error, applyResult, applyWorkerResult } =
   useEventEntries({ withWorkers: true });
 
 /** @type {import('vue').Ref<{ value: string, label: string }[]>} */
@@ -57,6 +59,13 @@ watch(
 
 const runGroups = computed(() => event.value?.runGroups ?? []);
 const groupById = computed(() => new Map(runGroups.value.map((g) => [g.id, g])));
+
+const changes = useChanges(items, {
+  key: (p) => p.id,
+  row: (p) => [entryContent(p), p.runGroupId, p.checkedIn, p.paid, p.vehiclePhotoId],
+  ready: () => live.value,
+  scope: () => event.value?.id ?? null,
+});
 
 const filter = reactive({ text: '', show: 'all' });
 const checkedCount = computed(() => items.value.filter((p) => p.checkedIn).length);
@@ -277,7 +286,7 @@ async function save({ checkIn, printLabel = false }) {
       <EmptyState v-if="items.length === 0" title="No drivers yet" text="Drivers appear here once registration adds them." />
       <p v-else-if="shown.length === 0" class="muted">No drivers match.</p>
       <ul v-else class="drivers" data-testid="checkin-list">
-        <li v-for="entry in shown" :key="entry.id" class="driver" :class="{ done: entry.checkedIn }" :data-car="entry.carNumber">
+        <li v-for="entry in shown" :key="entry.id" v-highlight="changes.at(entry.id)" class="driver" :class="{ done: entry.checkedIn }" :data-car="entry.carNumber">
           <CarPhoto
             v-if="entry.vehiclePhotoId !== null && club?.photosOnScreens"
             :event-id="event.id"

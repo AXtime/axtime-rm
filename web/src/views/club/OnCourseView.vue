@@ -12,6 +12,7 @@ import PageHeader from '../../components/PageHeader.vue';
 import RunGroupBadge from '../../components/RunGroupBadge.vue';
 import TimeCell from '../../components/TimeCell.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useChanges } from '../../composables/useChanges.js';
 import { useCourse } from '../../composables/useCourse.js';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { useEventResults } from '../../composables/useEventResults.js';
@@ -26,13 +27,14 @@ import {
   splitsText,
   withDrivers,
 } from '../../displays.js';
+import { COURSE_RULES, QUEUE_RULES, queueRows, RUN_RULES, startKey } from '../../highlight.js';
 import { useConnectionStatus } from '../../realtime/socket.js';
 import { PENALTY_MARKS } from '../../results.js';
 import { formatMs } from '../../timeKeeper.js';
 
 const { club, event, eventId, loading, error, showError } = useEventPage();
-const { queue, starts, offset } = useCourse(eventId, { onError: showError });
-const { runs } = useAllRuns(eventId, { onError: showError });
+const { queue, starts, offset, live } = useCourse(eventId, { onError: showError });
+const { runs, settled } = useAllRuns(eventId, { onError: showError });
 const { items: results } = useEventResults(eventId, { onError: showError });
 const { status } = useConnectionStatus();
 const now = useNow(100);
@@ -42,6 +44,14 @@ const runGroups = computed(() => new Map((event.value?.runGroups ?? []).map((g) 
 const cars = computed(() => courseCars(queue.value, starts.value));
 const waiting = computed(() => atStartLine(queue.value, starts.value.length));
 const finishes = computed(() => withDrivers(recentFinishes(runs.value, 10), drivers.value));
+const scope = () => eventId.value;
+const carChanges = useChanges(cars, { ...COURSE_RULES, ready: () => live.value, scope });
+const runChanges = useChanges(runs, { ...RUN_RULES, ready: () => settled.value, scope });
+const queueChanges = useChanges(() => queueRows(queue.value, starts.value.length), {
+  ...QUEUE_RULES,
+  ready: () => live.value,
+  scope,
+});
 </script>
 
 <template>
@@ -58,7 +68,7 @@ const finishes = computed(() => withDrivers(recentFinishes(runs.value, 10), driv
         <section class="oc-main" aria-labelledby="oc-title">
           <h2 id="oc-title">On course now</h2>
           <ol class="cars" data-testid="on-course">
-            <li v-for="(car, i) in cars" :key="car.start.id ?? `s${i}`" class="card car">
+            <li v-for="(car, i) in cars" :key="car.start.id ?? `s${i}`" v-highlight="carChanges.at(startKey(car.start))" class="card car">
               <span class="clock" role="timer" aria-live="off">{{ clockText(runningMs(car.start, now, offset)) }}</span>
               <span v-if="car.item" class="who">
                 <strong>#{{ car.item.driver.carNumber }}</strong> {{ car.item.driver.firstName }} {{ car.item.driver.lastName }}
@@ -78,7 +88,7 @@ const finishes = computed(() => withDrivers(recentFinishes(runs.value, 10), driv
           <section class="card" aria-labelledby="start-title">
             <h2 id="start-title">At the start line</h2>
             <ol class="list" data-testid="at-start">
-              <li v-for="q in waiting" :key="q.id">
+              <li v-for="q in waiting" :key="q.id" v-highlight="queueChanges.at(q.id)">
                 <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
                 <span class="muted small">{{ q.driver.className }}<template v-if="q.driver.carColor"> · <CarColor :color="q.driver.carColor" /></template><template v-if="q.driver.runGroupId !== null"> · <RunGroupBadge :group="runGroups.get(q.driver.runGroupId) ?? null" /></template></span>
               </li>
@@ -88,7 +98,7 @@ const finishes = computed(() => withDrivers(recentFinishes(runs.value, 10), driv
           <section class="card" aria-labelledby="recent-title">
             <h2 id="recent-title">Most recent finishes</h2>
             <ol class="list" data-testid="recent-finishes">
-              <li v-for="f in finishes" :key="f.run.id">
+              <li v-for="f in finishes" :key="f.run.id" v-highlight="runChanges.at(f.run.id)">
                 <strong>#{{ f.driver?.carNumber ?? '?' }}</strong> {{ f.driver?.firstName }} {{ f.driver?.lastName }}
                 <TimeCell :run="f.run" />
                 <span v-if="placeText(f.run, f.driver)" class="muted small"> · {{ placeText(f.run, f.driver) }}</span>

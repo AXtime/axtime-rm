@@ -12,6 +12,8 @@ import PageHeader from '../../components/PageHeader.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useChanges } from '../../composables/useChanges.js';
+import { RUN_RULES } from '../../highlight.js';
 import { filterRuns, resultText } from '../../runPages.js';
 import { useClubsStore } from '../../stores/clubs.js';
 import { formatMs } from '../../timeKeeper.js';
@@ -29,13 +31,19 @@ const entries = ref(/** @type {Map<number, Entry>} */ (new Map()));
 const eventId = computed(() => event.value?.id ?? null);
 let loadCount = 0;
 
-const { runs, loading: loadingRuns } = useAllRuns(eventId, {
+const { runs, loading: loadingRuns, settled } = useAllRuns(eventId, {
   onError: (code) => {
     error.value = code === 'forbidden' ? 'You can’t see this event’s runs.' : code;
   },
   // Drivers' classes and numbers change at registration: read them again on each resync, and
   // every 30 s while the page is open.
   onSync: () => loadEntries(),
+});
+
+const changes = useChanges(runs, {
+  ...RUN_RULES,
+  ready: () => settled.value,
+  scope: () => eventId.value,
 });
 
 const text = ref('');
@@ -140,7 +148,7 @@ const entryOf = (participantId) => entries.value.get(participantId);
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in shown" :key="r.id" :data-run="r.runNumber">
+            <tr v-for="r in shown" :key="r.id" v-highlight="changes.at(r.id)" :data-run="r.runNumber">
               <td>
                 <span class="dot" :style="{ background: groupById.get(r.runGroupId ?? -1)?.color ?? 'transparent' }" aria-hidden="true" />
                 <RouterLink :to="`/c/${club?.shortName}/events/${event.id}/runs/${r.id}`">{{ r.runNumber }}</RouterLink>

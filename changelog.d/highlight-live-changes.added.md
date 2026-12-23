@@ -1,0 +1,1 @@
+- **What just changed lights up:** on every live screen, a run, time, cone count, queue position, tech pass or check-in that just changed gets a soft tint for two seconds, so you notice it. A driver who only lost or gained a place because of someone else's run gets the tint on the place number. Opening a page, searching or switching tabs never lights anything up.

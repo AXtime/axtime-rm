@@ -16,6 +16,9 @@ const props = defineProps({
   /** @type {import('vue').PropType<'overall' | 'pax' | 'class' | 'classPax'>} */
   kind: { type: String, default: 'overall' },
   label: { type: String, default: 'Combined results' },
+  /** What just changed, by entry id (`COMBINED_RULES`), to highlight for a moment. */
+  /** @type {import('vue').PropType<import('../composables/useChanges.js').Changes | null>} */
+  changes: { type: Object, default: null },
 });
 
 const usesPax = () => props.kind === 'pax' || props.kind === 'classPax';
@@ -62,8 +65,8 @@ const total = (l) => {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="l in lines" :key="l.id" :class="{ unplaced: placeOf(l) === 0 }" data-testid="combined-row">
-          <td class="num">{{ placeOf(l) || '—' }}</td>
+        <tr v-for="l in lines" :key="l.id" v-highlight="changes?.at(l.id) ?? 0" :class="{ unplaced: placeOf(l) === 0 }" data-testid="combined-row">
+          <td v-highlight="changes?.at(l.id, kind === 'classPax' ? 'class' : kind) ?? 0" class="num">{{ placeOf(l) || '—' }}</td>
           <td>
             <span class="car">#{{ l.carNumber }}</span> {{ l.firstName }} {{ l.lastName }}
             <span class="muted small">{{ l.className }}</span>

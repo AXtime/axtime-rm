@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { QUEUE_MESSAGES } from '../carQueuer.js';
 import { EVENTS } from '../realtime/socket.js';
 import { joinStream } from '../realtime/stream.js';
@@ -21,12 +21,17 @@ export function useCourse(eventId, { onError } = {}) {
   /** @type {import('vue').Ref<CourseStart[]>} */
   const starts = ref([]);
   const offset = ref(0);
+  const queueLive = ref(false);
+  const courseLive = ref(false);
+  /** Whether both streams have sent their first copy. */
+  const live = computed(() => queueLive.value && courseLive.value);
   /** @type {(() => void)[]} */
   let leaves = [];
 
   /** @param {{ onCourse: CourseStart[], serverTime: number }} m */
   function onChrono(m) {
     starts.value = m.onCourse;
+    courseLive.value = true;
     offset.value = m.serverTime - Date.now();
   }
 
@@ -37,11 +42,14 @@ export function useCourse(eventId, { onError } = {}) {
       leaves = [];
       queue.value = [];
       starts.value = [];
+      queueLive.value = false;
+      courseLive.value = false;
       if (id === null) return;
       leaves = [
         joinStream(id, 'queue', EVENTS.QUEUE_INIT, QUEUE_MESSAGES, {
           onInit: (s) => {
             queue.value = s.items;
+            queueLive.value = true;
           },
           onMessage: (_name, m) => {
             queue.value = m.items;
@@ -62,5 +70,5 @@ export function useCourse(eventId, { onError } = {}) {
     for (const leave of leaves) leave();
   });
 
-  return { queue, starts, offset };
+  return { queue, starts, offset, live };
 }

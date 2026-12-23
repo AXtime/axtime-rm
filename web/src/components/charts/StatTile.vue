@@ -1,15 +1,25 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- One number with its label and a short line under it (phase-18 stats pages). -->
 <script setup>
-defineProps({
+import { inject } from 'vue';
+import { useChanges } from '../../composables/useChanges.js';
+
+const props = defineProps({
   label: { type: String, required: true },
   value: { type: [String, Number], required: true },
   detail: { type: String, default: '' },
 });
+// The detail is left out: a share ("40 %") moves with every new entry.
+const live = inject('statTilesLive', () => false);
+const changes = useChanges(() => [props.value], {
+  key: () => 'value',
+  row: (value) => value,
+  ready: live,
+});
 </script>
 
 <template>
-  <li class="stat-tile" data-testid="stat-tile">
+  <li v-highlight="changes.at('value')" class="stat-tile" data-testid="stat-tile">
     <span class="label">{{ label }}</span>
     <strong class="value">{{ value }}</strong>
     <span v-if="detail" class="detail">{{ detail }}</span>

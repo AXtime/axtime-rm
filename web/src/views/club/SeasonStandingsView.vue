@@ -20,6 +20,7 @@ import ClassStarButton from '../../components/ClassStarButton.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import SelectField from '../../components/SelectField.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useStarredClasses } from '../../composables/useStarredClasses.js';
 import { pointsText } from '../../leaderboard.js';
 import {
@@ -135,6 +136,16 @@ onBeforeUnmount(() => {
 });
 
 const { starred, toggle: toggleStar } = useStarredClasses(() => String(route.params.clubShort));
+/** @param {import('../../api/seasons.js').StandingsEntry} e */
+const entryKey = (e) => `${e.memberId}-${e.classKey}`;
+const changes = useChanges(() => standings.value?.entries ?? [], {
+  key: entryKey,
+  row: (e) => [e.name, e.eventCount, e.qualified],
+  // Points can move with other drivers' results too (a share of the winner's time).
+  parts: { place: (e) => e.rank, points: (e) => e.totalWithDropsE3 },
+  ready: () => standings.value !== null,
+  scope: () => `${season.value?.id}:${board.value}:${asOf.value}`,
+});
 const classList = computed(() =>
   standings.value?.board === 'class'
     ? pinStarred(
@@ -240,8 +251,8 @@ const print = () => window.print();
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="e in g.entries" :key="`${e.memberId}-${e.classKey}`" :class="{ unqualified: !e.qualified }" :data-member="e.memberId">
-                  <td class="num">
+                <tr v-for="e in g.entries" :key="entryKey(e)" v-highlight="changes.at(entryKey(e))" :class="{ unqualified: !e.qualified }" :data-member="e.memberId">
+                  <td v-highlight="changes.at(entryKey(e), 'place')" class="num">
                     <strong>{{ e.rank }}</strong>
                     <span class="move small" :class="rankChangeOf(e).dir" :title="rankChangeOf(e).label">
                       <span aria-hidden="true">{{ rankChangeOf(e).text }}</span>
@@ -252,7 +263,7 @@ const print = () => window.print();
                     {{ e.name }}
                     <span v-if="!e.qualified" class="muted small note"><span class="visually-hidden">, </span>not yet qualified</span>
                   </th>
-                  <td class="num total">{{ pointsText(e.totalWithDropsE3) }}</td>
+                  <td v-highlight="changes.at(entryKey(e), 'points')" class="num total">{{ pointsText(e.totalWithDropsE3) }}</td>
                   <td class="num">{{ e.eventCount }}</td>
                   <td v-for="h in headings" :key="h.id" class="num">
                     <template v-if="eventCell(e, h.id)">

@@ -13,6 +13,7 @@ import * as timingApi from '../../api/timing.js';
 import { QUEUE_MESSAGES } from '../../carQueuer.js';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import {
   elapsedMs,
   finishBody,
@@ -93,6 +94,17 @@ const timers = computed(() =>
     here: s.stamp !== null && mine.value.has(s.stamp),
   })),
 );
+/** Which streams have sent their first copy (highlights compare only live lists). */
+const live = ref({ queue: false, course: false });
+const carChanges = useChanges(
+  () => serverCourse.value.map((s, i) => ({ start: s, item: queue.value[i] ?? null })),
+  {
+    key: (c) => startKey(c.start),
+    row: (c) => c.item?.participantId,
+    ready: () => live.value.queue && live.value.course,
+    scope: () => event.value?.id ?? null,
+  },
+);
 const nextUp = computed(() => queue.value[onCourse.value.length] ?? null);
 
 /** @param {QueueItem | null | undefined} item */
@@ -107,6 +119,7 @@ async function load() {
   error.value = '';
   event.value = null;
   serverCourse.value = [];
+  live.value = { queue: false, course: false };
   reserved.value = new Set();
   queue.value = [];
   try {
@@ -135,12 +148,18 @@ async function load() {
     };
     leaves = [
       joinStream(got.id, 'chrono', EVENTS.CHRONO_STATE, CHRONO_MESSAGES, {
-        onInit: onChrono,
+        onInit: (s) => {
+          onChrono(s);
+          live.value = { ...live.value, course: true };
+        },
         onMessage: (_n, m) => onChrono(m),
         onError,
       }),
       joinStream(got.id, 'queue', EVENTS.QUEUE_INIT, QUEUE_MESSAGES, {
-        onInit: (s) => setQueue(s.items),
+        onInit: (s) => {
+          setQueue(s.items);
+          live.value = { ...live.value, queue: true };
+        },
         onMessage: (_n, m) => setQueue(m.items),
         onError,
       }),
@@ -418,7 +437,7 @@ function onKeyClick(e, fn) {
       <div class="mt-side">
       <h2 class="section-title">On course ({{ onCourse.length }})</h2>
       <ol class="timers" data-testid="timers">
-        <li v-for="t in timers" :key="t.key" class="timer-row">
+        <li v-for="t in timers" :key="t.key" v-highlight="carChanges.at(t.key)" class="timer-row">
           <span class="car">{{ carOf(t.item) }}<span v-if="!t.here" class="muted"> · started elsewhere</span></span>
           <span class="clock">{{ formatMs(t.ms) }}</span>
           <span v-if="t.splits.length" class="muted splits">Split {{ t.splits.map(formatMs).join(' · ') }}</span>

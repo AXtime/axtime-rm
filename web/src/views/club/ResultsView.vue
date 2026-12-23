@@ -19,11 +19,19 @@ import ResultsTools from '../../components/ResultsTools.vue';
 import TtodCard from '../../components/TtodCard.vue';
 import WaitingDrivers from '../../components/WaitingDrivers.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useChanges } from '../../composables/useChanges.js';
 import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventResults } from '../../composables/useEventResults.js';
 import { useInstallPrompt } from '../../composables/useInstallPrompt.js';
 import { useRecentMoves } from '../../composables/useRecentMoves.js';
 import { useSeasonRanks } from '../../composables/useSeasonRanks.js';
+import {
+  CARD_RULES,
+  COMBINED_RULES,
+  RESULT_RULES,
+  RUN_RULES,
+  runContent,
+} from '../../highlight.js';
 import {
   boardEventOf,
   COMBINED_TABS,
@@ -71,7 +79,7 @@ const { items, stats, loaded, updatedAt, snapshotAt } = useEventResults(eventId,
   onError: showError,
 });
 const { canInstall, install } = useInstallPrompt();
-const { runs } = useAllRuns(eventId, { onError: showError });
+const { runs, settled } = useAllRuns(eventId, { onError: showError });
 const { ranks: seasonRanks, refresh: refreshSeasonRanks } = useSeasonRanks(eventId);
 const { status } = useConnectionStatus();
 const runCount = computed(() => runs.value.length);
@@ -189,6 +197,34 @@ const { board, reload: loadBoard } = useCombinedBoard(
 const shownBoard = computed(() => (combinedDay.value ? board.value : null));
 const rowCombined = computed(() => combinedTexts(board.value, myDay.value));
 const combinedTopCards = computed(() => combinedCards(shownBoard.value));
+
+// The brief highlight on what just changed. Followed on the event's whole data, not on what a tab
+// or a search shows, so switching views highlights nothing.
+const live = () => snapshotAt.value !== null && settled.value;
+const scope = () => eventId.value;
+const changes = useChanges(
+  computed(() => items.value.map((p) => ({ ...p, runs: driverRuns.value.get(p.id) ?? [] }))),
+  {
+    ...RESULT_RULES,
+    // The rows show every run, so a cone on an old run counts too.
+    row: (p) => [RESULT_RULES.row(p), p.runs.map(runContent)],
+    ready: live,
+    scope,
+  },
+);
+const runChanges = useChanges(runs, { ...RUN_RULES, ready: () => settled.value, scope });
+const cardChanges = useChanges(cards, { ...CARD_RULES, ready: live, scope });
+const combinedChanges = useChanges(() => shownBoard.value?.lines ?? [], {
+  ...COMBINED_RULES,
+  ready: () => shownBoard.value !== null,
+  scope,
+});
+const combinedCardChanges = useChanges(combinedTopCards, {
+  ...CARD_RULES,
+  ready: () => shownBoard.value !== null,
+  scope,
+});
+const sideChanges = computed(() => (combinedTab.value ? combinedCardChanges : cardChanges));
 /** On a combined tab the top times are the combined ones. */
 const sideCards = computed(() => (combinedTab.value ? combinedTopCards.value : cards.value));
 
@@ -217,6 +253,7 @@ const rowProps = computed(() => ({
   photosHref: photosHref.value,
   seasonRanks: seasonRanks.value,
   combinedTexts: rowCombined.value,
+  changes,
 }));
 
 /** @param {number} id */
@@ -345,7 +382,7 @@ watch(() => route.params.id, load);
 
       <!-- The Table view's top times: one strip across the page. -->
       <aside v-if="(view === 'table' || combinedTab) && sideCards.length > 0" class="ttod" :data-testid="combinedTab ? 'combined-ttod' : 'ttod'" aria-label="Top times">
-        <TtodCard v-for="card in sideCards" :key="card.key" :card="card" />
+        <TtodCard v-for="card in sideCards" :key="card.key" v-highlight="sideChanges.at(card.key)" :card="card" />
       </aside>
 
       <section v-if="view === 'table' && starredLists.length > 0" class="card" aria-labelledby="starred-title" data-testid="starred">
@@ -382,7 +419,7 @@ watch(() => route.params.id, load);
               <h2 :id="`group-combined-${g.key}`" class="group-title">
                 {{ g.key }} <span class="muted small">({{ g.lines.length }})<template v-if="g.usesPax"> · PAX times</template></span>
               </h2>
-              <CombinedTable :lines="g.lines" :days="shownBoard.days" :kind="g.usesPax ? 'classPax' : 'class'" :label="`${g.key} combined results`" />
+              <CombinedTable :lines="g.lines" :days="shownBoard.days" :kind="g.usesPax ? 'classPax' : 'class'" :label="`${g.key} combined results`" :changes="combinedChanges" />
             </section>
           </template>
           <CombinedTable
@@ -391,6 +428,7 @@ watch(() => route.params.id, load);
             :days="shownBoard.days"
             :kind="tab === 'combined-pax' ? 'pax' : 'overall'"
             :label="tab === 'combined-pax' ? 'Combined PAX results' : 'Combined results'"
+            :changes="combinedChanges"
           />
         </template>
         <p v-else-if="!loaded" class="muted">Loading results…</p>
@@ -403,6 +441,7 @@ watch(() => route.params.id, load);
           :flat="tab === 'pax' || tab === 'overall' ? flatBoard : null"
           :group-rank="tab === 'group' ? 'group' : 'class'"
           :cards="cards"
+          :card-changes="cardChanges"
           :row-props="rowProps"
           @toggle="toggle"
           @star="star"
@@ -414,6 +453,9 @@ watch(() => route.params.id, load);
           :follows="follows"
           :finishes="finishes"
           :cards="cards"
+          :card-changes="cardChanges"
+          :changes="changes"
+          :run-changes="runChanges"
           :classes="classCounts"
           :show-classes="tab === 'class'"
           @star="star"
