@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { effectScope, nextTick, ref } from 'vue';
 import { SETTLE_MS, useChanges } from '../../../web/src/composables/useChanges.js';
 import {
+  COMBINED_RULES,
+  COURSE_RULES,
   changedRows,
   HIGHLIGHT_MS,
   highlightKeyframes,
@@ -108,6 +110,37 @@ test('queue: cars added, moved or gone on course, not those that step up', () =>
   assert.deepEqual(changed(line([1, 2, 3], 1), line([1, 2, 3], 2)), [2], 'went on course');
   // A finish with another car on course: the car behind it stays as it was.
   assert.deepEqual(changed(line([1, 2, 3], 2), line([2, 3], 1)), []);
+});
+
+test('an edit to anything a row shows highlights it: splits, names, tags and car colors', () => {
+  const run = { id: 1, participantId: 1, rawMs: 50000, cones: 0, penalty: '' };
+  const splits = (/** @type {number[] | undefined} */ s) => [{ ...run, splits: s }];
+  assert.deepEqual(compare(splits([20000]), splits([21000]), RUN_RULES), { 1: ['row'] });
+  assert.deepEqual(compare(splits(undefined), splits([]), RUN_RULES), {}, 'no splits either way');
+
+  const line = { id: 1, firstName: 'Avery', lastName: 'Test', combinedFlags: 0 };
+  for (const edit of [{ firstName: 'Blake' }, { lastName: 'Example' }, { combinedFlags: 1 }]) {
+    assert.deepEqual(compare([line], [{ ...line, ...edit }], COMBINED_RULES), { 1: ['row'] });
+  }
+
+  const car = queued(1);
+  const start = { id: 5, at: 1000, stamp: null };
+  const edited = (/** @type {object} */ edit) => ({ ...car, driver: { ...car.driver, ...edit } });
+  const edits = [
+    { carColor: 'Red' },
+    { carNumber: '99' },
+    { firstName: 'Blake' },
+    { lastName: 'Example' },
+    { className: 'STR' },
+  ];
+  for (const item of [...edits.map(edited), { ...car, driverRunNumber: 2 }]) {
+    assert.deepEqual(compare(queueRows([car], 0), queueRows([item], 0), QUEUE_RULES), {
+      1: ['row'],
+    });
+    assert.deepEqual(compare([{ item: car, start }], [{ item, start }], COURSE_RULES), {
+      5: ['row'],
+    });
+  }
 });
 
 test('movedKeys: the car that was moved; both of two neighbours that swapped', () => {

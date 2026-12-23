@@ -17,7 +17,7 @@ import { classGroupOf } from '../../server/src/domain/scoring/rankings.js';
  *   id: number, participantId: number, driverRunNumber: number, cones: number,
  *   penalty: import('./timeKeeper.js').Penalty,
  *   driver: { carNumber: string, firstName: string, lastName: string, className: string,
- *     runGroupId: number | null },
+ *     carColor?: string, runGroupId: number | null },
  * }} QueueItem
  */
 
