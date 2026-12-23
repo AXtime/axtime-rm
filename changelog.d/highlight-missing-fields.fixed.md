@@ -1,0 +1,1 @@
+- **Highlighting what just changed:** a new split time, a cone moved to another station, a car's color, a corrected name on a combined board or on the on course screens, and the "Changed class" tag now light up too.

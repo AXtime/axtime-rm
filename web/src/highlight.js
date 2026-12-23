@@ -137,7 +137,7 @@ export function highlightKeyframes(reducedMotion) {
 /**
  * A finished run's own content. Its places are left out: later runs by others change them.
  * @param {{ participantId: number, rawMs: number, cones: number, penalty: string,
- *   totalMs: number, paxMs: number, status?: string }} r
+ *   totalMs: number, paxMs: number, status?: string, splits?: readonly number[] }} r
  */
 export const runContent = (r) => [
   r.participantId,
@@ -147,12 +147,20 @@ export const runContent = (r) => [
   r.penalty,
   r.totalMs,
   r.paxMs,
+  r.splits ?? [],
 ];
 
 /** Rules for a list of finished runs. */
 export const RUN_RULES = Object.freeze({
   key: (/** @type {{ id: number }} */ r) => r.id,
   row: runContent,
+});
+
+/** Rules for a run's own page, the only place that lists the cones by station. */
+export const RUN_PAGE_RULES = Object.freeze({
+  key: RUN_RULES.key,
+  row: (/** @type {import('./runPages.js').ListRun} */ r) => [runContent(r), r.coneHits],
+  parts: { place: (/** @type {import('./runPages.js').ListRun} */ r) => r.rankClass },
 });
 
 /**
@@ -192,7 +200,10 @@ export const COMBINED_RULES = Object.freeze({
   key: (/** @type {import('./api/events.js').CombinedLine} */ l) => l.id,
   row: (/** @type {import('./api/events.js').CombinedLine} */ l) => [
     l.carNumber,
+    l.firstName,
+    l.lastName,
     l.className,
+    l.combinedFlags,
     l.dayBestsMs,
     l.dayBestsPaxMs,
     l.combinedMs,
@@ -208,7 +219,7 @@ export const COMBINED_RULES = Object.freeze({
 /**
  * @typedef {{ id: number, participantId: number, driverRunNumber: number, cones?: number,
  *   penalty?: string, driver: { carNumber: string, firstName: string, lastName: string,
- *   className: string, runGroupId: number | null } }} QueuedCar
+ *   className: string, carColor?: string, runGroupId: number | null } }} QueuedCar
  */
 
 /**
@@ -233,6 +244,7 @@ export const QUEUE_RULES = Object.freeze({
     item.driver.firstName,
     item.driver.lastName,
     item.driver.className,
+    item.driver.carColor,
     item.driver.runGroupId,
   ],
 });
@@ -248,8 +260,14 @@ export const COURSE_RULES = Object.freeze({
   key: (/** @type {import('./displays.js').CourseCar} */ c) => startKey(c.start),
   row: (/** @type {import('./displays.js').CourseCar} */ c) => [
     c.item?.participantId,
+    c.item?.driverRunNumber,
     c.item?.cones,
     c.item?.penalty,
+    c.item?.driver.carNumber,
+    c.item?.driver.firstName,
+    c.item?.driver.lastName,
+    c.item?.driver.className,
+    c.item?.driver.carColor,
   ],
 });
 

@@ -13,7 +13,7 @@ import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import { useChanges } from '../../composables/useChanges.js';
 import { stationLabel } from '../../coneCounter.js';
-import { RUN_RULES } from '../../highlight.js';
+import { RUN_PAGE_RULES } from '../../highlight.js';
 import { EVENTS } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
 import { entryCarText } from '../../registration.js';
@@ -78,8 +78,7 @@ async function readRun() {
 }
 
 const changes = useChanges(() => (run.value ? [run.value] : []), {
-  ...RUN_RULES,
-  parts: { place: (r) => r.rankClass },
+  ...RUN_PAGE_RULES,
   ready: () => run.value !== null,
   scope: () => runId.value,
 });
@@ -174,7 +173,7 @@ const rankText = (rank) => (rank > 0 ? String(rank) : '—');
           </ul>
         </div>
 
-        <dl class="card facts">
+        <dl v-highlight="changes.at(run.id)" class="card facts">
           <dt>Driver</dt>
           <dd>#{{ entry?.carNumber ?? '?' }} {{ entry?.firstName }} {{ entry?.lastName }}</dd>
           <dt>Class</dt>
