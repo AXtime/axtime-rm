@@ -13,6 +13,7 @@ import {
   QUEUE_RULES,
   queueRows,
   RESULT_RULES,
+  RUN_PAGE_RULES,
   RUN_RULES,
   snapshotRows,
 } from '../../../web/src/highlight.js';
@@ -117,6 +118,14 @@ test('an edit to anything a row shows highlights it: splits, names, tags and car
   const splits = (/** @type {number[] | undefined} */ s) => [{ ...run, splits: s }];
   assert.deepEqual(compare(splits([20000]), splits([21000]), RUN_RULES), { 1: ['row'] });
   assert.deepEqual(compare(splits(undefined), splits([]), RUN_RULES), {}, 'no splits either way');
+
+  // A cone moved to another station: the total stays, and only the run's own page shows it.
+  const cone = (/** @type {number} */ station) => [
+    { ...run, cones: 1, coneHits: [{ station, cones: 1 }], rankClass: 1 },
+  ];
+  assert.deepEqual(compare(cone(3), cone(5), RUN_PAGE_RULES), { 1: ['row'] });
+  assert.deepEqual(compare(cone(3), cone(3), RUN_PAGE_RULES), {});
+  assert.deepEqual(compare(cone(3), cone(5), RUN_RULES), {});
 
   const line = { id: 1, firstName: 'Avery', lastName: 'Test', combinedFlags: 0 };
   for (const edit of [{ firstName: 'Blake' }, { lastName: 'Example' }, { combinedFlags: 1 }]) {

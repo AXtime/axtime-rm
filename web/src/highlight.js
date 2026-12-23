@@ -156,6 +156,13 @@ export const RUN_RULES = Object.freeze({
   row: runContent,
 });
 
+/** Rules for a run's own page, the only place that lists the cones by station. */
+export const RUN_PAGE_RULES = Object.freeze({
+  key: RUN_RULES.key,
+  row: (/** @type {import('./runPages.js').ListRun} */ r) => [runContent(r), r.coneHits],
+  parts: { place: (/** @type {import('./runPages.js').ListRun} */ r) => r.rankClass },
+});
+
 /**
  * Rules for an event's drivers: their own times, runs and entry are the row; their places are the
  * parts `overall`, `pax` and `class`, as `ResultsTable` shows them. Gaps are left out, since they

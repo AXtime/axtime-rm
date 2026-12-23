@@ -13,7 +13,7 @@ import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import { useChanges } from '../../composables/useChanges.js';
 import { stationLabel } from '../../coneCounter.js';
-import { RUN_RULES, runContent } from '../../highlight.js';
+import { RUN_PAGE_RULES } from '../../highlight.js';
 import { EVENTS } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
 import { entryCarText } from '../../registration.js';
@@ -78,10 +78,7 @@ async function readRun() {
 }
 
 const changes = useChanges(() => (run.value ? [run.value] : []), {
-  ...RUN_RULES,
-  // Only this page lists the cones by station. Both of its cards are the run, so both light up.
-  row: (r) => [runContent(r), r.coneHits],
-  parts: { place: (r) => r.rankClass },
+  ...RUN_PAGE_RULES,
   ready: () => run.value !== null,
   scope: () => runId.value,
 });
