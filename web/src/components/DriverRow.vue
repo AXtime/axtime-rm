@@ -45,6 +45,9 @@ const props = defineProps({
   runSlots: { type: Number, default: 0 },
   /** Class places gained (+) or lost (−) lately (the Live view), 0 for none. */
   move: { type: Number, default: 0 },
+  /** When the driver's own times, and their place here, last changed (the brief highlight). */
+  changedAt: { type: Number, default: 0 },
+  placeChangedAt: { type: Number, default: 0 },
 });
 const emit = defineEmits(['toggle', 'star']);
 
@@ -63,8 +66,8 @@ const who = computed(() => `#${props.driver.carNumber} ${props.driver.firstName}
 
 <template>
   <li class="driver-row" :class="{ starred, open, 'with-runs': inlineRuns, aligned: runSlots > 0, unplaced: !place }" :data-car="driver.carNumber">
-    <div class="line">
-      <span class="place" :aria-label="placeLabel">
+    <div v-highlight="changedAt" class="line">
+      <span v-highlight="placeChangedAt" class="place" :aria-label="placeLabel">
         {{ place || '–' }}
         <span v-if="move > 0" class="move up" aria-hidden="true">▲{{ move }}</span>
         <span v-else-if="move < 0" class="move down" aria-hidden="true">▼{{ -move }}</span>

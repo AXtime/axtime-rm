@@ -20,6 +20,7 @@ import ClassStarButton from '../../components/ClassStarButton.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import SelectField from '../../components/SelectField.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useStarredClasses } from '../../composables/useStarredClasses.js';
 import { pointsText } from '../../leaderboard.js';
 import {
@@ -135,6 +136,15 @@ onBeforeUnmount(() => {
 });
 
 const { starred, toggle: toggleStar } = useStarredClasses(() => String(route.params.clubShort));
+/** @param {import('../../api/seasons.js').StandingsEntry} e */
+const entryKey = (e) => `${e.memberId}-${e.classKey}`;
+const changes = useChanges(() => standings.value?.entries ?? [], {
+  key: entryKey,
+  row: (e) => [e.name, e.totalWithDropsE3, e.eventCount, e.qualified],
+  parts: { place: (e) => e.rank },
+  ready: () => standings.value !== null,
+  scope: () => `${season.value?.id}:${board.value}:${asOf.value}`,
+});
 const classList = computed(() =>
   standings.value?.board === 'class'
     ? pinStarred(
@@ -240,8 +250,8 @@ const print = () => window.print();
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="e in g.entries" :key="`${e.memberId}-${e.classKey}`" :class="{ unqualified: !e.qualified }" :data-member="e.memberId">
-                  <td class="num">
+                <tr v-for="e in g.entries" :key="entryKey(e)" v-highlight="changes.at(entryKey(e))" :class="{ unqualified: !e.qualified }" :data-member="e.memberId">
+                  <td v-highlight="changes.at(entryKey(e), 'place')" class="num">
                     <strong>{{ e.rank }}</strong>
                     <span class="move small" :class="rankChangeOf(e).dir" :title="rankChangeOf(e).label">
                       <span aria-hidden="true">{{ rankChangeOf(e).text }}</span>

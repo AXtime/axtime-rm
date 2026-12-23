@@ -32,8 +32,10 @@ import RunningClock from '../../components/RunningClock.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
 import TimerGapNotice from '../../components/TimerGapNotice.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useEventEntries } from '../../composables/useEventEntries.js';
 import { timerBadge } from '../../hardware.js';
+import { QUEUE_RULES, queueRows, RUN_RULES } from '../../highlight.js';
 import { isQueueRefusal, queueBlock } from '../../queueCheck.js';
 import { EVENTS, useConnectionStatus } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
@@ -117,6 +119,19 @@ const queueKey = computed(() => queue.value.map((/** @type {{ id: number }} */ q
 const clockOffset = ref(0);
 /** Counted runs so far, by driver (from the results stream). */
 const counted = ref(/** @type {Map<number, number>} */ (new Map()));
+/** Which streams have sent their first copy (highlights compare only live lists). */
+const live = ref({ queue: false, runs: false, course: false });
+const queueChanges = useChanges(() => queueRows(queue.value, onCourse.value.length), {
+  ...QUEUE_RULES,
+  ready: () => live.value.queue && live.value.course,
+  scope: () => event.value?.id ?? null,
+});
+const runChanges = useChanges(runs, {
+  ...RUN_RULES,
+  ready: () => live.value.runs,
+  // "Show all runs" brings in older runs, which are no news: start over from the longer list.
+  scope: () => `${event.value?.id}:${showAll.value}`,
+});
 const busy = ref(false);
 const offline = computed(() => status.value !== 'connected');
 
@@ -149,11 +164,13 @@ watch(
     onCourse.value = [];
     counted.value = new Map();
     showAll.value = false;
+    live.value = { queue: false, runs: false, course: false };
     if (!eventId) return;
     leaves = [
       joinStream(eventId, 'queue', EVENTS.QUEUE_INIT, QUEUE_MESSAGES, {
         onInit: (s) => {
           queue.value = s.items;
+          live.value = { ...live.value, queue: true };
         },
         onMessage: (_n, m) => {
           queue.value = m.items;
@@ -167,6 +184,7 @@ watch(
           historyLoad = null;
           showAll.value = false;
           runs.value = sortRuns(s.items);
+          live.value = { ...live.value, runs: true };
           // Session and run group too: nothing pushes their changes.
           refreshEvent();
         },
@@ -181,6 +199,7 @@ watch(
       joinStream(eventId, 'chrono', EVENTS.CHRONO_STATE, CHRONO_MESSAGES, {
         onInit: (s) => {
           onCourse.value = s.onCourse;
+          live.value = { ...live.value, course: true };
           if (typeof s.serverTime === 'number') clockOffset.value = s.serverTime - Date.now();
         },
         onMessage: (_n, m) => {
@@ -1060,6 +1079,7 @@ function saveKeys() {
             <li
               v-for="(item, index) in queue"
               :key="item.id"
+              v-highlight="queueChanges.at(item.id)"
               class="q-row"
               :class="{ next: index === 0, 'on-course-row': index < onCourse.length, dragging: drag?.id === item.id, 'drop-here': drag && drag.over === index && drag.id !== item.id }"
               :data-car="item.driver.carNumber"
@@ -1150,7 +1170,7 @@ function saveKeys() {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(r, index) in shownRuns" :key="r.id" :data-run="r.runNumber" :class="{ latest: index === 0 }">
+                <tr v-for="(r, index) in shownRuns" :key="r.id" v-highlight="runChanges.at(r.id)" :data-run="r.runNumber" :class="{ latest: index === 0 }">
                   <td class="col-run muted">{{ r.runNumber }}</td>
                   <td class="driver">
                     <strong class="car">#{{ driverOf(r.participantId)?.carNumber ?? '?' }}</strong>
@@ -1196,7 +1216,7 @@ function saveKeys() {
           </div>
         </section>
 
-        <section class="last-card" aria-labelledby="last-title" data-testid="tk-last">
+        <section v-highlight="lastRun ? runChanges.at(lastRun.id) : 0" class="last-card" aria-labelledby="last-title" data-testid="tk-last">
           <h2 id="last-title" class="label">Last finish<template v-if="lastRun"> · run {{ lastRun.runNumber }}</template></h2>
           <template v-if="lastRun">
             <p class="last-who">

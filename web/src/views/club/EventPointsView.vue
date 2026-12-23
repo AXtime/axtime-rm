@@ -14,6 +14,7 @@ import ClassPicker from '../../components/ClassPicker.vue';
 import ClassStarButton from '../../components/ClassStarButton.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useCombinedBoard } from '../../composables/useCombinedBoard.js';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { useEventResults } from '../../composables/useEventResults.js';
@@ -32,7 +33,7 @@ import { combinedPointsClassBoards, combinedPointsPaxBoard } from '../../multiDa
 const route = useRoute();
 const router = useRouter();
 const { club, event, eventId, multiDay, loading, error, showError } = useEventPage();
-const { items, loaded, updatedAt } = useEventResults(eventId, { onError: showError });
+const { items, loaded, updatedAt, snapshotAt } = useEventResults(eventId, { onError: showError });
 
 // Multi-day events (phase-14 P14.5b). A weekend that scores season points once scores them on
 // its last day from the combined places: that day's boards are the combined ones, and the earlier
@@ -85,6 +86,23 @@ const pax = computed(() =>
         /** @type {unknown} */ (combinedPointsPaxBoard(combinedBoard.value?.lines ?? []))
       )
     : paxBoard(items.value),
+);
+// The brief highlight on what just changed, on both boards whichever shows.
+/** @param {string} board @param {import('../../leaderboard.js').BoardRow} r */
+const rowKey = (board, r) => `${board}:${r.driver.id}`;
+const changes = useChanges(
+  () => [
+    ...allClasses.value.flatMap((g) => g.rows.map((r) => ({ key: rowKey('class', r), r }))),
+    ...pax.value.map((r) => ({ key: rowKey('pax', r), r })),
+  ],
+  {
+    key: ({ key }) => key,
+    row: ({ r }) => [r.driver.carNumber, r.driver.className, r.timeMs],
+    // Both move with other drivers' times too (class points can be a share of the winner's).
+    parts: { place: ({ r }) => r.place, points: ({ r }) => r.pointsE3 },
+    ready: () => (combinedPoints.value ? combinedBoard.value !== null : snapshotAt.value !== null),
+    scope: () => `${eventId.value}:${combinedPoints.value}`,
+  },
 );
 const tablesSet = computed(() =>
   combinedPoints.value
@@ -182,11 +200,11 @@ const who = (d) => `#${d.carNumber} ${d.firstName} ${d.lastName}`;
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="r in g.rows" :key="r.driver.id">
-                  <td class="num">{{ r.place || '—' }}</td>
+                <tr v-for="r in g.rows" :key="r.driver.id" v-highlight="changes.at(rowKey('class', r))">
+                  <td v-highlight="changes.at(rowKey('class', r), 'place')" class="num">{{ r.place || '—' }}</td>
                   <td>{{ who(r.driver) }}</td>
                   <td class="num">{{ boardTimeText(r.timeMs) }}</td>
-                  <td class="num points">{{ r.place ? pointsText(r.pointsE3) : '—' }}</td>
+                  <td v-highlight="changes.at(rowKey('class', r), 'points')" class="num points">{{ r.place ? pointsText(r.pointsE3) : '—' }}</td>
                 </tr>
               </tbody>
             </table>
@@ -205,12 +223,12 @@ const who = (d) => `#${d.carNumber} ${d.firstName} ${d.lastName}`;
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in pax" :key="r.driver.id">
-                <td class="num">{{ r.place }}</td>
+              <tr v-for="r in pax" :key="r.driver.id" v-highlight="changes.at(rowKey('pax', r))">
+                <td v-highlight="changes.at(rowKey('pax', r), 'place')" class="num">{{ r.place }}</td>
                 <td>{{ who(r.driver) }}</td>
                 <td>{{ r.driver.className }}</td>
                 <td class="num">{{ boardTimeText(r.timeMs) }}</td>
-                <td class="num points">{{ pointsText(r.pointsE3) }}</td>
+                <td v-highlight="changes.at(rowKey('pax', r), 'points')" class="num points">{{ pointsText(r.pointsE3) }}</td>
               </tr>
             </tbody>
           </table>

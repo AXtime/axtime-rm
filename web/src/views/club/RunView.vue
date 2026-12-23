@@ -11,7 +11,9 @@ import * as participantsApi from '../../api/participants.js';
 import * as timingApi from '../../api/timing.js';
 import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { stationLabel } from '../../coneCounter.js';
+import { RUN_RULES } from '../../highlight.js';
 import { EVENTS } from '../../realtime/socket.js';
 import { joinStream } from '../../realtime/stream.js';
 import { entryCarText } from '../../registration.js';
@@ -74,6 +76,13 @@ async function readRun() {
     } else error.value = err instanceof Error ? err.message : String(err);
   }
 }
+
+const changes = useChanges(() => (run.value ? [run.value] : []), {
+  ...RUN_RULES,
+  parts: { place: (r) => r.rankClass },
+  ready: () => run.value !== null,
+  scope: () => runId.value,
+});
 
 async function load() {
   const mine = ++loadCount;
@@ -147,7 +156,7 @@ const rankText = (rank) => (rank > 0 ? String(rank) : '—');
       <p v-if="run.status === 'Q'" class="alert" role="status">This car is back in the queue; its run has no time yet.</p>
 
       <div class="run-grid" data-testid="run-detail">
-        <div class="card run-hero">
+        <div v-highlight="changes.at(run.id)" class="card run-hero">
           <p class="who">
             <strong class="car">#{{ entry?.carNumber ?? '?' }}</strong>
             {{ entry?.firstName }} {{ entry?.lastName }}
@@ -161,7 +170,7 @@ const rankText = (rank) => (rank > 0 ? String(rank) : '—');
             <li><span class="label">Raw</span><strong class="time">{{ run.status === 'Q' ? '—' : formatMs(run.rawMs) }}</strong></li>
             <li><span class="label">Cones</span><strong>{{ run.cones }}</strong></li>
             <li><span class="label">PAX</span><strong class="time">{{ run.penalty || run.status === 'Q' ? '—' : formatMs(run.paxMs) }}</strong></li>
-            <li><span class="label">Class place</span><strong>{{ rankText(run.rankClass) }}</strong></li>
+            <li v-highlight="changes.at(run.id, 'place')"><span class="label">Class place</span><strong>{{ rankText(run.rankClass) }}</strong></li>
           </ul>
         </div>
 

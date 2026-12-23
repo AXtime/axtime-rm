@@ -11,6 +11,7 @@ import EmptyState from '../../components/EmptyState.vue';
 import PageHeader from '../../components/PageHeader.vue';
 import TimeCell from '../../components/TimeCell.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useChanges } from '../../composables/useChanges.js';
 import { useCourse } from '../../composables/useCourse.js';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { useEventResults } from '../../composables/useEventResults.js';
@@ -24,6 +25,7 @@ import {
   totalText,
   withDrivers,
 } from '../../displays.js';
+import { COURSE_RULES, RUN_RULES, startKey } from '../../highlight.js';
 import { useConnectionStatus } from '../../realtime/socket.js';
 import { PENALTY_MARKS } from '../../results.js';
 import { formatMs } from '../../timeKeeper.js';
@@ -32,8 +34,8 @@ import { formatMs } from '../../timeKeeper.js';
 const BOXES = 4;
 
 const { club, event, eventId, loading, error, showError } = useEventPage();
-const { queue, starts, offset } = useCourse(eventId, { onError: showError });
-const { runs } = useAllRuns(eventId, { onError: showError });
+const { queue, starts, offset, live } = useCourse(eventId, { onError: showError });
+const { runs, settled } = useAllRuns(eventId, { onError: showError });
 const { items: results } = useEventResults(eventId, { onError: showError });
 const { status } = useConnectionStatus();
 const now = useNow(100);
@@ -42,6 +44,9 @@ const drivers = computed(() => new Map(results.value.map((p) => [p.id, p])));
 const cars = computed(() => courseCars(queue.value, starts.value));
 const boxes = computed(() => cars.value.slice(0, BOXES));
 const finishes = computed(() => withDrivers(recentFinishes(runs.value, 20), drivers.value));
+const scope = () => eventId.value;
+const carChanges = useChanges(cars, { ...COURSE_RULES, ready: () => live.value, scope });
+const runChanges = useChanges(runs, { ...RUN_RULES, ready: () => settled.value, scope });
 /** Total time for every clean run; a penalty run has none. @param {{ rawMs: number, totalMs: number, cones: number, penalty: string }} run */
 const total = (run) =>
   totalText(run, formatMs) ||
@@ -59,7 +64,7 @@ const total = (run) =>
       <p v-if="status !== 'connected'" class="alert" role="status">Reconnecting… clocks and runs catch up when the connection is back.</p>
 
       <ol class="boxes" data-testid="chrono-boxes">
-        <li v-for="n in BOXES" :key="n" class="card box" :class="{ idle: !boxes[n - 1] }">
+        <li v-for="n in BOXES" :key="n" v-highlight="boxes[n - 1] ? carChanges.at(startKey(boxes[n - 1].start)) : 0" class="card box" :class="{ idle: !boxes[n - 1] }">
           <template v-if="boxes[n - 1]">
             <span class="muted small">Car {{ n }} on course</span>
             <strong class="car">#{{ boxes[n - 1].item?.driver.carNumber ?? '?' }}</strong>
@@ -88,7 +93,7 @@ const total = (run) =>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="f in finishes" :key="f.run.id">
+            <tr v-for="f in finishes" :key="f.run.id" v-highlight="runChanges.at(f.run.id)">
               <td>{{ f.run.runNumber }}</td>
               <td>#{{ f.driver?.carNumber ?? '?' }}</td>
               <td>{{ f.driver?.firstName }} {{ f.driver?.lastName }}</td>

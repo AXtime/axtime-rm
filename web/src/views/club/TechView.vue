@@ -14,14 +14,23 @@ import EmptyState from '../../components/EmptyState.vue';
 import FilterChips from '../../components/FilterChips.vue';
 import FormField from '../../components/FormField.vue';
 import SearchField from '../../components/SearchField.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useEventEntries } from '../../composables/useEventEntries.js';
+import { entryContent } from '../../highlight.js';
 import { entryCarModel, entryCarText, searchEntries } from '../../registration.js';
 import { useToastsStore } from '../../stores/toasts.js';
 
 /** @typedef {import('../../api/participants.js').Participant} Participant */
 
 const toasts = useToastsStore();
-const { club, event, items, loading, error, applyResult } = useEventEntries();
+const { club, event, items, live, loading, error, applyResult } = useEventEntries();
+
+const changes = useChanges(items, {
+  key: (p) => p.id,
+  row: (p) => [entryContent(p), p.teched, p.techNote, p.vehiclePhotoId],
+  ready: () => live.value,
+  scope: () => event.value?.id ?? null,
+});
 
 const filter = reactive({ text: '', show: 'all' });
 const techedCount = computed(() => items.value.filter((p) => p.teched).length);
@@ -108,7 +117,7 @@ async function saveNote(passed) {
       <EmptyState v-if="items.length === 0" title="No cars yet" text="Cars appear here once registration adds them." />
       <p v-else-if="shown.length === 0" class="muted">No cars match.</p>
       <ul v-else class="cars" data-testid="tech-list">
-        <li v-for="entry in shown" :key="entry.id" class="car" :class="{ done: entry.teched }" :data-car="entry.carNumber">
+        <li v-for="entry in shown" :key="entry.id" v-highlight="changes.at(entry.id)" class="car" :class="{ done: entry.teched }" :data-car="entry.carNumber">
           <label class="tick">
             <input
               type="checkbox"

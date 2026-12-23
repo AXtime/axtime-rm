@@ -26,6 +26,8 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
   const loading = ref(false);
   /** Whether the whole list has been read once for this event (not just the recent runs). */
   const complete = ref(false);
+  /** Whether `runs` is the whole live list now: false while a (re)sync reads it again. */
+  const settled = ref(false);
   /** @type {(() => void) | null} */
   let leave = null;
   /** @type {{ touched: Set<number> } | null} */
@@ -63,6 +65,7 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
         )
       );
       complete.value = true;
+      settled.value = true;
     } catch (err) {
       if (reading === read) onError?.(err instanceof Error ? err.message : String(err));
     } finally {
@@ -81,9 +84,11 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
       reading = null;
       runs.value = [];
       complete.value = false;
+      settled.value = false;
       if (id === null) return;
       leave = joinStream(id, 'runs', EVENTS.RUNS_INIT, RUNS_MESSAGES, {
         onInit: (s) => {
+          settled.value = false;
           // The snapshot is only the recent runs; show them while the rest loads.
           runs.value = /** @type {ListRun[]} */ (upsertRuns([], s.items));
           readAll(id);
@@ -110,5 +115,5 @@ export function useAllRuns(eventId, { onError, onSync } = {}) {
     reading = null;
   });
 
-  return { runs, loading, complete };
+  return { runs, loading, complete, settled };
 }

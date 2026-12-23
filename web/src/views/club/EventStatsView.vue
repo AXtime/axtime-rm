@@ -165,7 +165,7 @@ const timerTotal = computed(() => {
     <template v-if="s">
       <section v-if="s.weekend" class="card stack" aria-labelledby="weekend-h" data-testid="stats-weekend">
         <h2 id="weekend-h">Weekend so far</h2>
-        <StatTiles>
+        <StatTiles live>
           <StatTile label="Days" :value="s.weekend.days" />
           <StatTile label="Drivers" :value="s.weekend.drivers" detail="each counted once" />
           <StatTile label="Entries" :value="s.weekend.entries" />
@@ -176,7 +176,7 @@ const timerTotal = computed(() => {
 
       <section class="card stack" aria-labelledby="people-h" data-testid="stats-people">
         <h2 id="people-h">People</h2>
-        <StatTiles>
+        <StatTiles live>
           <StatTile label="Entries" :value="s.people.entries" :detail="`${s.people.drivers} drivers`" />
           <StatTile label="Checked in" :value="s.people.checkedIn" :detail="shareText(s.people.checkedIn, s.people.entries)" />
           <StatTile label="Teched" :value="s.people.teched" :detail="shareText(s.people.teched, s.people.entries)" />
@@ -223,7 +223,7 @@ const timerTotal = computed(() => {
         <h2 id="runs-h">Runs</h2>
         <p v-if="!hasRuns" class="muted">No runs yet.</p>
         <template v-else>
-          <StatTiles>
+          <StatTiles live>
             <StatTile label="Runs" :value="s.runs.runs" :detail="`${s.runs.runsPerDriver} per driver`" />
             <StatTile label="Cones" :value="s.runs.cones" :detail="coneRateText(s.runs.runsPerCone)" />
             <StatTile label="DNFs" :value="s.runs.dnfs" />
@@ -244,7 +244,7 @@ const timerTotal = computed(() => {
 
       <section v-if="hasRuns" class="card stack" aria-labelledby="times-h" data-testid="stats-times">
         <h2 id="times-h">Times</h2>
-        <StatTiles>
+        <StatTiles live>
           <StatTile v-for="[name, stat] in ttods" :key="name" :label="name" :value="timeText(stat.ms)" :detail="entryText(stat.entry)" />
           <StatTile
             v-if="s.times.closestClass"
@@ -287,7 +287,7 @@ const timerTotal = computed(() => {
 
       <section v-if="hasRuns" class="card stack" aria-labelledby="flow-h" data-testid="stats-flow">
         <h2 id="flow-h">Flow of the day</h2>
-        <StatTiles>
+        <StatTiles live>
           <StatTile label="First start" :value="clockTime(s.flow.firstStart)" />
           <StatTile label="Last finish" :value="clockTime(s.flow.lastFinish)" />
           <StatTile label="Runs per hour" :value="s.flow.runsPerHour" detail="while heats ran" />
@@ -322,7 +322,7 @@ const timerTotal = computed(() => {
 
       <section v-if="s.workers.assigned > 0" class="card stack" aria-labelledby="workers-h" data-testid="stats-workers">
         <h2 id="workers-h">Workers</h2>
-        <StatTiles>
+        <StatTiles live>
           <StatTile label="Assigned" :value="s.workers.assigned" />
           <StatTile label="Checked in" :value="s.workers.checkedIn" :detail="shareText(s.workers.checkedIn, s.workers.assigned)" />
         </StatTiles>
@@ -349,7 +349,7 @@ const timerTotal = computed(() => {
       <section class="card stack" aria-labelledby="timer-h" data-testid="stats-timer">
         <h2 id="timer-h">Timer</h2>
         <p v-if="!hasRuns && timerTotal === 0" class="muted">No runs yet.</p>
-        <StatTiles v-else>
+        <StatTiles v-else live>
           <StatTile label="Times with no car" :value="s.timer.unmatchedFinishes" detail="finishes nothing was queued for" />
           <StatTile label="Reset starts" :value="s.timer.resetStarts" />
           <StatTile label="Reset finishes" :value="s.timer.resetFinishes" />
@@ -375,7 +375,7 @@ const timerTotal = computed(() => {
 
       <section class="card stack" aria-labelledby="photos-h" data-testid="stats-photos">
         <h2 id="photos-h">Photos</h2>
-        <StatTiles>
+        <StatTiles live>
           <StatTile label="Event photos" :value="s.photos.eventApproved" detail="approved" />
           <StatTile label="Car photos" :value="s.photos.carPhotos" />
           <StatTile label="Waiting for review" :value="s.photos.waiting" />

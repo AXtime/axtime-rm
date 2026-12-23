@@ -43,6 +43,9 @@ const props = defineProps({
   /** Class places gained or lost lately by entry id (the Live view). */
   /** @type {import('vue').PropType<Map<number, number>>} */
   moves: { type: Map, default: () => new Map() },
+  /** What just changed, by entry id, to highlight for a moment. */
+  /** @type {import('vue').PropType<import('../composables/useChanges.js').Changes | null>} */
+  changes: { type: Object, default: null },
 });
 const emit = defineEmits(['toggle', 'star']);
 
@@ -60,6 +63,8 @@ function columns(p) {
   }
 }
 const rows = computed(() => props.drivers.map((p) => ({ p, ...columns(p) })));
+/** The place this list shows, as `RESULT_RULES` names it. */
+const placePart = computed(() => (props.rank === 'classPax' ? 'class' : props.rank));
 const slots = computed(() => (props.alignRuns ? runSlots(props.drivers, props.runs) : 0));
 const timeLabel = computed(() => (props.rank === 'pax' || props.rank === 'classPax' ? 'PAX' : 'Best'));
 </script>
@@ -95,6 +100,8 @@ const timeLabel = computed(() => (props.rank === 'pax' || props.rank === 'classP
       :photos-href="open.has(row.p.id) && photosHref ? photosHref(row.p) : ''"
       :run-slots="slots"
       :move="moves.get(row.p.id) ?? 0"
+      :changed-at="changes?.at(row.p.id) ?? 0"
+      :place-changed-at="changes?.at(row.p.id, placePart) ?? 0"
       @toggle="emit('toggle', $event)"
       @star="emit('star', $event)"
     />

@@ -11,6 +11,7 @@ import DeskHeader from '../../components/DeskHeader.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useEventEntries } from '../../composables/useEventEntries.js';
 import { searchEntries } from '../../registration.js';
 import { useConfirmStore } from '../../stores/confirm.js';
@@ -21,7 +22,7 @@ import { stationBoard } from '../../workers.js';
 
 const confirm = useConfirmStore();
 const toasts = useToastsStore();
-const { event, items, workers, stations, loading, error, applyWorkerResult } =
+const { event, items, workers, stations, live, loading, error, applyWorkerResult } =
   useEventEntries({ withWorkers: true });
 
 // The session and run group being checked in; they start at what is on course now.
@@ -53,6 +54,13 @@ const groupOptions = computed(() => [
 const board = computed(() => stationBoard(stations.value, workers.value, Number(session.value)));
 const inSession = computed(() => workers.value.filter((w) => w.session === Number(session.value)));
 const hereCount = computed(() => inSession.value.filter((w) => w.checkedIn).length);
+
+const changes = useChanges(workers, {
+  key: (w) => w.id,
+  row: (w) => [w.name, w.station, w.session, w.runGroupId, w.checkedIn],
+  ready: () => live.value,
+  scope: () => event.value?.id ?? null,
+});
 
 // Adding a worker to a station
 const pickOpen = ref(false);
@@ -166,7 +174,7 @@ async function remove(worker) {
           </div>
           <p v-if="row.workers.length === 0" class="muted small">Nobody yet</p>
           <ul v-else class="workers">
-            <li v-for="worker in row.workers" :key="worker.id" :class="{ here: worker.checkedIn }">
+            <li v-for="worker in row.workers" :key="worker.id" v-highlight="changes.at(worker.id)" :class="{ here: worker.checkedIn }">
               <span
                 class="dot"
                 :style="{ background: groupById.get(worker.runGroupId ?? -1)?.color ?? 'transparent' }"

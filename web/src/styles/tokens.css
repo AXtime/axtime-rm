@@ -95,6 +95,9 @@
   --color-accent-soft: #ffedd5;
   --color-danger-soft: #fee2e2;
   --color-warn-soft: #fefae8;
+  /* The brief tint over what just changed on a live screen (v-highlight), see-through so it works
+     on any fill. It follows each theme's accent. */
+  --color-changed: color-mix(in srgb, var(--color-accent) 25%, transparent);
   /* Form controls (base.css). The fill sets a text box apart from the panel it sits on (a
      light grey inset here, a darker well in dark mode), and the border meets the 3:1 contrast
      WCAG asks of controls against both the panel and the page. Hover darkens or lightens the

@@ -30,10 +30,12 @@ import SelectField from '../../components/SelectField.vue';
 import ThemeMenu from '../../components/ThemeMenu.vue';
 import TimeCell from '../../components/TimeCell.vue';
 import TtodCard from '../../components/TtodCard.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { CHANGED_CLASS, combinedCards, combinedOrder } from '../../multiDay.js';
 import { overallOrder, statCards } from '../../results.js';
 import { useConfirmStore } from '../../stores/confirm.js';
 import { useToastsStore } from '../../stores/toasts.js';
+import { formatMs } from '../../timeKeeper.js';
 
 const toasts = useToastsStore();
 const confirm = useConfirmStore();
@@ -266,6 +268,26 @@ const sampleFinish = {
   group: 'SS',
 };
 
+// The brief highlight on what just changed (v-highlight): a live list of made-up rows.
+const kitRows = ref([
+  { id: 1, car: '11', place: 1, bestMs: 50_000 },
+  { id: 2, car: '22', place: 2, bestMs: 51_000 },
+]);
+const kitChanges = useChanges(kitRows, {
+  key: (r) => r.id,
+  row: (r) => [r.car, r.bestMs],
+  parts: { place: (r) => r.place },
+  ready: () => true,
+});
+/** The second car takes the lead: its row lights up, and the other car's place. */
+function kitImprove() {
+  const [first, second] = kitRows.value;
+  kitRows.value = [
+    { ...second, place: 1, bestMs: first.bestMs - 250 },
+    { ...first, place: 2 },
+  ];
+}
+
 async function askConfirm() {
   const ok = await confirm.ask({
     title: 'Delete this run?',
@@ -414,6 +436,18 @@ const kitGaps = [{ fromAt: KIT_T0 + 60_000 + 20 * 50_000, toAt: KIT_T0 + 60_000 
         Error toast
       </button>
     </div>
+
+    <h2>What just changed</h2>
+    <p class="muted">
+      Live lists use <code>useChanges</code> and <code>v-highlight</code>: a changed row is tinted for two
+      seconds; a row that only changed place gets the tint on its place.
+    </p>
+    <ol class="kit-rows" data-testid="kit-changes">
+      <li v-for="r in kitRows" :key="r.id" v-highlight="kitChanges.at(r.id)" :data-car="r.car">
+        <strong v-highlight="kitChanges.at(r.id, 'place')">{{ r.place }}</strong> #{{ r.car }} {{ formatMs(r.bestMs) }}
+      </li>
+    </ol>
+    <button class="btn" type="button" @click="kitImprove">A faster run</button>
 
     <h2>Dialogs</h2>
     <div class="row">
@@ -573,6 +607,18 @@ const kitGaps = [{ fromAt: KIT_T0 + 60_000 + 20 * 50_000, toAt: KIT_T0 + 60_000 
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
   gap: var(--space-3);
+}
+.kit-rows {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0;
+  list-style: none;
+}
+.kit-rows li {
+  padding: var(--space-2);
+}
+.kit-rows strong {
+  padding: 0 var(--space-2);
 }
 .kit-field {
   display: grid;

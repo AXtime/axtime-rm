@@ -19,8 +19,10 @@ import * as seasonsApi from '../../api/seasons.js';
 import { FEATURED_LABELS, featuredEvent, screenCards } from '../../clubHome.js';
 import EmptyState from '../../components/EmptyState.vue';
 import LiveBanner from '../../components/LiveBanner.vue';
+import { useChanges } from '../../composables/useChanges.js';
 import { useEventResults } from '../../composables/useEventResults.js';
 import { formatEventDate } from '../../eventForm.js';
+import { CARD_RULES, RESULT_RULES } from '../../highlight.js';
 import { localDate } from '../../memberForm.js';
 import { splitRowsByDate } from '../../multiDay.js';
 import { useConnectionStatus } from '../../realtime/socket.js';
@@ -112,6 +114,35 @@ const starred = ref(loadStarred(typeof localStorage === 'undefined' ? null : loc
 const myDrivers = computed(() =>
   results.items.value.filter((p) => starred.value.has(p.carNumber)).slice(0, 4),
 );
+const resultsLive = () => results.snapshotAt.value !== null;
+const resultChanges = useChanges(results.items, {
+  ...RESULT_RULES,
+  ready: resultsLive,
+  scope: () => resultsEventId.value,
+});
+const topChanges = useChanges(topTimes, {
+  ...CARD_RULES,
+  ready: resultsLive,
+  scope: () => resultsEventId.value,
+});
+/** The lead event's counters. */
+const heroStats = computed(() => {
+  const counts = detail.value?.counts;
+  if (!counts) return [];
+  const list = [
+    { label: 'registered', value: counts.registered },
+    { label: 'checked in', value: counts.checkedIn },
+    { label: 'teched', value: counts.teched },
+  ];
+  if (resultsEventId.value) list.push({ label: 'runs so far', value: runCount.value });
+  return list;
+});
+const statChanges = useChanges(heroStats, {
+  key: (c) => c.label,
+  row: (c) => c.value,
+  ready: () => detail.value !== null && (resultsEventId.value === null || resultsLive()),
+  scope: () => detail.value?.event.id,
+});
 /** Short labels, so the top-times card stays one line per time. */
 const TOP_LABELS = /** @type {Record<string, string>} */ ({ ttod: 'Top time', pax: 'PAX', womens: 'Ladies' });
 /** "Session 1 of 2 · Red on course" while the event runs. */
@@ -138,6 +169,14 @@ const standings = ref([]);
 const standingsSeason = computed(() => {
   const id = featured.value?.event.seasonId;
   return seasons.value.find((s) => s.id === id) ?? seasons.value[0] ?? null;
+});
+const standingsLoadedFor = ref(/** @type {number | null} */ (null));
+const standingsChanges = useChanges(standings, {
+  key: (e) => e.memberId,
+  row: (e) => [e.name, e.totalWithDropsE3],
+  parts: { place: (e) => e.rank },
+  ready: () => standingsLoadedFor.value !== null,
+  scope: () => standingsLoadedFor.value,
 });
 /** @param {number} e3 */
 const pointsText = (e3) => (e3 / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 });
@@ -195,7 +234,9 @@ async function loadDetail(id) {
 async function loadStandings(id) {
   try {
     const board = await seasonsApi.getStandings(id, { board: 'pax' });
-    if (standingsSeason.value?.id === id) standings.value = board.entries.slice(0, 5);
+    if (standingsSeason.value?.id !== id) return;
+    standings.value = board.entries.slice(0, 5);
+    standingsLoadedFor.value = id;
   } catch {
     // No standings yet (no points tables): the card keeps its links.
   }
@@ -211,6 +252,7 @@ watch(
   () => standingsSeason.value?.id,
   (id) => {
     standings.value = [];
+    standingsLoadedFor.value = null;
     if (id) loadStandings(id);
   },
 );
@@ -283,10 +325,7 @@ watch(() => route.params.clubShort, load);
             </div>
           </div>
           <dl v-if="detail && featured.kind !== 'last'" class="stats" data-testid="featured-stats">
-            <div><dt>registered</dt><dd>{{ detail.counts.registered }}</dd></div>
-            <div><dt>checked in</dt><dd>{{ detail.counts.checkedIn }}</dd></div>
-            <div><dt>teched</dt><dd>{{ detail.counts.teched }}</dd></div>
-            <div v-if="resultsEventId"><dt>runs so far</dt><dd>{{ runCount }}</dd></div>
+            <div v-for="c in heroStats" :key="c.label" v-highlight="statChanges.at(c.label)"><dt>{{ c.label }}</dt><dd>{{ c.value }}</dd></div>
           </dl>
         </section>
 
@@ -300,7 +339,7 @@ watch(() => route.params.clubShort, load);
               <span class="muted small">starred</span>
             </div>
             <ul class="rows">
-              <li v-for="p in myDrivers" :key="p.id">
+              <li v-for="p in myDrivers" :key="p.id" v-highlight="resultChanges.at(p.id)">
                 <strong class="num car">{{ p.carNumber }}</strong>
                 <span class="grow">{{ p.firstName }} {{ p.lastName }}
                   <span class="muted small block">
@@ -318,7 +357,7 @@ watch(() => route.params.clubShort, load);
               <RouterLink class="small" :to="`${eventBase}/results`">All results</RouterLink>
             </div>
             <ul class="rows">
-              <li v-for="c in topTimes" :key="c.key">
+              <li v-for="c in topTimes" :key="c.key" v-highlight="topChanges.at(c.key)">
                 <span class="muted small label">{{ TOP_LABELS[c.key] ?? c.label }}</span>
                 <span class="grow">{{ c.driver?.firstName }} {{ c.driver?.lastName }} <span class="muted small">{{ c.driver?.className }}</span></span>
                 <strong class="num time">{{ c.text }}</strong>
@@ -332,8 +371,8 @@ watch(() => route.params.clubShort, load);
               <RouterLink class="small" :to="`${eventBase}/results?tab=pax`">PAX results</RouterLink>
             </div>
             <ol class="rows">
-              <li v-for="p in paxLeaders" :key="p.id">
-                <span class="num muted pos">{{ p.rankPax }}</span>
+              <li v-for="p in paxLeaders" :key="p.id" v-highlight="resultChanges.at(p.id)">
+                <span v-highlight="resultChanges.at(p.id, 'pax')" class="num muted pos">{{ p.rankPax }}</span>
                 <span class="grow">{{ p.firstName }} {{ p.lastName }} <span class="muted small">{{ p.className }}</span></span>
                 <strong class="num time">{{ bestText(p.bestPaxMs) }}</strong>
               </li>
@@ -346,8 +385,8 @@ watch(() => route.params.clubShort, load);
               <RouterLink class="small" :to="`/c/${club.shortName}/seasons/${standingsSeason.year}/standings?board=pax`">Standings</RouterLink>
             </div>
             <ol class="rows">
-              <li v-for="e in standings" :key="e.memberId">
-                <span class="num muted pos">{{ e.rank }}</span>
+              <li v-for="e in standings" :key="e.memberId" v-highlight="standingsChanges.at(e.memberId)">
+                <span v-highlight="standingsChanges.at(e.memberId, 'place')" class="num muted pos">{{ e.rank }}</span>
                 <span class="grow">{{ e.name }}</span>
                 <strong class="num">{{ pointsText(e.totalWithDropsE3) }}</strong>
               </li>

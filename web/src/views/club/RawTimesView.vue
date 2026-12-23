@@ -19,6 +19,7 @@ import PageHeader from '../../components/PageHeader.vue';
 import SearchField from '../../components/SearchField.vue';
 import SelectField from '../../components/SelectField.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useChanges } from '../../composables/useChanges.js';
 import {
   filterRawRows,
   nextSort,
@@ -59,7 +60,7 @@ const onStreamError = (/** @type {string} */ code) => {
 
 // Every finished run, live, for the run numbers and drivers. A change to the runs (a finish, an
 // edit, a reset) also means new raw times, so it reads them again.
-const { runs } = useAllRuns(eventId, { onError: onStreamError, onSync: () => loadEntries() });
+const { runs, settled } = useAllRuns(eventId, { onError: onStreamError, onSync: () => loadEntries() });
 /** Runs back in the queue (after a reset finish): their old finish still names them. */
 const queued = ref(/** @type {import('../../runPages.js').ListRun[]} */ ([]));
 const runsById = computed(
@@ -73,6 +74,12 @@ const sort = ref(/** @type {import('../../rawTimes.js').RawSort} */ ({ key: 'at'
 
 const base = computed(() => `/c/${route.params.clubShort}/events/${route.params.id}`);
 const rows = computed(() => rawRows(items.value, runsById.value, entries.value));
+const changes = useChanges(rows, {
+  key: (r) => r.id,
+  row: (r) => [r.kind, r.timeText, r.runId, r.unused],
+  ready: () => !loading.value && settled.value,
+  scope: () => eventId.value,
+});
 const counts = computed(() => showCounts(rows.value));
 const chips = computed(() => showOptions(counts.value, show.value));
 const sources = computed(() => sourceOptions(rows.value));
@@ -251,7 +258,7 @@ watch(() => route.params.id, load);
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in shown" :key="r.id" :class="[`kind-${r.group}`, { unused: r.unused }]" :data-kind="r.kind">
+            <tr v-for="r in shown" :key="r.id" v-highlight="changes.at(r.id)" :class="[`kind-${r.group}`, { unused: r.unused }]" :data-kind="r.kind">
               <td class="at">{{ clock(r.at) }}</td>
               <td class="what">
                 <span class="kind">{{ r.kindLabel }}</span>

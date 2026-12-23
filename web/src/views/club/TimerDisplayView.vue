@@ -11,6 +11,7 @@ import { computed, ref } from 'vue';
 import AnnouncementBanner from '../../components/AnnouncementBanner.vue';
 import EmptyState from '../../components/EmptyState.vue';
 import { useAllRuns } from '../../composables/useAllRuns.js';
+import { useChanges } from '../../composables/useChanges.js';
 import { useCourse } from '../../composables/useCourse.js';
 import { useEventPage } from '../../composables/useEventPage.js';
 import { useEventResults } from '../../composables/useEventResults.js';
@@ -25,13 +26,14 @@ import {
   totalText,
   withDrivers,
 } from '../../displays.js';
+import { COURSE_RULES, QUEUE_RULES, queueRows, RUN_RULES, startKey } from '../../highlight.js';
 import { useConnectionStatus } from '../../realtime/socket.js';
 import { runTimeText } from '../../results.js';
 import { formatMs } from '../../timeKeeper.js';
 
 const { club, event, eventId, loading, error, showError } = useEventPage();
-const { queue, starts, offset } = useCourse(eventId, { onError: showError });
-const { runs } = useAllRuns(eventId, { onError: showError });
+const { queue, starts, offset, live } = useCourse(eventId, { onError: showError });
+const { runs, settled } = useAllRuns(eventId, { onError: showError });
 const { items: results } = useEventResults(eventId, { onError: showError });
 const { status } = useConnectionStatus();
 const now = useNow(100);
@@ -40,6 +42,15 @@ const drivers = computed(() => new Map(results.value.map((p) => [p.id, p])));
 const last = computed(() => withDrivers(recentFinishes(runs.value, 1), drivers.value)[0] ?? null);
 const cars = computed(() => courseCars(queue.value, starts.value));
 const next = computed(() => atStartLine(queue.value, starts.value.length, 3));
+
+const scope = () => eventId.value;
+const carChanges = useChanges(cars, { ...COURSE_RULES, ready: () => live.value, scope });
+const runChanges = useChanges(runs, { ...RUN_RULES, ready: () => settled.value, scope });
+const queueChanges = useChanges(() => queueRows(queue.value, starts.value.length), {
+  ...QUEUE_RULES,
+  ready: () => live.value,
+  scope,
+});
 
 /** @type {import('vue').Ref<HTMLElement | null>} */
 const screen = ref(null);
@@ -64,7 +75,7 @@ function fullScreen() {
       <!-- Here and not in the layout, which full screen hides. -->
       <AnnouncementBanner on-display />
 
-      <div class="last" data-testid="timer-last" aria-live="polite">
+      <div v-highlight="last ? runChanges.at(last.run.id) : 0" class="last" data-testid="timer-last" aria-live="polite">
         <template v-if="last">
           <p class="driver">
             <strong>#{{ last.driver?.carNumber ?? '?' }}</strong> {{ last.driver?.firstName }} {{ last.driver?.lastName }}
@@ -83,7 +94,7 @@ function fullScreen() {
         <section aria-labelledby="td-course">
           <h2 id="td-course">On course</h2>
           <ol class="rows" data-testid="timer-on-course">
-            <li v-for="(car, i) in cars.slice(0, 3)" :key="car.start.id ?? `s${i}`">
+            <li v-for="(car, i) in cars.slice(0, 3)" :key="car.start.id ?? `s${i}`" v-highlight="carChanges.at(startKey(car.start))">
               <strong>#{{ car.item?.driver.carNumber ?? '?' }}</strong>
               <span class="clock" role="timer" aria-live="off">{{ clockText(runningMs(car.start, now, offset)) }}</span>
             </li>
@@ -93,7 +104,7 @@ function fullScreen() {
         <section aria-labelledby="td-next">
           <h2 id="td-next">Up next</h2>
           <ol class="rows" data-testid="timer-next">
-            <li v-for="q in next" :key="q.id">
+            <li v-for="q in next" :key="q.id" v-highlight="queueChanges.at(q.id)">
               <strong>#{{ q.driver.carNumber }}</strong> {{ q.driver.firstName }} {{ q.driver.lastName }}
             </li>
           </ol>
