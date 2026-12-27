@@ -35,11 +35,11 @@
     "check:tokens": "node scripts/check-css-tokens.js"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@types/compression": "1.8.1",
     "@types/express": "5.0.6",
     "@types/node": "26.6.12",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "overrides": {
     "ws": "^8.23.1"
