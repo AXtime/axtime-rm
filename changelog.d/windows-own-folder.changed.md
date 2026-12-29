@@ -1,0 +1,1 @@
+- **RM's own folder on Windows:** the upgrade steps (Server settings, Updates, and the guides) unpack a new version into `C:\AXtime` instead of Downloads, so it isn't lost when Downloads gets cleaned out. The quick start does the same, with `~/axtime` on a Mac or Linux PC.

@@ -152,17 +152,18 @@ findstr win-x64 SHA256SUMS
 ```
 The long number on the second line of `certutil`'s answer must match the one `findstr` prints. If not, delete the zip and download it again.
 
-**4. Unzip it**, in the same Command Prompt:
+**4. Unzip it into `C:\AXtime`**, in the same Command Prompt:
 ```bat
-tar -xf axtime-3.0.1-win-x64.zip
+if not exist C:\AXtime mkdir C:\AXtime
+tar -xf axtime-3.0.1-win-x64.zip -C C:\AXtime
 ```
-You get a folder `axtime-3.0.1-win-x64` in Downloads, beside the old version's folder. (Windows 10 and 11 have `tar`. **Extract All…** in File Explorer works too, but puts the folder inside another folder of the same name.)
+You get a folder `C:\AXtime\axtime-3.0.1-win-x64`, where cleaning out Downloads can't remove it. Each version gets its own folder, so the old one stays for going back. (Windows 10 and 11 have `tar`. **Extract All…** in File Explorer works too: change the folder it offers to `C:\AXtime`.) If your old version is still in Downloads, leave it there until the new one works.
 
 **5. Put the new version in place.**
 
 - **Installed as a service:** open Command Prompt with **Run as administrator** (right-click it in the Start menu), then:
   ```bat
-  cd %USERPROFILE%\Downloads\axtime-3.0.1-win-x64
+  cd /d C:\AXtime\axtime-3.0.1-win-x64
   axtime.exe install-service
   ```
   This stops the running AXti.me, copies the new program to `C:\Program Files\AXtime\axtime.exe` and starts it.
