@@ -49,11 +49,12 @@ export function upgradeSteps(install, { version, file, dataDir = null }) {
   if (install.platform === 'win32') {
     steps.push({
       text: install.service
-        ? 'Open Command Prompt with "Run as administrator" (right-click it in the Start menu) and unpack the new version into your Downloads folder:'
-        : 'Open Command Prompt (Start menu, type cmd) and unpack the new version into your Downloads folder:',
+        ? 'Open Command Prompt with "Run as administrator" (right-click it in the Start menu) and unpack the new version into C:\\AXtime. Each version gets its own folder, so the old one stays for going back:'
+        : 'Open Command Prompt (Start menu, type cmd) and unpack the new version into C:\\AXtime. Each version gets its own folder, so the old one stays for going back:',
       commands: [
-        `tar -xf ${cmd(file)} -C "%USERPROFILE%\\Downloads"`,
-        `cd /d "%USERPROFILE%\\Downloads\\${folder}"`,
+        'if not exist C:\\AXtime mkdir C:\\AXtime',
+        `tar -xf ${cmd(file)} -C C:\\AXtime`,
+        `cd /d C:\\AXtime\\${folder}`,
       ],
       shell: 'cmd',
     });

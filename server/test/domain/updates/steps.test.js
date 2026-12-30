@@ -71,8 +71,9 @@ test('Windows: Command Prompt steps, as administrator for the service', () => {
   );
   assert.match(service[0].text, /Run as administrator/);
   assert.deepEqual(commands(service), [
-    `tar -xf "${file}" -C "%USERPROFILE%\\Downloads"`,
-    'cd /d "%USERPROFILE%\\Downloads\\axtime-3.0.1-win-x64"',
+    'if not exist C:\\AXtime mkdir C:\\AXtime',
+    `tar -xf "${file}" -C C:\\AXtime`,
+    'cd /d C:\\AXtime\\axtime-3.0.1-win-x64',
     'axtime.exe install-service',
     '"C:\\Program Files\\AXtime\\axtime.exe" doctor --service',
   ]);

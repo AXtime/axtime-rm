@@ -15,20 +15,32 @@ From the [Releases page](https://github.com/AXtime/axtime-rm/releases), download
 
 To check the download, compare its SHA-256 with the line in `SHA256SUMS` on the same page (`certutil -hashfile <file> SHA256` on Windows, `shasum -a 256 <file>` on a Mac, `sha256sum <file>` on Linux).
 
-Unzip it. The folder holds `axtime` (`axtime.exe` on Windows), the license and `START-HERE.txt`.
+Unzip it into a folder of its own, not Downloads, so RM isn't lost when Downloads gets cleaned out:
+
+- **Windows:** right-click the zip, choose **Extract All**, and change the folder it offers to `C:\AXtime`.
+- **Mac:** double-click the zip (Safari may have unzipped it already), then move the folder in **Terminal**:
+  ```bash
+  mkdir -p ~/axtime
+  mv ~/Downloads/axtime-<version>-darwin-arm64 ~/axtime/
+  ```
+  On an Intel Mac the name ends in `darwin-x64`.
+- **Raspberry Pi and Linux:** the commands in step 2 do it.
+
+You get a folder named after the version. It holds `axtime` (`axtime.exe` on Windows), the license and `START-HERE.txt`. Your club's data is kept [somewhere else](#where-things-are), so a new version goes beside the old one.
 
 ## 2. Start it
 
-**Windows:** double-click `axtime.exe`. Windows may say it "protected your PC": choose **More info**, then **Run anyway** (the program is not code-signed yet). When Windows Firewall asks, allow **private networks** so phones can connect.
+**Windows:** in `C:\AXtime`, open the `axtime-<version>-win-x64` folder and double-click `axtime.exe`. Windows may say it "protected your PC": choose **More info**, then **Run anyway** (the program is not code-signed yet). When Windows Firewall asks, allow **private networks** so phones can connect.
 
-**Mac:** in Terminal, `cd` to the folder and run `./axtime`. If macOS says it can't check the developer, open **System Settings → Privacy & Security** and choose **Open Anyway**, or run `xattr -d com.apple.quarantine axtime` once. This is needed only the first time: the Mac build is not signed with a paid Apple Developer ID, only ad hoc. Building from source ([CONTRIBUTING.md](../CONTRIBUTING.md)) avoids the prompt, since macOS only checks downloaded files.
+**Mac:** in Terminal, `cd ~/axtime/axtime-<version>-darwin-arm64` and run `./axtime`. If macOS says it can't check the developer, open **System Settings → Privacy & Security** and choose **Open Anyway**, or run `xattr -d com.apple.quarantine axtime` once. This is needed only the first time: the Mac build is not signed with a paid Apple Developer ID, only ad hoc. Building from source ([CONTRIBUTING.md](../CONTRIBUTING.md)) avoids the prompt, since macOS only checks downloaded files.
 
 **Raspberry Pi:** follow the [Raspberry Pi quick start](raspberry-pi.md#quick-start), every command from making a folder to starting at boot.
 
 **Linux PC:**
 ```bash
-tar -xzf axtime-<version>-linux-x64.tar.gz
-cd axtime-<version>-linux-x64
+mkdir -p ~/axtime
+tar -xzf ~/Downloads/axtime-<version>-linux-x64.tar.gz -C ~/axtime
+cd ~/axtime/axtime-<version>-linux-x64
 ./axtime
 ```
 
